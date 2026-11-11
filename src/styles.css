@@ -1223,6 +1223,52 @@ html.editor-window body {
   cursor: grabbing;
 }
 
+.editor-stage canvas.editor-canvas-loading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.editor-loading {
+  position: absolute;
+  inset: 8px;
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  background:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%) 0 0 / 18px 18px,
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.035) 25%, transparent 25%) 0 9px / 18px 18px,
+    #181a1c;
+  color: #d9dce0;
+}
+
+.editor-loading strong {
+  font-size: 13px;
+}
+
+.editor-loading small {
+  color: #8f949a;
+  font-size: 10px;
+}
+
+.editor-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #ef914e;
+  border-radius: 50%;
+  animation: editor-spin 720ms linear infinite;
+}
+
+@keyframes editor-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .editor-text-input {
   position: absolute;
   z-index: 4;

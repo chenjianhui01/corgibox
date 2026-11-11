@@ -48,7 +48,6 @@ pub fn show_capture_editor(
         .transparent(true)
         .resizable(true)
         .skip_taskbar(true)
-        .visible(false)
         .build()
         .map_err(|error| error.to_string())?;
 

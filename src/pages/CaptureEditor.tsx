@@ -407,12 +407,24 @@ export function CaptureEditor() {
         <span className="editor-status">{status}</span>
         <canvas
           ref={canvasRef}
-          className={tool === "move" ? "move-cursor" : undefined}
+          className={[
+            tool === "move" ? "move-cursor" : "",
+            !capture ? "editor-canvas-loading" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         />
+        {!capture && (
+          <div className="editor-loading">
+            <span className="editor-spinner" />
+            <strong>正在准备截图</strong>
+            <small>图片加载完成后即可标注</small>
+          </div>
+        )}
         {textDraft && (
           <input
             ref={textInputRef}
