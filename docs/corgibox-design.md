@@ -363,7 +363,7 @@ Windows 版本以后增加 `platforms/windows`，复用 `apps/desktop` 和 Rust 
 | --- | --- |
 | 快速面板 | `Control + Option + Space` |
 | 区域截图 | `Control + Option + A` |
-| 窗口截图 | `Control + Option + W` |
+| 窗口截图 | `Fn + F1`，备用 `Control + Option + W` |
 | 全屏截图 | `Control + Option + F` |
 | 重复上次区域 | `Control + Option + R` |
 | OCR | `Control + Option + O` |

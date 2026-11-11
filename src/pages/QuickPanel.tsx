@@ -36,7 +36,7 @@ const captureActions: Array<{
   mode: CaptureMode;
 }> = [
   { icon: Crop, label: "区域截图", shortcut: "⌃⌥A", mode: "region" },
-  { icon: Square, label: "窗口截图", shortcut: "⌃⌥W", mode: "window" },
+  { icon: Square, label: "窗口截图", shortcut: "Fn+F1", mode: "window" },
   { icon: Monitor, label: "全屏截图", shortcut: "⌃⌥F", mode: "fullscreen" },
   { icon: Maximize, label: "重复上次区域", shortcut: "⌃⌥R", mode: "repeat" },
 ];
