@@ -632,7 +632,7 @@ pnpm build
 
 预期：全部通过。
 
-- [ ] **Step 2: 提交**
+- [x] **Step 2: 提交**
 
 ```bash
 git add .
