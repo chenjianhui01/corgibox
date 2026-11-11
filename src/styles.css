@@ -1220,15 +1220,17 @@ html.pin-window-root #root {
   cursor: nesw-resize;
 }
 
-.pin-close {
-  position: absolute;
+.pin-window .pin-close {
+  position: fixed;
   z-index: 4;
-  top: 7px;
-  right: 7px;
+  top: 8px;
+  left: 50%;
+  right: auto;
   display: grid;
   width: 26px;
   height: 26px;
   place-items: center;
+  margin: 0;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 50%;
@@ -1236,6 +1238,7 @@ html.pin-window-root #root {
   color: #f1efe9;
   opacity: 0;
   cursor: pointer;
+  transform: translateX(-50%);
 }
 
 .pin-window:hover .pin-close {
