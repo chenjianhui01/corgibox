@@ -35,6 +35,25 @@ def main() -> None:
         Image.Resampling.LANCZOS,
     )
 
+    tray_size = (48, 36)
+    tray_scale = min(tray_size[0] / artwork.width, tray_size[1] / artwork.height)
+    tray_artwork = artwork.resize(
+        (
+            round(artwork.width * tray_scale),
+            round(artwork.height * tray_scale),
+        ),
+        Image.Resampling.LANCZOS,
+    )
+    tray_icon = Image.new("RGBA", tray_size, (0, 0, 0, 0))
+    tray_icon.alpha_composite(
+        tray_artwork,
+        (
+            (tray_size[0] - tray_artwork.width) // 2,
+            (tray_size[1] - tray_artwork.height) // 2,
+        ),
+    )
+    tray_icon.save(ICONS_DIR / "tray-icon.png")
+
     master = Image.new("RGBA", (MASTER_SIZE, MASTER_SIZE), (0, 0, 0, 0))
     master.alpha_composite(
         artwork,
