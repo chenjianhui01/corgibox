@@ -5,7 +5,7 @@ import {
   Crop,
   Heart,
   Pencil,
-  PictureInPicture2,
+  Pin,
   Search,
   Sparkles,
   Trash2,
@@ -331,7 +331,7 @@ export function ActivityView({
                 className="secondary-button"
                 onClick={() => void handlePinToDesktop(latestCapture.id)}
               >
-                <PictureInPicture2 size={16} />
+                <Pin size={16} />
                 贴图
               </button>
             </div>
@@ -417,7 +417,7 @@ export function ActivityView({
                         title="固定到桌面"
                         onClick={() => void handlePinToDesktop(item.id)}
                       >
-                        <PictureInPicture2 size={15} />
+                        <Pin size={15} />
                       </button>
                     </>
                   )}
