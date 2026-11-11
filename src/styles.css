@@ -1125,6 +1125,7 @@ html.pin-window body {
   background: rgba(28, 30, 32, 0.92);
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 
 .pin-window:active {
@@ -1163,6 +1164,18 @@ html.pin-window body {
 .pin-status {
   color: #d6d8db;
   font-size: 12px;
+}
+
+.pin-status.pin-error {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: rgba(120, 28, 24, 0.86);
+  color: #fff1ef;
+  font-size: 10px;
 }
 
 html.editor-window,
