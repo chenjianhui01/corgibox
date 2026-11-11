@@ -1,0 +1,26 @@
+.DS_Store
+
+# JavaScript
+node_modules/
+dist/
+coverage/
+*.log
+
+# Rust / Tauri
+src-tauri/target/
+target/
+src-tauri/gen/
+
+# Local application data
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Temporary files
+.tmp/
+tmp/
