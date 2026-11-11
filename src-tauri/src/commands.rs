@@ -1,12 +1,12 @@
 use crate::capture::{self, CaptureMode, CaptureRecord};
 use crate::logging::{LogEntry, LogLevel, LogStore};
 use crate::storage::{ActivityQuery, ActivityRecord, CaptureImage, Database};
+use arboard::Clipboard;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::process::Command;
-use tauri::{
-    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,21 +119,70 @@ pub fn save_capture_annotation(
 }
 
 #[tauri::command]
-pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
-    let label = format!("editor-{}", sanitize_label(&id));
-    if let Some(window) = app.get_webview_window(&label) {
-        window.show().map_err(|error| error.to_string())?;
-        return window.set_focus().map_err(|error| error.to_string());
+pub fn copy_capture_data(
+    app: AppHandle,
+    data_url: String,
+) -> Result<(), String> {
+    let (_, _, image) = decode_png_data(&data_url)?;
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let raw = rgba.into_raw();
+    let hash = blake3::hash(&raw).to_hex().to_string();
+    let mut clipboard = Clipboard::new().map_err(|error| error.to_string())?;
+    clipboard
+        .set_image(arboard::ImageData {
+            width: width as usize,
+            height: height as usize,
+            bytes: raw.into(),
+        })
+        .map_err(|error| error.to_string())?;
+    if let Some(state) = app.try_state::<crate::clipboard::ClipboardMonitorState>() {
+        state.suppress_hash(hash);
     }
+    Ok(())
+}
 
-    let url = format!("index.html?window=editor&id={}", urlencoding(&id));
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
-        .title("标注截图")
-        .inner_size(1100.0, 760.0)
-        .min_inner_size(760.0, 520.0)
-        .build()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+#[tauri::command]
+pub fn save_capture_copy(data_url: String, path: String) -> Result<String, String> {
+    let (_, _, _) = decode_png_data(&data_url)?;
+    let mut path = std::path::PathBuf::from(path);
+    if path.extension().is_none() {
+        path.set_extension("png");
+    }
+    let bytes = STANDARD
+        .decode(
+            data_url
+                .strip_prefix("data:image/png;base64,")
+                .ok_or_else(|| "图片格式无效".to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+    fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    Ok(path.display().to_string())
+}
+
+fn decode_png_data(
+    data_url: &str,
+) -> Result<(u32, u32, image::DynamicImage), String> {
+    let encoded = data_url
+        .strip_prefix("data:image/png;base64,")
+        .ok_or_else(|| "图片格式无效".to_string())?;
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|error| error.to_string())?;
+    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+    Ok((image.width(), image.height(), image))
+}
+
+#[tauri::command]
+pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
+    let database = app.state::<Database>();
+    let activity = database.get_activity(&id)?;
+    crate::windows::show_capture_editor(
+        &app,
+        &id,
+        activity.width.unwrap_or(960),
+        activity.height.unwrap_or(540),
+    )
 }
 
 #[tauri::command]
@@ -150,6 +199,7 @@ pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
         .inner_size(520.0, 360.0)
         .min_inner_size(180.0, 120.0)
         .decorations(false)
+        .transparent(true)
         .always_on_top(true)
         .resizable(true)
         .build()

@@ -1,7 +1,11 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowUpRight,
+  Copy,
+  Download,
+  Hand,
   Pencil,
+  Pin,
   Save,
   Square,
   Type,
@@ -15,12 +19,16 @@ import {
   useState,
 } from "react";
 import {
+  chooseCaptureSavePath,
+  copyCaptureData,
   getCaptureImage,
+  pinCapture,
   saveCaptureAnnotation,
+  saveCaptureCopy,
 } from "../lib/tauri";
 import type { CaptureImage } from "../types";
 
-type Tool = "rect" | "arrow" | "pen" | "text";
+type Tool = "move" | "rect" | "arrow" | "pen" | "text";
 type Point = { x: number; y: number };
 type Shape = {
   tool: Tool;
@@ -31,6 +39,7 @@ type Shape = {
 };
 
 const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
+  { id: "move", label: "移动截图", icon: Hand },
   { id: "rect", label: "矩形", icon: Square },
   { id: "arrow", label: "箭头", icon: ArrowUpRight },
   { id: "pen", label: "画笔", icon: Pencil },
@@ -94,10 +103,10 @@ export function CaptureEditor() {
   const draft = useRef<Shape | null>(null);
   const [capture, setCapture] = useState<CaptureImage | null>(null);
   const [shapes, setShapes] = useState<Shape[]>([]);
-  const [tool, setTool] = useState<Tool>("rect");
+  const [tool, setTool] = useState<Tool>("move");
   const [color, setColor] = useState("#e8833a");
   const [lineWidth, setLineWidth] = useState(4);
-  const [status, setStatus] = useState("拖动鼠标进行标注");
+  const [status, setStatus] = useState("拖动画布可移动截图");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -157,6 +166,13 @@ export function CaptureEditor() {
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (tool === "move") {
+      event.preventDefault();
+      void getCurrentWindow()
+        .startDragging()
+        .catch((error) => setStatus(`移动窗口失败：${String(error)}`));
+      return;
+    }
     const point = pointFromEvent(event);
     if (tool === "text") {
       const text = window.prompt("输入标注文字");
@@ -171,6 +187,13 @@ export function CaptureEditor() {
     event.currentTarget.setPointerCapture(event.pointerId);
     draft.current = { tool, color, lineWidth, points: [point, point] };
     redraw();
+  };
+
+  const selectTool = (nextTool: Tool) => {
+    setTool(nextTool);
+    setStatus(
+      nextTool === "move" ? "拖动画布可移动截图" : "拖动鼠标进行标注",
+    );
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -214,41 +237,79 @@ export function CaptureEditor() {
     }
   };
 
+  const currentCanvasData = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return null;
+    }
+    redraw();
+    return canvas.toDataURL("image/png");
+  };
+
+  const handleCopy = async () => {
+    const image = currentCanvasData();
+    if (!image) {
+      return;
+    }
+    try {
+      await copyCaptureData(image);
+      setStatus("当前编辑结果已复制到剪贴板");
+    } catch (error) {
+      setStatus(`复制失败：${String(error)}`);
+    }
+  };
+
+  const handleSaveAs = async () => {
+    const image = currentCanvasData();
+    if (!image || !capture) {
+      return;
+    }
+    try {
+      const path = await chooseCaptureSavePath(
+        `柯基盒-${new Date().toISOString().slice(0, 10)}.png`,
+      );
+      if (!path) {
+        return;
+      }
+      const savedPath = await saveCaptureCopy(image, path);
+      setStatus(`已另存为：${savedPath}`);
+    } catch (error) {
+      setStatus(`另存失败：${String(error)}`);
+    }
+  };
+
+  const handlePin = async () => {
+    const image = currentCanvasData();
+    if (!image || !capture) {
+      return;
+    }
+    try {
+      await saveCaptureAnnotation(capture.id, image);
+      await pinCapture(capture.id);
+      setStatus("当前编辑结果已置顶悬浮");
+    } catch (error) {
+      setStatus(`贴图失败：${String(error)}`);
+    }
+  };
+
   return (
     <main className="editor-page">
-      <header className="editor-header" data-tauri-drag-region>
-        <div>
-          <strong>截图标注</strong>
-          <span>{status}</span>
-        </div>
-        <div className="editor-actions">
-          <button
-            className="icon-button"
-            aria-label="撤销"
-            title="撤销"
-            onClick={() => setShapes((current) => current.slice(0, -1))}
-          >
-            <Undo2 size={17} />
-          </button>
-          <button
-            className="primary-button"
-            disabled={saving || !capture}
-            onClick={() => void handleSave()}
-          >
-            <Save size={16} />
-            {saving ? "保存中…" : "保存"}
-          </button>
-          <button
-            className="icon-button"
-            aria-label="关闭标注窗口"
-            onClick={() => void getCurrentWindow().close()}
-          >
-            <X size={18} />
-          </button>
-        </div>
-      </header>
+      <section className="editor-stage">
+        <span className="editor-status">{status}</span>
+        <canvas
+          ref={canvasRef}
+          className={tool === "move" ? "move-cursor" : undefined}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+        />
+      </section>
 
-      <section className="editor-toolbar" aria-label="标注工具">
+      <footer className="editor-bottom-bar">
+        <div className="editor-drag-handle" data-tauri-drag-region>
+          截图标注
+        </div>
         <div className="editor-tools">
           {tools.map(({ id: toolId, label, icon: Icon }) => (
             <button
@@ -256,7 +317,7 @@ export function CaptureEditor() {
               className={tool === toolId ? "active" : ""}
               aria-label={label}
               title={label}
-              onClick={() => setTool(toolId)}
+              onClick={() => selectTool(toolId)}
             >
               <Icon size={17} />
             </button>
@@ -282,17 +343,56 @@ export function CaptureEditor() {
             />
           </label>
         </div>
-      </section>
-
-      <section className="editor-canvas-wrap">
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-        />
-      </section>
+        <div className="editor-actions">
+          <button
+            className="icon-button"
+            aria-label="撤销"
+            title="撤销"
+            onClick={() => setShapes((current) => current.slice(0, -1))}
+          >
+            <Undo2 size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="复制当前图片"
+            title="复制"
+            onClick={() => void handleCopy()}
+          >
+            <Copy size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="另存为"
+            title="另存为"
+            onClick={() => void handleSaveAs()}
+          >
+            <Download size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="置顶悬浮"
+            title="置顶悬浮"
+            onClick={() => void handlePin()}
+          >
+            <Pin size={17} />
+          </button>
+          <button
+            className="primary-button"
+            disabled={saving || !capture}
+            onClick={() => void handleSave()}
+          >
+            <Save size={16} />
+            {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            className="icon-button"
+            aria-label="关闭标注窗口"
+            onClick={() => void getCurrentWindow().close()}
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </footer>
     </main>
   );
 }

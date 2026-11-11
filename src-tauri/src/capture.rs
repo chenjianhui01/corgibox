@@ -196,6 +196,15 @@ pub fn run_capture(
                 created_at: record.captured_at.clone(),
             })
             .map_err(|error| format!("保存截图历史失败：{error}"))?;
+        if let Err(error) =
+            crate::windows::show_capture_editor(app, &record.id, record.width, record.height)
+        {
+            let _ = store.append(
+                LogLevel::Warn,
+                "capture",
+                &format!("open floating editor failed: {error}"),
+            );
+        }
         let _ = store.append(
             LogLevel::Info,
             "capture",
@@ -211,7 +220,7 @@ pub fn run_capture(
     })();
 
     for (window, was_visible) in visible_windows {
-        if was_visible {
+        if was_visible && capture_result.is_err() {
             let _ = window.show();
             if window.label() == "main" {
                 let _ = window.set_focus();

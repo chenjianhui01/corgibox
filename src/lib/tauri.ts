@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
   ActivityQuery,
@@ -68,6 +69,29 @@ export async function saveCaptureAnnotation(
   dataUrl: string,
 ): Promise<CaptureImage> {
   return invoke<CaptureImage>("save_capture_annotation", { id, dataUrl });
+}
+
+export async function copyCaptureData(dataUrl: string): Promise<void> {
+  await invoke("copy_capture_data", { dataUrl });
+}
+
+export async function saveCaptureCopy(
+  dataUrl: string,
+  path: string,
+): Promise<string> {
+  return invoke<string>("save_capture_copy", { dataUrl, path });
+}
+
+export async function chooseCaptureSavePath(
+  defaultPath: string,
+): Promise<string | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return save({
+    defaultPath,
+    filters: [{ name: "PNG 图片", extensions: ["png"] }],
+  });
 }
 
 export async function openCaptureEditor(id: string): Promise<void> {

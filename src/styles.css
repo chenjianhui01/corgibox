@@ -1123,6 +1123,12 @@ html.pin-window body {
   place-items: center;
   overflow: hidden;
   background: rgba(28, 30, 32, 0.92);
+  cursor: grab;
+  user-select: none;
+}
+
+.pin-window:active {
+  cursor: grabbing;
 }
 
 .pin-window > img {
@@ -1147,6 +1153,7 @@ html.pin-window body {
   background: rgba(20, 22, 24, 0.76);
   color: #f1efe9;
   opacity: 0;
+  cursor: pointer;
 }
 
 .pin-window:hover .pin-close {
@@ -1156,6 +1163,101 @@ html.pin-window body {
 .pin-status {
   color: #d6d8db;
   font-size: 12px;
+}
+
+html.editor-window,
+html.editor-window body {
+  background: transparent;
+}
+
+.editor-page {
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
+  border-radius: 10px;
+  background: transparent;
+}
+
+.editor-stage {
+  position: relative;
+  display: grid;
+  min-height: 0;
+  place-items: center;
+  padding: 8px;
+  background: #181a1c;
+}
+
+.editor-stage canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  cursor: crosshair;
+}
+
+.editor-stage canvas.move-cursor {
+  cursor: grab;
+}
+
+.editor-stage canvas.move-cursor:active {
+  cursor: grabbing;
+}
+
+.editor-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(20, 22, 24, 0.74);
+  color: #c8cbd0;
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.editor-bottom-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 58px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: #202326;
+}
+
+.editor-drag-handle {
+  padding-right: 4px;
+  color: #8e9298;
+  font-size: 10px;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.editor-bottom-bar .editor-tools,
+.editor-bottom-bar .editor-properties,
+.editor-bottom-bar .editor-actions {
+  flex: 0 0 auto;
+}
+
+.editor-bottom-bar .editor-actions {
+  margin-left: auto;
+  gap: 5px;
+}
+
+.editor-bottom-bar .primary-button {
+  min-height: 30px;
+  padding: 5px 10px;
+}
+
+@media (max-width: 620px) {
+  .editor-drag-handle {
+    display: none;
+  }
+
+  .editor-properties > label:first-child {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {

@@ -4,6 +4,7 @@ mod clipboard;
 mod logging;
 mod menu;
 mod storage;
+mod windows;
 
 use logging::LogStore;
 use storage::Database;
@@ -12,6 +13,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             #[cfg(all(target_os = "macos", not(debug_assertions)))]
@@ -71,6 +73,8 @@ pub fn run() {
             commands::copy_activity,
             commands::get_capture_image,
             commands::save_capture_annotation,
+            commands::copy_capture_data,
+            commands::save_capture_copy,
             commands::open_capture_editor,
             commands::pin_capture,
             commands::set_clipboard_paused,
