@@ -3,6 +3,7 @@ mod clipboard;
 mod commands;
 mod logging;
 mod menu;
+mod ocr;
 mod source_app;
 mod storage;
 mod window_picker;
@@ -49,11 +50,35 @@ pub fn run() {
                     );
                 }
             }
+            for (accelerator, silent) in ocr::OCR_SHORTCUTS {
+                let result =
+                    app.global_shortcut()
+                        .on_shortcut(accelerator, move |app, _shortcut, event| {
+                            if event.state == ShortcutState::Pressed {
+                                ocr::start_background_screenshot_ocr(app.clone(), silent);
+                            }
+                        });
+                if let Err(error) = result {
+                    let _ = store.append(
+                        logging::LogLevel::Warn,
+                        "permission",
+                        &format!("OCR shortcut registration failed: {accelerator}: {error}"),
+                    );
+                } else {
+                    let _ = store.append(
+                        logging::LogLevel::Info,
+                        "permission",
+                        &format!("OCR shortcut registered: {accelerator}"),
+                    );
+                }
+            }
             let clipboard_state =
                 clipboard::start_monitor(app.handle().clone(), database.clone(), store.clone());
             app.manage(clipboard_state);
             app.manage(windows::EditorSession::default());
+            app.manage(windows::OcrResultSession::default());
             app.manage(window_picker::WindowPickerSession::default());
+            app.manage(ocr::OcrService::default());
             app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
@@ -89,6 +114,11 @@ pub fn run() {
             commands::get_window_picker_session,
             commands::capture_selected_window,
             commands::cancel_window_picker,
+            ocr::ocr_recognize_capture,
+            ocr::ocr_get_session,
+            ocr::ocr_update_text,
+            ocr::ocr_copy_text,
+            ocr::start_screenshot_ocr,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run CorgiBox");

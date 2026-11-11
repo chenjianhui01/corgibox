@@ -7,6 +7,7 @@ import {
   Hand,
   Pencil,
   Pin,
+  ScanText,
   Square,
   Type,
   Undo2,
@@ -23,6 +24,7 @@ import {
   copyCaptureData,
   getEditorSession,
   getCaptureImage,
+  ocrRecognizeCapture,
   pinCaptureSnapshot,
   saveCaptureAnnotation,
   saveCaptureCopy,
@@ -452,6 +454,25 @@ export function CaptureEditor() {
     }
   };
 
+  const handleOcr = async () => {
+    const image = currentCanvasData();
+    if (!image || !capture) {
+      return;
+    }
+    setStatus("正在识别文字…");
+    try {
+      await ocrRecognizeCapture({
+        captureId: capture.id,
+        imageDataUrl: image,
+        force: true,
+        options: { mode: "paragraph" },
+      });
+      setStatus("OCR 结果已打开");
+    } catch (error) {
+      setStatus(`文字识别失败：${String(error)}`);
+    }
+  };
+
   const handleClose = async () => {
     if (capture && shapes.length > 0) {
       const image = currentCanvasData();
@@ -564,6 +585,15 @@ export function CaptureEditor() {
             onClick={() => setShapes((current) => current.slice(0, -1))}
           >
             <Undo2 size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="识别文字"
+            title="识别文字"
+            data-tooltip="OCR 识别文字"
+            onClick={() => void handleOcr()}
+          >
+            <ScanText size={17} />
           </button>
           <button
             className="icon-button"

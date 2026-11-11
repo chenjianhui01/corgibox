@@ -22,6 +22,28 @@ pub struct EditorPayload {
 #[derive(Default)]
 pub struct EditorSession(pub Mutex<Option<EditorPayload>>);
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrResultPayload {
+    pub document_id: String,
+    pub capture_id: String,
+    pub path: String,
+    pub text: String,
+    pub original_text: String,
+    pub language: Option<String>,
+    pub engine: String,
+    pub recognition_level: String,
+    pub confidence: Option<f64>,
+    pub mode: String,
+    pub duration_ms: u64,
+    pub capture_width: u32,
+    pub capture_height: u32,
+    pub copied_to_clipboard: bool,
+}
+
+#[derive(Default)]
+pub struct OcrResultSession(pub Mutex<Option<OcrResultPayload>>);
+
 pub fn show_capture_editor(
     app: &AppHandle,
     id: &str,
@@ -62,6 +84,28 @@ pub fn show_capture_editor(
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to("editor", "editor-prepare", payload)
         .map_err(|error| error.to_string())
+}
+
+pub fn show_ocr_result(
+    app: &AppHandle,
+    payload: OcrResultPayload,
+) -> Result<OcrResultPayload, String> {
+    let window = app
+        .get_webview_window("ocr-result")
+        .ok_or_else(|| "ocr result window not found".to_string())?;
+    if window.is_visible().unwrap_or(false) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    window
+        .set_size(LogicalSize::new(760.0, 520.0))
+        .map_err(|error| error.to_string())?;
+    center_on_cursor_monitor(app, &window, 760.0, 520.0)?;
+    *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
+        .map_err(|error| error.to_string())?;
+    Ok(payload)
 }
 
 pub fn show_pinned_capture(

@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.chenjianhui01.corgibox",
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "beforeDevCommand": "./scripts/build_vision_ocr.sh && pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "./scripts/build_vision_ocr.sh && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -63,6 +63,20 @@
         "skipTaskbar": true,
         "acceptFirstMouse": true,
         "visible": false
+      },
+      {
+        "label": "ocr-result",
+        "title": "OCR 结果",
+        "url": "index.html?window=ocr-result",
+        "width": 760,
+        "height": 520,
+        "minWidth": 480,
+        "minHeight": 320,
+        "resizable": true,
+        "decorations": false,
+        "skipTaskbar": true,
+        "acceptFirstMouse": true,
+        "visible": false
       }
     ],
     "security": {
@@ -76,6 +90,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "externalBin": ["binaries/vision-ocr"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

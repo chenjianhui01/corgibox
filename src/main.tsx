@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { CaptureEditor } from "./pages/CaptureEditor";
+import { OcrResult } from "./pages/OcrResult";
 import { PinnedCapture } from "./pages/PinnedCapture";
 import { QuickPanel } from "./pages/QuickPanel";
 import { WindowPicker } from "./pages/WindowPicker";
@@ -21,6 +22,9 @@ if (windowMode === "pin") {
 if (windowMode === "window-picker") {
   document.documentElement.classList.add("window-picker-root");
 }
+if (windowMode === "ocr-result") {
+  document.documentElement.classList.add("ocr-window-root");
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -32,6 +36,8 @@ createRoot(document.getElementById("root")!).render(
       <PinnedCapture />
     ) : windowMode === "window-picker" ? (
       <WindowPicker />
+    ) : windowMode === "ocr-result" ? (
+      <OcrResult />
     ) : (
       <App />
     )}

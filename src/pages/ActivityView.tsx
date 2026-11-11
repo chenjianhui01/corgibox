@@ -6,6 +6,7 @@ import {
   Heart,
   Pencil,
   Pin,
+  ScanText,
   Search,
   Sparkles,
   Square,
@@ -22,10 +23,12 @@ import {
   openCaptureEditor,
   openScreenCaptureSettings,
   openWindowPicker,
+  ocrRecognizeCapture,
   pinCapture,
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
   showWindow,
+  startScreenshotOcr,
   toggleActivityFavorite,
   toggleActivityPinned,
 } from "../lib/tauri";
@@ -136,6 +139,10 @@ export function ActivityView({
       unlisten = await Promise.all([
         listen("capture-completed", refresh),
         listen("clipboard-updated", refresh),
+        listen<string>("capture-failed", (event) => {
+          setBusyMode(null);
+          setStatus(`截图失败：${event.payload}`);
+        }),
       ]);
     });
     const refreshWhenVisible = () => {
@@ -227,6 +234,29 @@ export function ActivityView({
     }
   };
 
+  const handleOcr = async (item: ActivityRecord) => {
+    setStatus("正在打开 OCR 结果…");
+    try {
+      await ocrRecognizeCapture({
+        captureId: item.id,
+        force: false,
+        options: { mode: "paragraph" },
+      });
+      setStatus("OCR 结果已打开");
+    } catch (error) {
+      setStatus(`OCR 失败：${String(error)}`);
+    }
+  };
+
+  const handleScreenshotOcr = async () => {
+    setStatus("请选择要识别的屏幕区域…");
+    try {
+      await startScreenshotOcr();
+    } catch (error) {
+      setStatus(`截图 OCR 失败：${String(error)}`);
+    }
+  };
+
   const handleDelete = async (item: ActivityRecord) => {
     if (!window.confirm("确认删除这条记录？")) {
       return;
@@ -263,6 +293,14 @@ export function ActivityView({
           >
             <Square size={16} />
             窗口截图
+          </button>
+          <button
+            className="secondary-button"
+            disabled={busyMode !== null}
+            onClick={() => void handleScreenshotOcr()}
+          >
+            <ScanText size={16} />
+            截图 OCR
           </button>
           <button
             className="primary-button"
@@ -464,6 +502,13 @@ export function ActivityView({
                         onClick={() => void openCaptureEditor(item.id)}
                       >
                         <Pencil size={15} />
+                      </button>
+                      <button
+                        aria-label="识别截图文字"
+                        title="识别文字"
+                        onClick={() => void handleOcr(item)}
+                      >
+                        <ScanText size={15} />
                       </button>
                       <button
                         aria-label="固定到桌面"

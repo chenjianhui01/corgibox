@@ -9,6 +9,8 @@ import type {
   CaptureRecord,
   LogEntry,
   LogLevel,
+  OcrOptions,
+  OcrResultPayload,
   WindowPickerPayload,
 } from "../types";
 
@@ -46,6 +48,37 @@ export async function captureSelectedWindow(id: number): Promise<void> {
 
 export async function cancelWindowPicker(): Promise<void> {
   await invoke("cancel_window_picker");
+}
+
+export async function ocrRecognizeCapture(options: {
+  captureId: string;
+  imageDataUrl?: string;
+  force?: boolean;
+  options?: OcrOptions;
+}): Promise<OcrResultPayload> {
+  return invoke<OcrResultPayload>("ocr_recognize_capture", options);
+}
+
+export async function getOcrResultSession(): Promise<OcrResultPayload | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return invoke<OcrResultPayload | null>("ocr_get_session");
+}
+
+export async function updateOcrText(
+  documentId: string,
+  text: string,
+): Promise<void> {
+  await invoke("ocr_update_text", { documentId, text });
+}
+
+export async function copyOcrText(documentId: string): Promise<void> {
+  await invoke("ocr_copy_text", { documentId });
+}
+
+export async function startScreenshotOcr(silent = false): Promise<void> {
+  await invoke("start_screenshot_ocr", { silent });
 }
 
 export async function requestScreenCapturePermission(): Promise<boolean> {

@@ -77,3 +77,29 @@ export interface WindowPickerPayload {
   height: number;
   initialWindowId: number | null;
 }
+
+export type OcrMode = "paragraph" | "raw" | "code";
+
+export interface OcrOptions {
+  languages?: string[];
+  level?: "accurate" | "fast";
+  languageCorrection?: boolean;
+  mode?: OcrMode;
+}
+
+export interface OcrResultPayload {
+  documentId: string;
+  captureId: string;
+  path: string;
+  text: string;
+  originalText: string;
+  language: string | null;
+  engine: string;
+  recognitionLevel: string;
+  confidence: number | null;
+  mode: OcrMode;
+  durationMs: number;
+  captureWidth: number;
+  captureHeight: number;
+  copiedToClipboard: boolean;
+}

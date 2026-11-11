@@ -89,6 +89,45 @@ pub struct CaptureImage {
     pub data_url: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct NewOcrDocument {
+    pub id: String,
+    pub capture_id: String,
+    pub text: String,
+    pub language: Option<String>,
+    pub engine: String,
+    pub recognition_level: String,
+    pub confidence: Option<f64>,
+    pub mode: String,
+    pub blocks_json: String,
+    pub duration_ms: u64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrDocument {
+    pub id: String,
+    pub capture_id: String,
+    pub text: String,
+    pub edited_text: Option<String>,
+    pub language: Option<String>,
+    pub engine: String,
+    pub recognition_level: String,
+    pub confidence: Option<f64>,
+    pub mode: String,
+    pub blocks_json: String,
+    pub duration_ms: u64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl OcrDocument {
+    pub fn display_text(&self) -> &str {
+        self.edited_text.as_deref().unwrap_or(&self.text)
+    }
+}
+
 impl Database {
     pub fn open(app_data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
@@ -152,10 +191,27 @@ impl Database {
                     height INTEGER,
                     content_hash TEXT NOT NULL UNIQUE
                 );
+                CREATE TABLE IF NOT EXISTS ocr_documents (
+                    id TEXT PRIMARY KEY,
+                    capture_id TEXT NOT NULL REFERENCES capture_details(activity_id) ON DELETE CASCADE,
+                    text TEXT NOT NULL,
+                    edited_text TEXT,
+                    language TEXT,
+                    engine TEXT NOT NULL,
+                    recognition_level TEXT NOT NULL,
+                    confidence REAL,
+                    mode TEXT NOT NULL,
+                    blocks_json TEXT NOT NULL DEFAULT '[]',
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_activities_created_at
                     ON activities(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_activities_kind
                     ON activities(kind);
+                CREATE INDEX IF NOT EXISTS idx_ocr_documents_capture
+                    ON ocr_documents(capture_id, created_at DESC);
                 ",
             )
             .map_err(|error| error.to_string())?;
@@ -438,6 +494,101 @@ impl Database {
         })
     }
 
+    pub fn insert_ocr_document(&self, document: NewOcrDocument) -> Result<OcrDocument, String> {
+        {
+            let mut connection = self.connection.lock().unwrap();
+            let transaction = connection
+                .transaction()
+                .map_err(|error| error.to_string())?;
+            transaction
+                .execute(
+                    "INSERT INTO ocr_documents
+                     (id, capture_id, text, language, engine, recognition_level,
+                      confidence, mode, blocks_json, duration_ms, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                    params![
+                        document.id,
+                        document.capture_id.clone(),
+                        document.text,
+                        document.language,
+                        document.engine,
+                        document.recognition_level,
+                        document.confidence,
+                        document.mode,
+                        document.blocks_json,
+                        document.duration_ms as i64,
+                        document.created_at
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            transaction
+                .execute(
+                    "UPDATE activities
+                     SET search_text = trim(search_text || ' ' || ?1)
+                     WHERE id = ?2",
+                    params![document.text, document.capture_id],
+                )
+                .map_err(|error| error.to_string())?;
+            transaction.commit().map_err(|error| error.to_string())?;
+        }
+        self.get_ocr_document(&document.id)
+    }
+
+    pub fn get_ocr_document(&self, id: &str) -> Result<OcrDocument, String> {
+        let connection = self.connection.lock().unwrap();
+        connection
+            .query_row(
+                "SELECT id, capture_id, text, edited_text, language, engine,
+                        recognition_level, confidence, mode, blocks_json,
+                        duration_ms, created_at, updated_at
+                 FROM ocr_documents
+                 WHERE id = ?1",
+                params![id],
+                ocr_document_from_row,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("OCR 记录不存在：{id}"))
+    }
+
+    pub fn latest_ocr_document_for_capture(
+        &self,
+        capture_id: &str,
+    ) -> Result<Option<OcrDocument>, String> {
+        let connection = self.connection.lock().unwrap();
+        connection
+            .query_row(
+                "SELECT id, capture_id, text, edited_text, language, engine,
+                        recognition_level, confidence, mode, blocks_json,
+                        duration_ms, created_at, updated_at
+                 FROM ocr_documents
+                 WHERE capture_id = ?1
+                 ORDER BY created_at DESC
+                 LIMIT 1",
+                params![capture_id],
+                ocr_document_from_row,
+            )
+            .optional()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn update_ocr_text(&self, id: &str, text: &str) -> Result<OcrDocument, String> {
+        let connection = self.connection.lock().unwrap();
+        let updated = connection
+            .execute(
+                "UPDATE ocr_documents
+                 SET edited_text = ?1, updated_at = ?2
+                 WHERE id = ?3",
+                params![text, chrono::Utc::now().to_rfc3339(), id],
+            )
+            .map_err(|error| error.to_string())?;
+        if updated == 0 {
+            return Err(format!("OCR 记录不存在：{id}"));
+        }
+        drop(connection);
+        self.get_ocr_document(id)
+    }
+
     pub fn save_clipboard_image(
         &self,
         id: &str,
@@ -571,6 +722,24 @@ fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
     })
 }
 
+fn ocr_document_from_row(row: &Row<'_>) -> rusqlite::Result<OcrDocument> {
+    Ok(OcrDocument {
+        id: row.get(0)?,
+        capture_id: row.get(1)?,
+        text: row.get(2)?,
+        edited_text: row.get(3)?,
+        language: row.get(4)?,
+        engine: row.get(5)?,
+        recognition_level: row.get(6)?,
+        confidence: row.get(7)?,
+        mode: row.get(8)?,
+        blocks_json: row.get(9)?,
+        duration_ms: row.get::<_, i64>(10)? as u64,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+    })
+}
+
 fn ensure_column(
     connection: &Connection,
     table: &str,
@@ -698,6 +867,62 @@ mod tests {
             .unwrap();
         assert_eq!(favorites.len(), 1);
         assert!(favorites[0].favorite);
+    }
+
+    #[test]
+    fn stores_and_searches_ocr_documents() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png(dir.path());
+        db.insert_capture(NewCapture {
+            id: "capture-ocr".into(),
+            path,
+            mode: "region".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: "2026-11-11T05:00:00Z".into(),
+            source_app_name: Some("Finder".into()),
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        let document = db
+            .insert_ocr_document(NewOcrDocument {
+                id: "ocr-1".into(),
+                capture_id: "capture-ocr".into(),
+                text: "柯基盒 OCR 搜索文本".into(),
+                language: Some("zh-Hans".into()),
+                engine: "Apple Vision".into(),
+                recognition_level: "accurate".into(),
+                confidence: Some(0.92),
+                mode: "paragraph".into(),
+                blocks_json: "[]".into(),
+                duration_ms: 650,
+                created_at: "2026-11-11T05:01:00Z".into(),
+            })
+            .unwrap();
+        assert_eq!(document.capture_id, "capture-ocr");
+
+        let items = db
+            .list_activities(ActivityQuery {
+                query: Some("搜索文本".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "capture-ocr");
+
+        let updated = db.update_ocr_text("ocr-1", "人工校对后的文字").unwrap();
+        assert_eq!(updated.display_text(), "人工校对后的文字");
+        assert_eq!(
+            db.latest_ocr_document_for_capture("capture-ocr")
+                .unwrap()
+                .unwrap()
+                .id,
+            "ocr-1"
+        );
     }
 
     #[test]

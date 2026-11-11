@@ -6,6 +6,7 @@ import {
   Monitor,
   Pause,
   Play,
+  ScanText,
   Search,
   Settings,
   Square,
@@ -26,6 +27,7 @@ import {
   showScreenCapturePermissionDialog,
   setClipboardPaused,
   showWindow,
+  startScreenshotOcr,
   writeDiagnosticLog,
 } from "../lib/tauri";
 import type { ActivityRecord, CaptureMode } from "../types";
@@ -101,6 +103,10 @@ export function QuickPanel() {
       unlisten = await Promise.all([
         listen("capture-completed", refresh),
         listen("clipboard-updated", refresh),
+        listen<string>("capture-failed", (event) => {
+          setBusy(false);
+          setStatus(`截图失败：${event.payload}`);
+        }),
       ]);
     });
     return () => unlisten.forEach((dispose) => dispose());
@@ -157,6 +163,15 @@ export function QuickPanel() {
     }
   };
 
+  const handleScreenshotOcr = async () => {
+    setStatus("请选择要识别的屏幕区域…");
+    try {
+      await startScreenshotOcr();
+    } catch (error) {
+      setStatus(`截图 OCR 失败：${String(error)}`);
+    }
+  };
+
   return (
     <main className="quick-panel">
       <header className="quick-header" data-tauri-drag-region>
@@ -186,6 +201,16 @@ export function QuickPanel() {
             <kbd>{shortcut}</kbd>
           </button>
         ))}
+        <button
+          className="capture-action"
+          aria-label="截图 OCR"
+          disabled={busy}
+          onClick={() => void handleScreenshotOcr()}
+        >
+          <ScanText size={20} />
+          <span>截图 OCR</span>
+          <kbd>⌃⌥O</kbd>
+        </button>
       </section>
 
       <label className="search-field quick-search">
