@@ -52,7 +52,7 @@ pub fn show_capture_editor(
         .set_size(LogicalSize::new(display_width, display_height))
         .map_err(|error| error.to_string())?;
 
-    position_near_cursor(app, &window, display_width, display_height)?;
+    center_on_cursor_monitor(app, &window, display_width, display_height)?;
     let payload = EditorPayload {
         id: id.to_string(),
         path: path.to_string(),
@@ -133,7 +133,7 @@ fn urlencoding(value: &str) -> String {
         .collect()
 }
 
-fn position_near_cursor(
+fn center_on_cursor_monitor(
     app: &AppHandle,
     window: &tauri::WebviewWindow,
     width: f64,
@@ -150,24 +150,59 @@ fn position_near_cursor(
         .unwrap_or(1.0);
     let physical_width = width * scale;
     let physical_height = height * scale;
-    let mut x = cursor.x - physical_width / 2.0;
-    let mut y = cursor.y + 18.0;
 
     if let Some(monitor) = monitor {
         let position = monitor.position();
         let size = monitor.size();
-        let min_x = position.x as f64 + 8.0;
-        let min_y = position.y as f64 + 8.0;
-        let max_x =
-            position.x as f64 + size.width as f64 - physical_width - 8.0;
-        let max_y =
-            position.y as f64 + size.height as f64 - physical_height - 8.0;
-        x = x.clamp(min_x, max_x.max(min_x));
-        y = y.clamp(min_y, max_y.max(min_y));
+        let (x, y) = centered_position(
+            position.x,
+            position.y,
+            size.width,
+            size.height,
+            physical_width,
+            physical_height,
+        );
+        return window
+            .set_position(PhysicalPosition::new(x, y))
+            .map_err(|error| error.to_string());
     }
 
-    window
-        .set_position(PhysicalPosition::new(x as i32, y as i32))
-        .map_err(|error| error.to_string())
+    window.center().map_err(|error| error.to_string())
+}
+
+fn centered_position(
+    monitor_x: i32,
+    monitor_y: i32,
+    monitor_width: u32,
+    monitor_height: u32,
+    window_width: f64,
+    window_height: f64,
+) -> (i32, i32) {
+    let x = monitor_x as f64
+        + (monitor_width as f64 - window_width).max(0.0) / 2.0;
+    let y = monitor_y as f64
+        + (monitor_height as f64 - window_height).max(0.0) / 2.0;
+    (x as i32, y as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::centered_position;
+
+    #[test]
+    fn centers_editor_on_monitor() {
+        assert_eq!(
+            centered_position(100, 50, 1920, 1080, 800.0, 600.0),
+            (660, 290)
+        );
+    }
+
+    #[test]
+    fn keeps_oversized_editor_inside_monitor_origin() {
+        assert_eq!(
+            centered_position(-1200, 0, 1200, 800, 1400.0, 900.0),
+            (-1200, 0)
+        );
+    }
 }
 
