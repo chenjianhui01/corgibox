@@ -37,8 +37,8 @@
 首版暂用以下默认组合，全部允许后续修改，并检测系统或其他应用的快捷键冲突：
 
 - 快速面板：`Control + Option + Space`
-- 区域截图：`Control + Option + A`
-- 窗口截图：`Fn + F1`，备用 `Control + Option + W`
+- 区域截图：`Fn + F1`，备用 `Control + Option + A`
+- 窗口截图：`Fn + F2`，备用 `Control + Option + W`
 - 全屏截图：`Control + Option + F`
 - 重复上次区域：`Control + Option + R`
 - OCR：`Control + Option + O`

@@ -12,9 +12,10 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const DEFAULT_SHORTCUTS: [(&str, CaptureMode); 5] = [
+pub const DEFAULT_SHORTCUTS: [(&str, CaptureMode); 6] = [
+    ("F1", CaptureMode::Region),
+    ("F2", CaptureMode::Window),
     ("Control+Alt+A", CaptureMode::Region),
-    ("F1", CaptureMode::Window),
     ("Control+Alt+W", CaptureMode::Window),
     ("Control+Alt+F", CaptureMode::Fullscreen),
     ("Control+Alt+R", CaptureMode::Repeat),
@@ -471,9 +472,12 @@ mod tests {
     }
 
     #[test]
-    fn registers_f1_for_native_window_capture() {
+    fn registers_function_keys_for_region_and_window_capture() {
         assert!(DEFAULT_SHORTCUTS
             .iter()
-            .any(|(accelerator, mode)| *accelerator == "F1" && *mode == CaptureMode::Window));
+            .any(|(accelerator, mode)| *accelerator == "F1" && *mode == CaptureMode::Region));
+        assert!(DEFAULT_SHORTCUTS
+            .iter()
+            .any(|(accelerator, mode)| *accelerator == "F2" && *mode == CaptureMode::Window));
     }
 }
