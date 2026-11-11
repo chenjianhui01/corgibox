@@ -3,8 +3,10 @@ use tauri::{
 };
 
 const EDITOR_TOOLBAR_HEIGHT: f64 = 58.0;
+const EDITOR_TOOLBAR_WRAP_HEIGHT: f64 = 104.0;
 const EDITOR_MAX_WIDTH: f64 = 960.0;
 const EDITOR_MAX_HEIGHT: f64 = 700.0;
+const EDITOR_MIN_WIDTH: f64 = 360.0;
 
 pub fn show_capture_editor(
     app: &AppHandle,
@@ -19,17 +21,22 @@ pub fn show_capture_editor(
     }
 
     let image_scale = (EDITOR_MAX_WIDTH / width.max(1) as f64)
-        .min((EDITOR_MAX_HEIGHT - EDITOR_TOOLBAR_HEIGHT) / height.max(1) as f64)
+        .min((EDITOR_MAX_HEIGHT - EDITOR_TOOLBAR_WRAP_HEIGHT) / height.max(1) as f64)
         .min(1.0);
-    let display_width = (width as f64 * image_scale).max(320.0);
+    let display_width = (width as f64 * image_scale).max(EDITOR_MIN_WIDTH);
+    let toolbar_height = if display_width < 720.0 {
+        EDITOR_TOOLBAR_WRAP_HEIGHT
+    } else {
+        EDITOR_TOOLBAR_HEIGHT
+    };
     let display_height =
-        (height as f64 * image_scale).max(150.0) + EDITOR_TOOLBAR_HEIGHT;
+        (height as f64 * image_scale).max(150.0) + toolbar_height;
     let url = format!("index.html?window=editor&id={}", urlencoding(id));
 
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("截图标注")
         .inner_size(display_width, display_height)
-        .min_inner_size(320.0, 210.0)
+        .min_inner_size(EDITOR_MIN_WIDTH, 254.0)
         .decorations(false)
         .always_on_top(true)
         .transparent(true)

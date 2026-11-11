@@ -116,7 +116,6 @@ pub fn run_capture(
     mode: CaptureMode,
 ) -> Result<CaptureRecord, String> {
     if !screen_capture_allowed() {
-        let _ = request_screen_capture_access();
         return Err(
             "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒"
                 .to_string(),
@@ -173,17 +172,7 @@ pub fn run_capture(
                 state.suppress_hash(hash);
             }
         }
-        let preview = image.thumbnail(520, 360);
-        let mut preview_bytes = Cursor::new(Vec::new());
-        preview
-            .write_to(&mut preview_bytes, image::ImageFormat::Png)
-            .map_err(|error| format!("无法生成预览：{error}"))?;
-        let preview_data_url = format!(
-            "data:image/png;base64,{}",
-            STANDARD.encode(preview_bytes.into_inner())
-        );
-
-        let record = CaptureRecord {
+        let mut record = CaptureRecord {
             id: id.clone(),
             path: path.display().to_string(),
             mode: mode.slug().to_string(),
@@ -191,7 +180,7 @@ pub fn run_capture(
             width,
             height,
             copied_to_clipboard: Some(copied_to_clipboard),
-            preview_data_url,
+            preview_data_url: String::new(),
         };
         database
             .insert_capture(NewCapture {
@@ -213,6 +202,15 @@ pub fn run_capture(
                 &format!("open floating editor failed: {error}"),
             );
         }
+        let preview = image.thumbnail(520, 360);
+        let mut preview_bytes = Cursor::new(Vec::new());
+        preview
+            .write_to(&mut preview_bytes, image::ImageFormat::Png)
+            .map_err(|error| format!("无法生成预览：{error}"))?;
+        record.preview_data_url = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(preview_bytes.into_inner())
+        );
         let _ = store.append(
             LogLevel::Info,
             "capture",

@@ -1242,7 +1242,7 @@ html.editor-window body {
   gap: 10px;
   min-height: 58px;
   padding: 8px 10px;
-  overflow-x: auto;
+  overflow: hidden;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   background: #202326;
 }
@@ -1271,12 +1271,26 @@ html.editor-window body {
   padding: 5px 10px;
 }
 
-@media (max-width: 620px) {
+@media (max-width: 719px) {
+  .editor-bottom-bar {
+    flex-wrap: wrap;
+    align-content: center;
+    min-height: 104px;
+  }
+
   .editor-drag-handle {
     display: none;
   }
 
-  .editor-properties > label:first-child {
+  .editor-bottom-bar .editor-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 520px) {
+  .editor-properties {
     display: none;
   }
 }

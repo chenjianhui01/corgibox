@@ -21,6 +21,7 @@ import {
   openCaptureEditor,
   openScreenCaptureSettings,
   requestScreenCapturePermission,
+  showScreenCapturePermissionDialog,
   setClipboardPaused,
   showWindow,
   writeDiagnosticLog,
@@ -97,6 +98,7 @@ export function QuickPanel() {
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
         setPermissionDenied(true);
         setStatus("需要屏幕录制权限，授权后请重新打开柯基盒。");
+        await showScreenCapturePermissionDialog();
       } else {
         setStatus(`截图失败：${message}`);
       }

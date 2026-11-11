@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { message, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
   ActivityQuery,
@@ -33,6 +33,19 @@ export async function requestScreenCapturePermission(): Promise<boolean> {
     return false;
   }
   return invoke<boolean>("request_screen_capture_permission");
+}
+
+export async function showScreenCapturePermissionDialog(): Promise<void> {
+  if (!isTauri()) {
+    return;
+  }
+  await message(
+    "柯基盒还没有获得当前版本的屏幕录制权限。请在系统设置中启用 CorgiBox，然后完全退出并重新打开应用。",
+    {
+      title: "需要屏幕录制权限",
+      kind: "warning",
+    },
+  );
 }
 
 export async function openScreenCaptureSettings(): Promise<void> {

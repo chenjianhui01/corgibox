@@ -20,6 +20,7 @@ import {
   openScreenCaptureSettings,
   pinCapture,
   requestScreenCapturePermission,
+  showScreenCapturePermissionDialog,
   showWindow,
   toggleActivityFavorite,
   toggleActivityPinned,
@@ -124,6 +125,7 @@ export function ActivityView({
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
         setPermissionDenied(true);
         setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
+        await showScreenCapturePermissionDialog();
       } else {
         setStatus(`截图失败：${message}`);
       }
