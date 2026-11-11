@@ -1,21 +1,29 @@
 import {
+  Clipboard,
   Copy,
   Crop,
   Maximize,
   Monitor,
+  Pause,
+  Play,
   Search,
   Settings,
   Square,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   captureScreenshot,
+  copyActivity,
+  isTauri,
+  listActivities,
+  openCaptureEditor,
+  setClipboardPaused,
   showWindow,
   writeDiagnosticLog,
 } from "../lib/tauri";
-import type { CaptureMode } from "../types";
+import type { ActivityRecord, CaptureMode } from "../types";
 
 const captureActions: Array<{
   icon: typeof Crop;
@@ -32,6 +40,39 @@ const captureActions: Array<{
 export function QuickPanel() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [query, setQuery] = useState("");
+  const [clipboardPaused, setClipboardPausedState] = useState(false);
+
+  const loadActivities = async () => {
+    if (!isTauri()) {
+      return;
+    }
+    try {
+      setActivities(await listActivities({ query: query.trim() || undefined, limit: 8 }));
+    } catch (error) {
+      setStatus(`读取历史失败：${String(error)}`);
+    }
+  };
+
+  useEffect(() => {
+    void loadActivities();
+  }, [query]);
+
+  useEffect(() => {
+    if (!isTauri()) {
+      return;
+    }
+    let unlisten: Array<() => void> = [];
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      const refresh = () => void loadActivities();
+      unlisten = await Promise.all([
+        listen("capture-completed", refresh),
+        listen("clipboard-updated", refresh),
+      ]);
+    });
+    return () => unlisten.forEach((dispose) => dispose());
+  }, []);
 
   const handleCapture = async (label: string, mode: CaptureMode) => {
     setBusy(true);
@@ -46,6 +87,7 @@ export function QuickPanel() {
             ? "截图已保存，但复制失败"
             : "截图已保存",
       );
+      await loadActivities();
     } catch (error) {
       setStatus(`截图失败：${String(error)}`);
     } finally {
@@ -58,6 +100,16 @@ export function QuickPanel() {
       await getCurrentWindow().hide();
     } catch {
       setStatus("当前为浏览器预览模式");
+    }
+  };
+
+  const toggleClipboard = async () => {
+    try {
+      const paused = await setClipboardPaused(!clipboardPaused);
+      setClipboardPausedState(paused);
+      setStatus(paused ? "剪贴板监听已暂停" : "剪贴板监听已恢复");
+    } catch (error) {
+      setStatus(`切换剪贴板监听失败：${String(error)}`);
     }
   };
 
@@ -95,14 +147,50 @@ export function QuickPanel() {
       <label className="search-field quick-search">
         <Search size={16} />
         <span className="sr-only">搜索历史</span>
-        <input type="search" aria-label="搜索历史" placeholder="搜索最近内容" />
+        <input
+          type="search"
+          aria-label="搜索历史"
+          placeholder="搜索最近内容"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       </label>
 
-      <section className="quick-empty">
-        <Copy size={22} />
-        <strong>历史还是空的</strong>
-        <span>截图和复制内容会自动出现在这里。</span>
-      </section>
+      {activities.length > 0 ? (
+        <section className="quick-history" aria-label="最近历史">
+          {activities.map((item) => (
+            <button
+              key={item.id}
+              className="quick-history-item"
+              onClick={() => {
+                if (item.kind === "capture") {
+                  void openCaptureEditor(item.id);
+                } else {
+                  void copyActivity(item.id);
+                }
+              }}
+            >
+              <span className="quick-history-thumb">
+                {item.previewDataUrl ? (
+                  <img src={item.previewDataUrl} alt="" />
+                ) : (
+                  <Clipboard size={16} />
+                )}
+              </span>
+              <span>
+                <strong>{item.title}</strong>
+                <small>{item.text?.slice(0, 70) ?? `${item.width} × ${item.height}`}</small>
+              </span>
+            </button>
+          ))}
+        </section>
+      ) : (
+        <section className="quick-empty">
+          <Copy size={22} />
+          <strong>历史还是空的</strong>
+          <span>截图和复制内容会自动出现在这里。</span>
+        </section>
+      )}
 
       {status && (
         <div className="inline-status" role="status" aria-live="polite">
@@ -111,9 +199,19 @@ export function QuickPanel() {
       )}
 
       <footer className="quick-footer">
-        <button className="text-button" onClick={() => void showWindow("main")}>
-          打开管理窗口
-        </button>
+        <div className="empty-actions">
+          <button className="text-button" onClick={() => void showWindow("main")}>
+            打开管理窗口
+          </button>
+          <button
+            className="icon-button"
+            aria-label={clipboardPaused ? "恢复剪贴板监听" : "暂停剪贴板监听"}
+            title={clipboardPaused ? "恢复剪贴板监听" : "暂停剪贴板监听"}
+            onClick={() => void toggleClipboard()}
+          >
+            {clipboardPaused ? <Play size={16} /> : <Pause size={16} />}
+          </button>
+        </div>
         <button className="icon-button" aria-label="打开设置">
           <Settings size={16} />
         </button>

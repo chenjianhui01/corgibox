@@ -1,9 +1,12 @@
 use crate::capture::{self, CaptureMode, CaptureRecord};
 use crate::logging::{LogEntry, LogLevel, LogStore};
+use crate::storage::{ActivityQuery, ActivityRecord, CaptureImage, Database};
 use serde::Serialize;
 use std::fs;
 use std::process::Command;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,13 +35,15 @@ pub fn app_info(store: State<'_, LogStore>) -> AppInfo {
 pub async fn capture_screenshot(
     app: AppHandle,
     store: State<'_, LogStore>,
+    database: State<'_, Database>,
     mode: String,
 ) -> Result<CaptureRecord, String> {
     let mode = CaptureMode::parse(&mode)?;
     let store = store.inner().clone();
+    let database = database.inner().clone();
     let capture_app = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        capture::run_capture(&capture_app, &store, mode)
+        capture::run_capture(&capture_app, &store, &database, mode)
     })
     .await
     .map_err(|error| format!("截图任务异常：{error}"))??;
@@ -50,6 +55,141 @@ pub async fn capture_screenshot(
 #[tauri::command]
 pub fn latest_capture(app: AppHandle) -> Result<Option<CaptureRecord>, String> {
     capture::latest_capture(&app)
+}
+
+#[tauri::command]
+pub fn list_activities(
+    database: State<'_, Database>,
+    query: ActivityQuery,
+) -> Result<Vec<ActivityRecord>, String> {
+    database.list_activities(query)
+}
+
+#[tauri::command]
+pub fn toggle_activity_favorite(
+    database: State<'_, Database>,
+    id: String,
+) -> Result<bool, String> {
+    database.toggle_favorite(&id)
+}
+
+#[tauri::command]
+pub fn toggle_activity_pinned(
+    database: State<'_, Database>,
+    id: String,
+) -> Result<bool, String> {
+    database.toggle_pinned(&id)
+}
+
+#[tauri::command]
+pub fn delete_activity(database: State<'_, Database>, id: String) -> Result<(), String> {
+    database.delete_activity(&id)
+}
+
+#[tauri::command]
+pub fn copy_activity(
+    app: AppHandle,
+    database: State<'_, Database>,
+    id: String,
+) -> Result<(), String> {
+    let hash = database.copy_content_to_clipboard(&id)?;
+    if let Some(hash) = hash {
+        if let Some(state) = app.try_state::<crate::clipboard::ClipboardMonitorState>() {
+            state.suppress_hash(hash);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_capture_image(
+    database: State<'_, Database>,
+    id: String,
+) -> Result<CaptureImage, String> {
+    database.get_capture_image(&id)
+}
+
+#[tauri::command]
+pub fn save_capture_annotation(
+    database: State<'_, Database>,
+    id: String,
+    data_url: String,
+) -> Result<CaptureImage, String> {
+    database.save_annotation(&id, &data_url)
+}
+
+#[tauri::command]
+pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
+    let label = format!("editor-{}", sanitize_label(&id));
+    if let Some(window) = app.get_webview_window(&label) {
+        window.show().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+
+    let url = format!("index.html?window=editor&id={}", urlencoding(&id));
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+        .title("标注截图")
+        .inner_size(1100.0, 760.0)
+        .min_inner_size(760.0, 520.0)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
+    let label = format!("pin-{}", sanitize_label(&id));
+    if let Some(window) = app.get_webview_window(&label) {
+        window.show().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+
+    let url = format!("index.html?window=pin&id={}", urlencoding(&id));
+    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+        .title("柯基盒贴图")
+        .inner_size(520.0, 360.0)
+        .min_inner_size(180.0, 120.0)
+        .decorations(false)
+        .always_on_top(true)
+        .resizable(true)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_clipboard_paused(
+    state: State<'_, crate::clipboard::ClipboardMonitorState>,
+    paused: bool,
+) -> bool {
+    state.set_paused(paused);
+    state.is_paused()
+}
+
+fn sanitize_label(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn urlencoding(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]

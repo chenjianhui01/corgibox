@@ -1,0 +1,298 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  ArrowUpRight,
+  Pencil,
+  Save,
+  Square,
+  Type,
+  Undo2,
+  X,
+} from "lucide-react";
+import {
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  getCaptureImage,
+  saveCaptureAnnotation,
+} from "../lib/tauri";
+import type { CaptureImage } from "../types";
+
+type Tool = "rect" | "arrow" | "pen" | "text";
+type Point = { x: number; y: number };
+type Shape = {
+  tool: Tool;
+  color: string;
+  lineWidth: number;
+  points: Point[];
+  text?: string;
+};
+
+const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
+  { id: "rect", label: "矩形", icon: Square },
+  { id: "arrow", label: "箭头", icon: ArrowUpRight },
+  { id: "pen", label: "画笔", icon: Pencil },
+  { id: "text", label: "文字", icon: Type },
+];
+
+function drawArrow(
+  context: CanvasRenderingContext2D,
+  start: Point,
+  end: Point,
+  lineWidth: number,
+) {
+  const angle = Math.atan2(end.y - start.y, end.x - start.x);
+  const head = Math.max(12, lineWidth * 4);
+  context.beginPath();
+  context.moveTo(start.x, start.y);
+  context.lineTo(end.x, end.y);
+  context.lineTo(
+    end.x - head * Math.cos(angle - Math.PI / 6),
+    end.y - head * Math.sin(angle - Math.PI / 6),
+  );
+  context.moveTo(end.x, end.y);
+  context.lineTo(
+    end.x - head * Math.cos(angle + Math.PI / 6),
+    end.y - head * Math.sin(angle + Math.PI / 6),
+  );
+  context.stroke();
+}
+
+function drawShape(context: CanvasRenderingContext2D, shape: Shape) {
+  context.strokeStyle = shape.color;
+  context.fillStyle = shape.color;
+  context.lineWidth = shape.lineWidth;
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  const first = shape.points[0];
+  const last = shape.points[shape.points.length - 1];
+  if (!first || !last) {
+    return;
+  }
+
+  if (shape.tool === "rect") {
+    context.strokeRect(first.x, first.y, last.x - first.x, last.y - first.y);
+  } else if (shape.tool === "arrow") {
+    drawArrow(context, first, last, shape.lineWidth);
+  } else if (shape.tool === "pen") {
+    context.beginPath();
+    context.moveTo(first.x, first.y);
+    shape.points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
+    context.stroke();
+  } else if (shape.tool === "text" && shape.text) {
+    context.font = `${Math.max(18, shape.lineWidth * 5)}px -apple-system, sans-serif`;
+    context.fillText(shape.text, first.x, first.y);
+  }
+}
+
+export function CaptureEditor() {
+  const id = new URLSearchParams(window.location.search).get("id") ?? "";
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const baseImage = useRef<HTMLImageElement | null>(null);
+  const draft = useRef<Shape | null>(null);
+  const [capture, setCapture] = useState<CaptureImage | null>(null);
+  const [shapes, setShapes] = useState<Shape[]>([]);
+  const [tool, setTool] = useState<Tool>("rect");
+  const [color, setColor] = useState("#e8833a");
+  const [lineWidth, setLineWidth] = useState(4);
+  const [status, setStatus] = useState("拖动鼠标进行标注");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!id) {
+      setStatus("缺少截图 ID");
+      return;
+    }
+    void getCaptureImage(id)
+      .then((image) => {
+        setCapture(image);
+        const base = new Image();
+        base.onload = () => {
+          baseImage.current = base;
+          const canvas = canvasRef.current;
+          if (!canvas) {
+            return;
+          }
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext("2d");
+          context?.drawImage(base, 0, 0);
+        };
+        base.src = image.dataUrl;
+      })
+      .catch((error) => setStatus(`读取截图失败：${String(error)}`));
+  }, [id]);
+
+  const redraw = (currentDraft: Shape | null = draft.current) => {
+    const canvas = canvasRef.current;
+    const base = baseImage.current;
+    if (!canvas || !base) {
+      return;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) {
+      return;
+    }
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(base, 0, 0);
+    shapes.forEach((shape) => drawShape(context, shape));
+    if (currentDraft) {
+      drawShape(context, currentDraft);
+    }
+  };
+
+  useEffect(() => {
+    redraw();
+  }, [shapes]);
+
+  const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): Point => {
+    const canvas = canvasRef.current!;
+    const bounds = canvas.getBoundingClientRect();
+    return {
+      x: ((event.clientX - bounds.left) / bounds.width) * canvas.width,
+      y: ((event.clientY - bounds.top) / bounds.height) * canvas.height,
+    };
+  };
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const point = pointFromEvent(event);
+    if (tool === "text") {
+      const text = window.prompt("输入标注文字");
+      if (text?.trim()) {
+        setShapes((current) => [
+          ...current,
+          { tool, color, lineWidth, points: [point], text },
+        ]);
+      }
+      return;
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    draft.current = { tool, color, lineWidth, points: [point, point] };
+    redraw();
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!draft.current) {
+      return;
+    }
+    const point = pointFromEvent(event);
+    if (draft.current.tool === "pen") {
+      draft.current.points.push(point);
+    } else {
+      draft.current.points[1] = point;
+    }
+    redraw();
+  };
+
+  const handlePointerUp = () => {
+    if (!draft.current) {
+      return;
+    }
+    const completed = draft.current;
+    draft.current = null;
+    setShapes((current) => [...current, completed]);
+  };
+
+  const handleSave = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !capture) {
+      return;
+    }
+    setSaving(true);
+    setStatus("正在保存标注…");
+    try {
+      redraw();
+      const image = canvas.toDataURL("image/png");
+      await saveCaptureAnnotation(capture.id, image);
+      setStatus("标注已保存");
+    } catch (error) {
+      setStatus(`保存失败：${String(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <main className="editor-page">
+      <header className="editor-header" data-tauri-drag-region>
+        <div>
+          <strong>截图标注</strong>
+          <span>{status}</span>
+        </div>
+        <div className="editor-actions">
+          <button
+            className="icon-button"
+            aria-label="撤销"
+            title="撤销"
+            onClick={() => setShapes((current) => current.slice(0, -1))}
+          >
+            <Undo2 size={17} />
+          </button>
+          <button
+            className="primary-button"
+            disabled={saving || !capture}
+            onClick={() => void handleSave()}
+          >
+            <Save size={16} />
+            {saving ? "保存中…" : "保存"}
+          </button>
+          <button
+            className="icon-button"
+            aria-label="关闭标注窗口"
+            onClick={() => void getCurrentWindow().close()}
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </header>
+
+      <section className="editor-toolbar" aria-label="标注工具">
+        <div className="editor-tools">
+          {tools.map(({ id: toolId, label, icon: Icon }) => (
+            <button
+              key={toolId}
+              className={tool === toolId ? "active" : ""}
+              aria-label={label}
+              title={label}
+              onClick={() => setTool(toolId)}
+            >
+              <Icon size={17} />
+            </button>
+          ))}
+        </div>
+        <div className="editor-properties">
+          <label>
+            颜色
+            <input
+              type="color"
+              value={color}
+              onChange={(event) => setColor(event.target.value)}
+            />
+          </label>
+          <label>
+            粗细
+            <input
+              type="range"
+              min="2"
+              max="12"
+              value={lineWidth}
+              onChange={(event) => setLineWidth(Number(event.target.value))}
+            />
+          </label>
+        </div>
+      </section>
+
+      <section className="editor-canvas-wrap">
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+        />
+      </section>
+    </main>
+  );
+}

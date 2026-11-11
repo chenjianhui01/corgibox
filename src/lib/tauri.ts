@@ -1,7 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
+  ActivityQuery,
+  ActivityRecord,
   CaptureMode,
+  CaptureImage,
   CaptureRecord,
   LogEntry,
   LogLevel,
@@ -29,6 +32,54 @@ export async function loadLatestCapture(): Promise<CaptureRecord | null> {
     return null;
   }
   return invoke<CaptureRecord | null>("latest_capture");
+}
+
+export async function listActivities(
+  query: ActivityQuery = {},
+): Promise<ActivityRecord[]> {
+  if (!isTauri()) {
+    return [];
+  }
+  return invoke<ActivityRecord[]>("list_activities", { query });
+}
+
+export async function toggleActivityFavorite(id: string): Promise<boolean> {
+  return invoke<boolean>("toggle_activity_favorite", { id });
+}
+
+export async function toggleActivityPinned(id: string): Promise<boolean> {
+  return invoke<boolean>("toggle_activity_pinned", { id });
+}
+
+export async function deleteActivity(id: string): Promise<void> {
+  await invoke("delete_activity", { id });
+}
+
+export async function copyActivity(id: string): Promise<void> {
+  await invoke("copy_activity", { id });
+}
+
+export async function getCaptureImage(id: string): Promise<CaptureImage> {
+  return invoke<CaptureImage>("get_capture_image", { id });
+}
+
+export async function saveCaptureAnnotation(
+  id: string,
+  dataUrl: string,
+): Promise<CaptureImage> {
+  return invoke<CaptureImage>("save_capture_annotation", { id, dataUrl });
+}
+
+export async function openCaptureEditor(id: string): Promise<void> {
+  await invoke("open_capture_editor", { id });
+}
+
+export async function pinCapture(id: string): Promise<void> {
+  await invoke("pin_capture", { id });
+}
+
+export async function setClipboardPaused(paused: boolean): Promise<boolean> {
+  return invoke<boolean>("set_clipboard_paused", { paused });
 }
 
 export async function readLogs(limit = 200): Promise<LogEntry[]> {
@@ -67,7 +118,7 @@ export async function exportDiagnostics(): Promise<string> {
   return invoke<string>("export_diagnostics");
 }
 
-export async function showWindow(label: "main" | "quick"): Promise<void> {
+export async function showWindow(label: string): Promise<void> {
   if (!isTauri()) {
     return;
   }

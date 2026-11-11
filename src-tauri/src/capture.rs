@@ -1,4 +1,6 @@
 use crate::logging::{LogLevel, LogStore};
+use crate::storage::{Database, NewCapture};
+use crate::clipboard::ClipboardMonitorState;
 use arboard::{Clipboard, ImageData};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::Utc;
@@ -81,9 +83,10 @@ pub fn capture_args(mode: CaptureMode, path: &Path) -> Vec<String> {
 pub fn start_background_capture(app: AppHandle, mode: CaptureMode) {
     tauri::async_runtime::spawn(async move {
         let store = app.state::<LogStore>().inner().clone();
+        let database = app.state::<Database>().inner().clone();
         let capture_app = app.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
-            run_capture(&capture_app, &store, mode)
+            run_capture(&capture_app, &store, &database, mode)
         })
         .await;
 
@@ -109,6 +112,7 @@ pub fn start_background_capture(app: AppHandle, mode: CaptureMode) {
 pub fn run_capture(
     app: &AppHandle,
     store: &LogStore,
+    database: &Database,
     mode: CaptureMode,
 ) -> Result<CaptureRecord, String> {
     let captures_dir = app
@@ -154,7 +158,13 @@ pub fn run_capture(
 
         let image = image::open(&path).map_err(|error| format!("无法读取截图：{error}"))?;
         let (width, height) = (image.width(), image.height());
-        let copied_to_clipboard = copy_image_to_clipboard(&image, store);
+        let (copied_to_clipboard, clipboard_hash) =
+            copy_image_to_clipboard(&image, store);
+        if let Some(hash) = clipboard_hash {
+            if let Some(state) = app.try_state::<ClipboardMonitorState>() {
+                state.suppress_hash(hash);
+            }
+        }
         let preview = image.thumbnail(520, 360);
         let mut preview_bytes = Cursor::new(Vec::new());
         preview
@@ -175,6 +185,17 @@ pub fn run_capture(
             copied_to_clipboard: Some(copied_to_clipboard),
             preview_data_url,
         };
+        database
+            .insert_capture(NewCapture {
+                id: record.id.clone(),
+                path: record.path.clone(),
+                mode: record.mode.clone(),
+                width: record.width,
+                height: record.height,
+                copied_to_clipboard,
+                created_at: record.captured_at.clone(),
+            })
+            .map_err(|error| format!("保存截图历史失败：{error}"))?;
         let _ = store.append(
             LogLevel::Info,
             "capture",
@@ -270,24 +291,29 @@ fn capture_record_from_path(
     })
 }
 
-fn copy_image_to_clipboard(image: &image::DynamicImage, store: &LogStore) -> bool {
+fn copy_image_to_clipboard(
+    image: &image::DynamicImage,
+    store: &LogStore,
+) -> (bool, Option<String>) {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
+    let raw = rgba.into_raw();
+    let hash = blake3::hash(&raw).to_hex().to_string();
     let data = ImageData {
         width: width as usize,
         height: height as usize,
-        bytes: rgba.into_raw().into(),
+        bytes: raw.into(),
     };
 
     match Clipboard::new().and_then(|mut clipboard| clipboard.set_image(data)) {
-        Ok(()) => true,
+        Ok(()) => (true, Some(hash)),
         Err(error) => {
             let _ = store.append(
                 LogLevel::Warn,
                 "capture",
                 &format!("copy screenshot to clipboard failed: {error}"),
             );
-            false
+            (false, None)
         }
     }
 }

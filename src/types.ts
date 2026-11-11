@@ -26,3 +26,33 @@ export interface CaptureRecord {
   copiedToClipboard: boolean | null;
   previewDataUrl: string;
 }
+
+export interface ActivityRecord {
+  id: string;
+  kind: "capture" | "clipboard";
+  title: string;
+  createdAt: string;
+  favorite: boolean;
+  pinned: boolean;
+  mode: CaptureMode | null;
+  width: number | null;
+  height: number | null;
+  text: string | null;
+  path: string | null;
+  previewDataUrl: string | null;
+}
+
+export interface ActivityQuery {
+  kind?: "capture" | "clipboard";
+  favoriteOnly?: boolean;
+  query?: string;
+  limit?: number;
+}
+
+export interface CaptureImage {
+  id: string;
+  path: string;
+  width: number;
+  height: number;
+  dataUrl: string;
+}

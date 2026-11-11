@@ -110,6 +110,12 @@ export default function App() {
           <LogsView />
         ) : view === "settings" ? (
           <SettingsView />
+        ) : view === "clipboard" ? (
+          <ActivityView title={titles[view]} kind="clipboard" />
+        ) : view === "screenshots" ? (
+          <ActivityView title={titles[view]} kind="capture" />
+        ) : view === "favorites" ? (
+          <ActivityView title={titles[view]} favoritesOnly />
         ) : (
           <ActivityView title={titles[view]} />
         )}

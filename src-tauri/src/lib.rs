@@ -1,9 +1,12 @@
 mod commands;
 mod capture;
+mod clipboard;
 mod logging;
 mod menu;
+mod storage;
 
 use logging::LogStore;
+use storage::Database;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -17,6 +20,8 @@ pub fn run() {
 
             let data_dir = app.path().app_data_dir()?;
             let store = LogStore::new(data_dir.join("logs"));
+            let database = Database::open(data_dir.clone())
+                .map_err(|error| format!("database initialization failed: {error}"))?;
             let _ = store.append(
                 logging::LogLevel::Info,
                 "app",
@@ -45,6 +50,10 @@ pub fn run() {
                     );
                 }
             }
+            let clipboard_state =
+                clipboard::start_monitor(app.handle().clone(), database.clone(), store.clone());
+            app.manage(clipboard_state);
+            app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
             Ok(())
@@ -55,6 +64,16 @@ pub fn run() {
             commands::latest_capture,
             commands::read_logs,
             commands::write_diagnostic_log,
+            commands::list_activities,
+            commands::toggle_activity_favorite,
+            commands::toggle_activity_pinned,
+            commands::delete_activity,
+            commands::copy_activity,
+            commands::get_capture_image,
+            commands::save_capture_annotation,
+            commands::open_capture_editor,
+            commands::pin_capture,
+            commands::set_clipboard_paused,
             commands::clear_logs,
             commands::open_logs_folder,
             commands::export_diagnostics,
