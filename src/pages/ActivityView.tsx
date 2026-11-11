@@ -4,6 +4,7 @@ import {
   Crop,
   Heart,
   Pencil,
+  PictureInPicture2,
   Pin,
   Search,
   Sparkles,
@@ -330,7 +331,7 @@ export function ActivityView({
                 className="secondary-button"
                 onClick={() => void handlePinToDesktop(latestCapture.id)}
               >
-                <Pin size={16} />
+                <PictureInPicture2 size={16} />
                 贴图
               </button>
             </div>
@@ -412,11 +413,11 @@ export function ActivityView({
                         <Pencil size={15} />
                       </button>
                       <button
-                        aria-label="贴图"
-                        title="贴图"
+                        aria-label="固定到桌面"
+                        title="固定到桌面"
                         onClick={() => void handlePinToDesktop(item.id)}
                       >
-                        <Pin size={15} />
+                        <PictureInPicture2 size={15} />
                       </button>
                     </>
                   )}
@@ -436,8 +437,8 @@ export function ActivityView({
                     <Heart size={15} />
                   </button>
                   <button
-                    aria-label={item.pinned ? "取消置顶" : "置顶"}
-                    title={item.pinned ? "取消置顶" : "置顶"}
+                    aria-label={item.pinned ? "取消置顶记录" : "置顶记录"}
+                    title={item.pinned ? "取消置顶记录" : "置顶记录"}
                     className={item.pinned ? "active" : ""}
                     onClick={() => void handlePin(item)}
                   >
