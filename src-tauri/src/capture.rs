@@ -9,7 +9,7 @@ use std::io::Cursor;
 use std::path::Path;
 use std::process::Command;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const DEFAULT_SHORTCUTS: [(&str, CaptureMode); 4] = [
@@ -85,14 +85,26 @@ pub fn start_background_capture(app: AppHandle, mode: CaptureMode) {
         let store = app.state::<LogStore>().inner().clone();
         let database = app.state::<Database>().inner().clone();
         let capture_app = app.clone();
+        let capture_store = store.clone();
+        let capture_database = database.clone();
         let result = tauri::async_runtime::spawn_blocking(move || {
-            run_capture(&capture_app, &store, &database, mode)
+            run_capture(&capture_app, &capture_store, &capture_database, mode)
         })
         .await;
 
         match result {
             Ok(Ok(record)) => {
-                let _ = app.emit("capture-completed", record);
+                match finalize_capture_record(app.clone(), store.clone(), database.clone(), record)
+                    .await
+                {
+                    Ok(record) => {
+                        let _ = app.emit("capture-completed", record);
+                    }
+                    Err(error) => {
+                        let _ = store.append(LogLevel::Warn, "capture", &error);
+                        let _ = app.emit("capture-failed", error);
+                    }
+                }
             }
             Ok(Err(error)) => {
                 let store = app.state::<LogStore>();
@@ -163,9 +175,10 @@ pub fn run_capture(
             return Err("截图已取消".to_string());
         }
 
+        let ready_started = Instant::now();
         let (width, height) =
             image::image_dimensions(&path).map_err(|error| format!("无法读取截图：{error}"))?;
-        let mut record = CaptureRecord {
+        let record = CaptureRecord {
             id: id.clone(),
             path: path.display().to_string(),
             mode: mode.slug().to_string(),
@@ -175,6 +188,7 @@ pub fn run_capture(
             copied_to_clipboard: None,
             preview_data_url: String::new(),
         };
+        let history_started = Instant::now();
         database
             .insert_capture(NewCapture {
                 id: record.id.clone(),
@@ -186,6 +200,8 @@ pub fn run_capture(
                 created_at: record.captured_at.clone(),
             })
             .map_err(|error| format!("保存截图历史失败：{error}"))?;
+        let history_ms = history_started.elapsed().as_millis();
+        let editor_started = Instant::now();
         if let Err(error) = crate::windows::show_capture_editor(
             app,
             &record.id,
@@ -199,34 +215,19 @@ pub fn run_capture(
                 &format!("open floating editor failed: {error}"),
             );
         }
-
-        let image = image::open(&path).map_err(|error| format!("无法读取截图：{error}"))?;
-        let (copied_to_clipboard, clipboard_hash) =
-            copy_image_to_clipboard(&image, store);
-        record.copied_to_clipboard = Some(copied_to_clipboard);
-        if let Some(hash) = clipboard_hash {
-            if let Some(state) = app.try_state::<ClipboardMonitorState>() {
-                state.suppress_hash(hash);
-            }
-        }
-        let preview = image.thumbnail(520, 360);
-        let mut preview_bytes = Cursor::new(Vec::new());
-        preview
-            .write_to(&mut preview_bytes, image::ImageFormat::Png)
-            .map_err(|error| format!("无法生成预览：{error}"))?;
-        record.preview_data_url = format!(
-            "data:image/png;base64,{}",
-            STANDARD.encode(preview_bytes.into_inner())
-        );
+        let editor_ms = editor_started.elapsed().as_millis();
+        let ready_ms = ready_started.elapsed().as_millis();
         let _ = store.append(
             LogLevel::Info,
             "capture",
             &format!(
-                "screenshot captured mode={} width={} height={} copied={}",
+                "screenshot ready mode={} width={} height={} history_ms={} editor_ms={} ready_ms={}",
                 mode.slug(),
                 width,
                 height,
-                copied_to_clipboard
+                history_ms,
+                editor_ms,
+                ready_ms
             ),
         );
         Ok(record)
@@ -242,6 +243,67 @@ pub fn run_capture(
     }
 
     capture_result
+}
+
+pub async fn finalize_capture_record(
+    app: AppHandle,
+    store: LogStore,
+    database: Database,
+    record: CaptureRecord,
+) -> Result<CaptureRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || finalize_capture(&app, &store, &database, record))
+        .await
+        .map_err(|error| format!("截图后处理任务异常：{error}"))?
+}
+
+fn finalize_capture(
+    app: &AppHandle,
+    store: &LogStore,
+    database: &Database,
+    mut record: CaptureRecord,
+) -> Result<CaptureRecord, String> {
+    let finalize_started = Instant::now();
+    let image_started = Instant::now();
+    let image = image::open(&record.path).map_err(|error| format!("无法读取截图：{error}"))?;
+    let image_ms = image_started.elapsed().as_millis();
+
+    let clipboard_started = Instant::now();
+    let (copied_to_clipboard, clipboard_hash) = copy_image_to_clipboard(&image, store);
+    let clipboard_ms = clipboard_started.elapsed().as_millis();
+    record.copied_to_clipboard = Some(copied_to_clipboard);
+    database
+        .set_capture_copied_to_clipboard(&record.id, copied_to_clipboard)
+        .map_err(|error| format!("更新截图状态失败：{error}"))?;
+    if let Some(hash) = clipboard_hash {
+        if let Some(state) = app.try_state::<ClipboardMonitorState>() {
+            state.suppress_hash(hash);
+        }
+    }
+
+    let preview_started = Instant::now();
+    let preview = image.thumbnail(520, 360);
+    let mut preview_bytes = Cursor::new(Vec::new());
+    preview
+        .write_to(&mut preview_bytes, image::ImageFormat::Png)
+        .map_err(|error| format!("无法生成预览：{error}"))?;
+    record.preview_data_url = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(preview_bytes.into_inner())
+    );
+    let preview_ms = preview_started.elapsed().as_millis();
+    let _ = store.append(
+        LogLevel::Info,
+        "capture",
+        &format!(
+            "screenshot finalized copied={} image_ms={} clipboard_ms={} preview_ms={} finalize_ms={}",
+            copied_to_clipboard,
+            image_ms,
+            clipboard_ms,
+            preview_ms,
+            finalize_started.elapsed().as_millis()
+        ),
+    );
+    Ok(record)
 }
 
 #[cfg(target_os = "macos")]

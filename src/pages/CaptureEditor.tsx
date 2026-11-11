@@ -26,7 +26,6 @@ import {
   pinCaptureSnapshot,
   saveCaptureAnnotation,
   saveCaptureCopy,
-  showWindow,
 } from "../lib/tauri";
 import type { CaptureImage } from "../types";
 
@@ -155,11 +154,6 @@ export function CaptureEditor() {
         height: imageHeight,
         dataUrl: imageSource,
       });
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
-          void showWindow("editor");
-        });
-      });
     };
     base.onerror = () => {
       if (!imageSource.startsWith("data:image/")) {
@@ -174,11 +168,9 @@ export function CaptureEditor() {
           )
           .catch(() => {
             setStatus("读取截图失败");
-            void showWindow("editor");
           });
       } else {
         setStatus("读取截图失败");
-        void showWindow("editor");
       }
     };
     base.src = imageSource;

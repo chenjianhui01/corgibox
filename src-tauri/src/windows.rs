@@ -33,7 +33,9 @@ pub fn show_capture_editor(
     let window = app
         .get_webview_window("editor")
         .ok_or_else(|| "editor window not found".to_string())?;
-    window.hide().map_err(|error| error.to_string())?;
+    if window.is_visible().unwrap_or(false) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
 
     let image_scale = (EDITOR_MAX_WIDTH / width.max(1) as f64)
         .min((EDITOR_MAX_HEIGHT - EDITOR_TOOLBAR_WRAP_HEIGHT) / height.max(1) as f64)

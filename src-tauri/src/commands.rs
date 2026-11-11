@@ -42,12 +42,15 @@ pub async fn capture_screenshot(
     let store = store.inner().clone();
     let database = database.inner().clone();
     let capture_app = app.clone();
+    let capture_store = store.clone();
+    let capture_database = database.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        capture::run_capture(&capture_app, &store, &database, mode)
+        capture::run_capture(&capture_app, &capture_store, &capture_database, mode)
     })
     .await
     .map_err(|error| format!("截图任务异常：{error}"))??;
 
+    let result = capture::finalize_capture_record(app.clone(), store, database, result).await?;
     let _ = app.emit("capture-completed", &result);
     Ok(result)
 }

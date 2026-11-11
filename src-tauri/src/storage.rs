@@ -185,6 +185,26 @@ impl Database {
         self.get_activity(&capture.id)
     }
 
+    pub fn set_capture_copied_to_clipboard(
+        &self,
+        id: &str,
+        copied_to_clipboard: bool,
+    ) -> Result<(), String> {
+        let connection = self.connection.lock().unwrap();
+        let updated = connection
+            .execute(
+                "UPDATE capture_details
+                 SET copied_to_clipboard = ?1
+                 WHERE activity_id = ?2",
+                params![copied_to_clipboard as i64, id],
+            )
+            .map_err(|error| error.to_string())?;
+        if updated == 0 {
+            return Err(format!("截图记录不存在：{id}"));
+        }
+        Ok(())
+    }
+
     pub fn insert_clipboard_text(
         &self,
         item: NewClipboardText,
@@ -306,14 +326,29 @@ impl Database {
     }
 
     pub fn get_activity(&self, id: &str) -> Result<ActivityRecord, String> {
-        let mut items = self.list_activities(ActivityQuery {
-            limit: Some(500),
-            ..Default::default()
-        })?;
-        if let Some(position) = items.iter().position(|item| item.id == id) {
-            return Ok(items.remove(position));
-        }
-        Err(format!("活动不存在：{id}"))
+        let connection = self.connection.lock().unwrap();
+        connection
+            .query_row(
+                "
+                SELECT
+                    a.id, a.kind, a.title, a.created_at, a.favorite, a.pinned,
+                    c.mode, COALESCE(c.width, b.width), COALESCE(c.height, b.height),
+                    b.text_content,
+                    CASE
+                        WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
+                        ELSE COALESCE(c.path, b.path)
+                    END
+                FROM activities a
+                LEFT JOIN capture_details c ON c.activity_id = a.id
+                LEFT JOIN clipboard_details b ON b.activity_id = a.id
+                WHERE a.id = ?1
+                ",
+                params![id],
+                activity_from_row,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("活动不存在：{id}"))
     }
 
     pub fn get_capture_image(&self, id: &str) -> Result<CaptureImage, String> {
@@ -543,6 +578,10 @@ mod tests {
         assert_eq!(items[0].width, Some(4));
         assert_eq!(items[0].height, Some(3));
         assert!(items[0].preview_data_url.is_some());
+
+        let activity = db.get_activity("capture-1").unwrap();
+        assert_eq!(activity.id, "capture-1");
+        assert!(activity.preview_data_url.is_none());
     }
 
     #[test]
