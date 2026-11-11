@@ -3,6 +3,7 @@ mod capture;
 mod clipboard;
 mod logging;
 mod menu;
+mod source_app;
 mod storage;
 mod windows;
 

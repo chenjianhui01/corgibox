@@ -1,0 +1,96 @@
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Default)]
+pub struct SourceApp {
+    pub name: Option<String>,
+    pub bundle_id: Option<String>,
+    pub icon_path: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+pub fn current_source_app(icon_dir: &Path) -> SourceApp {
+    use objc2_app_kit::NSWorkspace;
+
+    objc2::rc::autoreleasepool(|_| {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let Some(application) = workspace.frontmostApplication() else {
+            return SourceApp::default();
+        };
+        let name = application
+            .localizedName()
+            .map(|value| value.to_string())
+            .filter(|value| !value.trim().is_empty());
+        let bundle_id = application
+            .bundleIdentifier()
+            .map(|value| value.to_string())
+            .filter(|value| !value.trim().is_empty());
+        let bundle_path = application
+            .bundleURL()
+            .and_then(|url| url.path())
+            .map(|value| value.to_string());
+
+        let icon_path = bundle_path.as_deref().and_then(|path| {
+            cache_app_icon(
+                icon_dir,
+                bundle_id.as_deref().or(name.as_deref()),
+                path,
+            )
+        });
+
+        SourceApp {
+            name,
+            bundle_id,
+            icon_path,
+        }
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn current_source_app(_icon_dir: &Path) -> SourceApp {
+    SourceApp::default()
+}
+
+#[cfg(target_os = "macos")]
+fn cache_app_icon(icon_dir: &Path, app_key: Option<&str>, bundle_path: &str) -> Option<String> {
+    use image::ImageFormat;
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::NSString;
+
+    let cache_name = format!(
+        "{}.png",
+        sanitize_filename(app_key.unwrap_or("unknown-source-app"))
+    );
+    let cache_path: PathBuf = icon_dir.join(cache_name);
+    if cache_path.exists() {
+        return Some(cache_path.display().to_string());
+    }
+
+    std::fs::create_dir_all(icon_dir).ok()?;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let image = workspace.iconForFile(&NSString::from_str(bundle_path));
+    let tiff = image.TIFFRepresentation()?;
+    let decoded =
+        image::load_from_memory_with_format(&tiff.to_vec(), ImageFormat::Tiff).ok()?;
+    let thumbnail = decoded.thumbnail(64, 64);
+    thumbnail.save(&cache_path).ok()?;
+    Some(cache_path.display().to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn sanitize_filename(value: &str) -> String {
+    let result: String = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    if result.is_empty() {
+        "unknown-source-app".to_string()
+    } else {
+        result
+    }
+}

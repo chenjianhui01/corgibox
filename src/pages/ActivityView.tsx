@@ -63,6 +63,24 @@ function previewSource(item: ActivityRecord): string {
   return "";
 }
 
+function sourceIconSource(item: ActivityRecord): string {
+  if (item.sourceAppIconPath && isTauri()) {
+    return convertFileSrc(item.sourceAppIconPath);
+  }
+  return "";
+}
+
+function sourceInitial(item: ActivityRecord): string {
+  return item.sourceAppName?.trim().slice(0, 1).toUpperCase() || "?";
+}
+
+function activitySummary(item: ActivityRecord): string {
+  const detail = item.text
+    ? item.text.slice(0, 120)
+    : `${item.width ?? 0} × ${item.height ?? 0}`;
+  return item.sourceAppName ? `${item.sourceAppName} · ${detail}` : detail;
+}
+
 export function ActivityView({
   title = "全部活动",
   kind,
@@ -318,6 +336,12 @@ export function ActivityView({
                 <dt>时间</dt>
                 <dd>{formatTime(latestCapture.createdAt)}</dd>
               </div>
+              {latestCapture.sourceAppName && (
+                <div>
+                  <dt>来源</dt>
+                  <dd>{latestCapture.sourceAppName}</dd>
+                </div>
+              )}
             </dl>
             <div className="empty-actions">
               <button
@@ -377,6 +401,21 @@ export function ActivityView({
                     }
                   }}
                 >
+                  <span
+                    className="activity-source"
+                    title={item.sourceAppName ?? "来源应用未知"}
+                  >
+                    {sourceIconSource(item) ? (
+                      <img
+                        src={sourceIconSource(item)}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      sourceInitial(item)
+                    )}
+                  </span>
                   <span className="activity-thumb">
                     {previewSource(item) ? (
                       <img
@@ -394,11 +433,7 @@ export function ActivityView({
                       {item.title}
                       {item.pinned && <ArrowUpToLine size={12} />}
                     </strong>
-                    <span>
-                      {item.text
-                        ? item.text.slice(0, 120)
-                        : `${item.width ?? 0} × ${item.height ?? 0}`}
-                    </span>
+                    <span>{activitySummary(item)}</span>
                   </span>
                   <time>{formatTime(item.createdAt)}</time>
                 </button>

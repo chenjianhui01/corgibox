@@ -542,7 +542,7 @@ select:focus-visible {
 
 .activity-main {
   display: grid;
-  grid-template-columns: 62px minmax(0, 1fr) auto;
+  grid-template-columns: 28px 62px minmax(0, 1fr) auto;
   flex: 1;
   gap: 11px;
   align-items: center;
@@ -555,6 +555,26 @@ select:focus-visible {
 
 .activity-main:hover {
   background: var(--surface-muted);
+}
+
+.activity-source {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.activity-source img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
 }
 
 .activity-thumb {
@@ -925,7 +945,7 @@ html.quick-window body {
 
 .quick-history-item {
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr);
+  grid-template-columns: 22px 42px minmax(0, 1fr);
   gap: 9px;
   align-items: center;
   padding: 8px 10px;
@@ -941,6 +961,26 @@ html.quick-window body {
 
 .quick-history-item:hover {
   background: var(--surface-muted);
+}
+
+.quick-history-source {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.quick-history-source img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
 }
 
 .quick-history-thumb {

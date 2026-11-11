@@ -30,6 +30,9 @@ pub struct NewCapture {
     pub height: u32,
     pub copied_to_clipboard: bool,
     pub created_at: String,
+    pub source_app_name: Option<String>,
+    pub source_app_bundle_id: Option<String>,
+    pub source_app_icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +41,9 @@ pub struct NewClipboardText {
     pub text: String,
     pub content_hash: String,
     pub created_at: String,
+    pub source_app_name: Option<String>,
+    pub source_app_bundle_id: Option<String>,
+    pub source_app_icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +54,9 @@ pub struct NewClipboardImage {
     pub height: u32,
     pub content_hash: String,
     pub created_at: String,
+    pub source_app_name: Option<String>,
+    pub source_app_bundle_id: Option<String>,
+    pub source_app_icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +74,9 @@ pub struct ActivityRecord {
     pub text: Option<String>,
     pub path: Option<String>,
     pub preview_data_url: Option<String>,
+    pub source_app_name: Option<String>,
+    pub source_app_bundle_id: Option<String>,
+    pub source_app_icon_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,7 +129,10 @@ impl Database {
                     search_text TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL,
                     favorite INTEGER NOT NULL DEFAULT 0,
-                    pinned INTEGER NOT NULL DEFAULT 0
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    source_app_name TEXT,
+                    source_app_bundle_id TEXT,
+                    source_app_icon_path TEXT
                 );
                 CREATE TABLE IF NOT EXISTS capture_details (
                     activity_id TEXT PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
@@ -143,24 +158,38 @@ impl Database {
                     ON activities(kind);
                 ",
             )
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        ensure_column(&connection, "activities", "source_app_name", "TEXT")?;
+        ensure_column(&connection, "activities", "source_app_bundle_id", "TEXT")?;
+        ensure_column(&connection, "activities", "source_app_icon_path", "TEXT")?;
+        Ok(())
     }
 
     pub fn insert_capture(&self, capture: NewCapture) -> Result<ActivityRecord, String> {
         let title = capture_title(&capture.mode).to_string();
+        let search_text = format!(
+            "{} {} {}",
+            title,
+            capture.mode,
+            capture.source_app_name.as_deref().unwrap_or_default()
+        );
         {
             let mut connection = self.connection.lock().unwrap();
             let transaction = connection.transaction().map_err(|error| error.to_string())?;
             transaction
                 .execute(
                     "INSERT INTO activities
-                     (id, kind, title, search_text, created_at, favorite, pinned)
-                     VALUES (?1, 'capture', ?2, ?3, ?4, 0, 0)",
+                     (id, kind, title, search_text, created_at, favorite, pinned,
+                      source_app_name, source_app_bundle_id, source_app_icon_path)
+                     VALUES (?1, 'capture', ?2, ?3, ?4, 0, 0, ?5, ?6, ?7)",
                     params![
                         capture.id,
                         title,
-                        format!("{} {}", title, capture.mode),
-                        capture.created_at
+                        search_text,
+                        capture.created_at,
+                        capture.source_app_name,
+                        capture.source_app_bundle_id,
+                        capture.source_app_icon_path
                     ],
                 )
                 .map_err(|error| error.to_string())?;
@@ -212,15 +241,28 @@ impl Database {
             return self.get_activity(&existing);
         }
 
+        let search_text = format!(
+            "{} {}",
+            item.source_app_name.as_deref().unwrap_or_default(),
+            item.text
+        );
         {
             let mut connection = self.connection.lock().unwrap();
             let transaction = connection.transaction().map_err(|error| error.to_string())?;
             transaction
                 .execute(
                     "INSERT INTO activities
-                     (id, kind, title, search_text, created_at, favorite, pinned)
-                     VALUES (?1, 'clipboard', '剪贴板文本', ?2, ?3, 0, 0)",
-                    params![item.id, item.text, item.created_at],
+                     (id, kind, title, search_text, created_at, favorite, pinned,
+                      source_app_name, source_app_bundle_id, source_app_icon_path)
+                     VALUES (?1, 'clipboard', '剪贴板文本', ?2, ?3, 0, 0, ?4, ?5, ?6)",
+                    params![
+                        item.id,
+                        search_text,
+                        item.created_at,
+                        item.source_app_name,
+                        item.source_app_bundle_id,
+                        item.source_app_icon_path
+                    ],
                 )
                 .map_err(|error| error.to_string())?;
             transaction
@@ -244,15 +286,27 @@ impl Database {
             return self.get_activity(&existing);
         }
 
+        let search_text = format!(
+            "剪贴板图片 {}",
+            item.source_app_name.as_deref().unwrap_or_default()
+        );
         {
             let mut connection = self.connection.lock().unwrap();
             let transaction = connection.transaction().map_err(|error| error.to_string())?;
             transaction
                 .execute(
                     "INSERT INTO activities
-                     (id, kind, title, search_text, created_at, favorite, pinned)
-                     VALUES (?1, 'clipboard', '剪贴板图片', '剪贴板图片', ?2, 0, 0)",
-                    params![item.id, item.created_at],
+                     (id, kind, title, search_text, created_at, favorite, pinned,
+                      source_app_name, source_app_bundle_id, source_app_icon_path)
+                     VALUES (?1, 'clipboard', '剪贴板图片', ?2, ?3, 0, 0, ?4, ?5, ?6)",
+                    params![
+                        item.id,
+                        search_text,
+                        item.created_at,
+                        item.source_app_name,
+                        item.source_app_bundle_id,
+                        item.source_app_icon_path
+                    ],
                 )
                 .map_err(|error| error.to_string())?;
             transaction
@@ -286,7 +340,8 @@ impl Database {
                     CASE
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
                         ELSE COALESCE(c.path, b.path)
-                    END
+                    END,
+                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
                 FROM activities a
                 LEFT JOIN capture_details c ON c.activity_id = a.id
                 LEFT JOIN clipboard_details b ON b.activity_id = a.id
@@ -328,7 +383,8 @@ impl Database {
                     CASE
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
                         ELSE COALESCE(c.path, b.path)
-                    END
+                    END,
+                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
                 FROM activities a
                 LEFT JOIN capture_details c ON c.activity_id = a.id
                 LEFT JOIN clipboard_details b ON b.activity_id = a.id
@@ -507,7 +563,37 @@ fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
         text: row.get(9)?,
         path: row.get(10)?,
         preview_data_url: None,
+        source_app_name: row.get(11)?,
+        source_app_bundle_id: row.get(12)?,
+        source_app_icon_path: row.get(13)?,
     })
+}
+
+fn ensure_column(
+    connection: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
+    let mut statement = connection
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|error| error.to_string())?;
+    let columns = statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|error| error.to_string())?;
+    let exists = columns
+        .filter_map(Result::ok)
+        .any(|existing| existing == column);
+    drop(statement);
+    if !exists {
+        connection
+            .execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
+                [],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 fn capture_title(mode: &str) -> &'static str {
@@ -546,6 +632,9 @@ mod tests {
             height: 3,
             copied_to_clipboard: true,
             created_at: "2026-11-11T04:00:00Z".into(),
+            source_app_name: Some("Safari".into()),
+            source_app_bundle_id: Some("com.apple.Safari".into()),
+            source_app_icon_path: Some("/tmp/safari.png".into()),
         })
         .unwrap();
 
@@ -557,6 +646,7 @@ mod tests {
         assert_eq!(items[0].height, Some(3));
         assert!(items[0].path.is_some());
         assert!(items[0].preview_data_url.is_none());
+        assert_eq!(items[0].source_app_name.as_deref(), Some("Safari"));
 
         let activity = db.get_activity("capture-1").unwrap();
         assert_eq!(activity.id, "capture-1");
@@ -573,6 +663,9 @@ mod tests {
                 text: "CorgiBox 截图 OCR 文本".into(),
                 content_hash: "hash-1".into(),
                 created_at: "2026-11-11T04:01:00Z".into(),
+                source_app_name: Some("Google Chrome".into()),
+                source_app_bundle_id: Some("com.google.Chrome".into()),
+                source_app_icon_path: None,
             })
             .unwrap();
 
@@ -584,6 +677,15 @@ mod tests {
             .unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].text.as_deref(), Some("CorgiBox 截图 OCR 文本"));
+        assert_eq!(items[0].source_app_name.as_deref(), Some("Google Chrome"));
+
+        let source_items = db
+            .list_activities(ActivityQuery {
+                query: Some("Google Chrome".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(source_items.len(), 1);
 
         db.toggle_favorite(&item.id).unwrap();
         let favorites = db

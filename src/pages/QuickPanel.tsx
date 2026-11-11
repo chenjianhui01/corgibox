@@ -51,6 +51,22 @@ function previewSource(item: ActivityRecord): string {
   return "";
 }
 
+function sourceIconSource(item: ActivityRecord): string {
+  if (item.sourceAppIconPath && isTauri()) {
+    return convertFileSrc(item.sourceAppIconPath);
+  }
+  return "";
+}
+
+function sourceInitial(item: ActivityRecord): string {
+  return item.sourceAppName?.trim().slice(0, 1).toUpperCase() || "?";
+}
+
+function quickSummary(item: ActivityRecord): string {
+  const detail = item.text?.slice(0, 70) ?? `${item.width} × ${item.height}`;
+  return item.sourceAppName ? `${item.sourceAppName} · ${detail}` : detail;
+}
+
 export function QuickPanel() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -193,6 +209,21 @@ export function QuickPanel() {
                 }
               }}
             >
+              <span
+                className="quick-history-source"
+                title={item.sourceAppName ?? "来源应用未知"}
+              >
+                {sourceIconSource(item) ? (
+                  <img
+                    src={sourceIconSource(item)}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
+                ) : (
+                  sourceInitial(item)
+                )}
+              </span>
               <span className="quick-history-thumb">
                 {previewSource(item) ? (
                   <img
@@ -207,7 +238,7 @@ export function QuickPanel() {
               </span>
               <span>
                 <strong>{item.title}</strong>
-                <small>{item.text?.slice(0, 70) ?? `${item.width} × ${item.height}`}</small>
+                <small>{quickSummary(item)}</small>
               </span>
             </button>
           ))}

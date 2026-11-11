@@ -40,6 +40,9 @@ export interface ActivityRecord {
   text: string | null;
   path: string | null;
   previewDataUrl: string | null;
+  sourceAppName: string | null;
+  sourceAppBundleId: string | null;
+  sourceAppIconPath: string | null;
 }
 
 export interface ActivityQuery {

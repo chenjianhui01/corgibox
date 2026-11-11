@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(220);
 
@@ -42,10 +42,21 @@ pub fn start_monitor(
     };
     let paused = state.paused.clone();
     let suppressed_hash = state.suppressed_hash.clone();
+    let source_icons_dir = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|path| path.join("assets").join("source-icons"));
 
     thread::Builder::new()
         .name("corgibox-clipboard".to_string())
         .spawn(move || {
+            let detect_source = || {
+                source_icons_dir
+                    .as_deref()
+                    .map(crate::source_app::current_source_app)
+                    .unwrap_or_default()
+            };
             let mut clipboard = match Clipboard::new() {
                 Ok(clipboard) => clipboard,
                 Err(error) => {
@@ -84,6 +95,7 @@ pub fn start_monitor(
                                 );
                             } else {
                                 let now = Utc::now();
+                                let source_app = detect_source();
                                 let item = database.insert_clipboard_text(NewClipboardText {
                                     id: format!(
                                         "clip-{}-{}",
@@ -93,6 +105,9 @@ pub fn start_monitor(
                                     text,
                                     content_hash: hash,
                                     created_at: now.to_rfc3339(),
+                                    source_app_name: source_app.name,
+                                    source_app_bundle_id: source_app.bundle_id,
+                                    source_app_icon_path: source_app.icon_path,
                                 });
                                 match item {
                                     Ok(activity) => {
@@ -124,6 +139,7 @@ pub fn start_monitor(
                         }
                         last_hash = hash.clone();
                         let now = Utc::now();
+                        let source_app = detect_source();
                         let id = format!(
                             "clip-{}-{}",
                             now.format("%Y%m%d-%H%M%S"),
@@ -147,6 +163,9 @@ pub fn start_monitor(
                                     height: image.height as u32,
                                     content_hash: hash,
                                     created_at: now.to_rfc3339(),
+                                    source_app_name: source_app.name,
+                                    source_app_bundle_id: source_app.bundle_id,
+                                    source_app_icon_path: source_app.icon_path,
                                 });
                                 match item {
                                     Ok(activity) => {

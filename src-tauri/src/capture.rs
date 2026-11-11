@@ -135,12 +135,15 @@ pub fn run_capture(
         );
     }
 
-    let captures_dir = app
+    let data_dir = app
         .path()
         .app_data_dir()
-        .map_err(|error| format!("无法读取应用数据目录：{error}"))?
-        .join("captures");
+        .map_err(|error| format!("无法读取应用数据目录：{error}"))?;
+    let captures_dir = data_dir.join("captures");
     std::fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
+    let source_app = crate::source_app::current_source_app(
+        &data_dir.join("assets").join("source-icons"),
+    );
 
     let timestamp = Utc::now();
     let id = format!(
@@ -199,6 +202,9 @@ pub fn run_capture(
                 height: record.height,
                 copied_to_clipboard: false,
                 created_at: record.captured_at.clone(),
+                source_app_name: source_app.name,
+                source_app_bundle_id: source_app.bundle_id,
+                source_app_icon_path: source_app.icon_path,
             })
             .map_err(|error| format!("保存截图历史失败：{error}"))?;
         let history_ms = history_started.elapsed().as_millis();
