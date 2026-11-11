@@ -33,6 +33,22 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false
+      },
+      {
+        "label": "editor",
+        "title": "截图标注",
+        "url": "index.html?window=editor",
+        "width": 720,
+        "height": 480,
+        "minWidth": 360,
+        "minHeight": 254,
+        "resizable": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "skipTaskbar": true,
+        "acceptFirstMouse": true,
+        "visible": false
       }
     ],
     "security": {

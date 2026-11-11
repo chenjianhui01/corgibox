@@ -55,6 +55,7 @@ pub fn run() {
             let clipboard_state =
                 clipboard::start_monitor(app.handle().clone(), database.clone(), store.clone());
             app.manage(clipboard_state);
+            app.manage(windows::EditorSession::default());
             app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
@@ -78,6 +79,7 @@ pub fn run() {
             commands::copy_capture_data,
             commands::save_capture_copy,
             commands::open_capture_editor,
+            commands::get_editor_session,
             commands::pin_capture,
             commands::pin_capture_snapshot,
             commands::set_clipboard_paused,

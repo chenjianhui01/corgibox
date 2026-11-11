@@ -213,6 +213,13 @@ pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_editor_session(
+    session: State<'_, crate::windows::EditorSession>,
+) -> Option<crate::windows::EditorPayload> {
+    session.0.lock().unwrap().clone()
+}
+
+#[tauri::command]
 pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
     let activity = database.get_activity(&id)?;

@@ -1,12 +1,27 @@
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
+    WebviewWindowBuilder,
 };
+use serde::Serialize;
+use std::sync::Mutex;
 
 const EDITOR_TOOLBAR_HEIGHT: f64 = 58.0;
 const EDITOR_TOOLBAR_WRAP_HEIGHT: f64 = 104.0;
 const EDITOR_MAX_WIDTH: f64 = 960.0;
 const EDITOR_MAX_HEIGHT: f64 = 700.0;
 const EDITOR_MIN_WIDTH: f64 = 360.0;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorPayload {
+    pub id: String,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Default)]
+pub struct EditorSession(pub Mutex<Option<EditorPayload>>);
 
 pub fn show_capture_editor(
     app: &AppHandle,
@@ -15,11 +30,10 @@ pub fn show_capture_editor(
     width: u32,
     height: u32,
 ) -> Result<(), String> {
-    let label = format!("editor-{}", sanitize_label(id));
-    if let Some(window) = app.get_webview_window(&label) {
-        window.show().map_err(|error| error.to_string())?;
-        return window.set_focus().map_err(|error| error.to_string());
-    }
+    let window = app
+        .get_webview_window("editor")
+        .ok_or_else(|| "editor window not found".to_string())?;
+    window.hide().map_err(|error| error.to_string())?;
 
     let image_scale = (EDITOR_MAX_WIDTH / width.max(1) as f64)
         .min((EDITOR_MAX_HEIGHT - EDITOR_TOOLBAR_WRAP_HEIGHT) / height.max(1) as f64)
@@ -32,27 +46,22 @@ pub fn show_capture_editor(
     };
     let display_height =
         (height as f64 * image_scale).max(150.0) + toolbar_height;
-    let url = format!(
-        "index.html?window=editor&id={}&path={}&width={}&height={}",
-        urlencoding(id),
-        urlencoding(path),
-        width,
-        height
-    );
-    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
-        .title("截图标注")
-        .inner_size(display_width, display_height)
-        .min_inner_size(EDITOR_MIN_WIDTH, 254.0)
-        .decorations(false)
-        .always_on_top(true)
-        .transparent(true)
-        .resizable(true)
-        .skip_taskbar(true)
-        .build()
+    window
+        .set_size(LogicalSize::new(display_width, display_height))
         .map_err(|error| error.to_string())?;
 
     position_near_cursor(app, &window, display_width, display_height)?;
-    Ok(())
+    let payload = EditorPayload {
+        id: id.to_string(),
+        path: path.to_string(),
+        width,
+        height,
+    };
+    *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    app.emit_to("editor", "editor-prepare", payload)
+        .map_err(|error| error.to_string())
 }
 
 pub fn show_pinned_capture(
@@ -75,15 +84,21 @@ pub fn show_pinned_capture(
         width,
         height
     );
+    let scale = (520.0 / width.max(1) as f64)
+        .min(360.0 / height.max(1) as f64)
+        .min(1.0);
+    let pin_width = (width.max(1) as f64 * scale).max(180.0);
+    let pin_height = (height.max(1) as f64 * scale).max(120.0);
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("柯基盒贴图")
-        .inner_size(520.0, 360.0)
+        .inner_size(pin_width, pin_height)
         .min_inner_size(180.0, 120.0)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
         .resizable(true)
         .skip_taskbar(true)
+        .accept_first_mouse(true)
         .build()
         .map_err(|error| format!("创建贴图窗口失败：{error}"))?;
     window.center().map_err(|error| error.to_string())?;

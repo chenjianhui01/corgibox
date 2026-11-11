@@ -21,6 +21,7 @@ import {
 import {
   chooseCaptureSavePath,
   copyCaptureData,
+  getEditorSession,
   getCaptureImage,
   pinCaptureSnapshot,
   saveCaptureAnnotation,
@@ -37,6 +38,13 @@ type Shape = {
   lineWidth: number;
   points: Point[];
   text?: string;
+};
+
+type EditorSource = {
+  id: string;
+  path: string;
+  width: number;
+  height: number;
 };
 
 const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
@@ -119,6 +127,7 @@ export function CaptureEditor() {
     value: string;
   } | null>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
+  const lastLoadedId = useRef("");
 
   const prepareImage = async (
     imageSource: string,
@@ -127,6 +136,7 @@ export function CaptureEditor() {
     imageId: string,
   ) => {
     const base = new Image();
+    base.crossOrigin = "anonymous";
     base.onload = () => {
       baseImage.current = base;
       const canvas = canvasRef.current;
@@ -174,9 +184,25 @@ export function CaptureEditor() {
     base.src = imageSource;
   };
 
+  const applyEditorSource = (source: EditorSource) => {
+    if (!source.id || lastLoadedId.current === source.id) {
+      return;
+    }
+    lastLoadedId.current = source.id;
+    draft.current = null;
+    setShapes([]);
+    setTextDraft(null);
+    setStatus("正在载入截图…");
+    void prepareImage(
+      convertFileSrc(source.path),
+      source.width,
+      source.height,
+      source.id,
+    );
+  };
+
   useEffect(() => {
     if (!initialId) {
-      setStatus("缺少截图 ID");
       return;
     }
     if (initialPath && initialWidth > 0 && initialHeight > 0) {
@@ -199,6 +225,24 @@ export function CaptureEditor() {
       )
       .catch((error) => setStatus(`读取截图失败：${String(error)}`));
   }, [initialHeight, initialId, initialPath, initialWidth]);
+
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    let unlisten: (() => void) | undefined;
+    void getEditorSession().then((session) => {
+      if (session) {
+        applyEditorSource(session);
+      }
+    });
+    void import("@tauri-apps/api/event").then(async ({ listen }) => {
+      unlisten = await listen<EditorSource>("editor-prepare", (event) => {
+        applyEditorSource(event.payload);
+      });
+    });
+    return () => unlisten?.();
+  }, []);
 
   const redraw = (currentDraft: Shape | null = draft.current) => {
     const canvas = canvasRef.current;
@@ -334,12 +378,18 @@ export function CaptureEditor() {
   };
 
   const currentCanvasData = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
+    try {
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        setStatus("截图画布尚未准备完成");
+        return null;
+      }
+      redraw();
+      return canvas.toDataURL("image/png");
+    } catch (error) {
+      setStatus(`生成当前图片失败：${String(error)}`);
       return null;
     }
-    redraw();
-    return canvas.toDataURL("image/png");
   };
 
   const handleCopy = async () => {
@@ -382,6 +432,7 @@ export function CaptureEditor() {
     try {
       await pinCaptureSnapshot(image, capture.width, capture.height);
       setStatus("当前截图已固定到桌面");
+      await getCurrentWindow().hide();
     } catch (error) {
       setStatus(`固定到桌面失败：${String(error)}`);
     }
@@ -398,7 +449,7 @@ export function CaptureEditor() {
         }
       }
     }
-    await getCurrentWindow().close();
+    await getCurrentWindow().hide();
   };
 
   return (

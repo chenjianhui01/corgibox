@@ -91,6 +91,20 @@ export async function getCaptureImage(id: string): Promise<CaptureImage> {
   return invoke<CaptureImage>("get_capture_image", { id });
 }
 
+export interface EditorSession {
+  id: string;
+  path: string;
+  width: number;
+  height: number;
+}
+
+export async function getEditorSession(): Promise<EditorSession | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return invoke<EditorSession | null>("get_editor_session");
+}
+
 export async function saveCaptureAnnotation(
   id: string,
   dataUrl: string,
