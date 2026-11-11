@@ -3,17 +3,16 @@ use crate::storage::{Database, NewClipboardImage, NewClipboardText};
 use arboard::Clipboard;
 use chrono::Utc;
 use regex::Regex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
-const POLL_INTERVAL: Duration = Duration::from_millis(220);
-
 #[derive(Clone)]
 pub struct ClipboardMonitorState {
     paused: Arc<AtomicBool>,
+    interval_ms: Arc<AtomicU64>,
     suppressed_hash: Arc<Mutex<Option<String>>>,
 }
 
@@ -26,17 +25,29 @@ impl ClipboardMonitorState {
         self.paused.store(paused, Ordering::Relaxed);
     }
 
+    pub fn set_interval_ms(&self, interval_ms: u64) {
+        self.interval_ms.store(interval_ms, Ordering::Relaxed);
+    }
+
     pub fn suppress_hash(&self, hash: String) {
         *self.suppressed_hash.lock().unwrap() = Some(hash);
     }
 }
 
-pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> ClipboardMonitorState {
+pub fn start_monitor(
+    app: AppHandle,
+    database: Database,
+    log: LogStore,
+    interval_ms: u64,
+) -> ClipboardMonitorState {
+    let interval_ms = Arc::new(AtomicU64::new(interval_ms));
     let state = ClipboardMonitorState {
         paused: Arc::new(AtomicBool::new(false)),
+        interval_ms: interval_ms.clone(),
         suppressed_hash: Arc::new(Mutex::new(None)),
     };
     let paused = state.paused.clone();
+    let interval = state.interval_ms.clone();
     let suppressed_hash = state.suppressed_hash.clone();
     let source_icons_dir = app
         .path()
@@ -68,7 +79,7 @@ pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> Clipb
 
             loop {
                 if paused.load(Ordering::Relaxed) {
-                    thread::sleep(POLL_INTERVAL);
+                    sleep_for_interval(&interval);
                     continue;
                 }
 
@@ -79,7 +90,7 @@ pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> Clipb
                         if hash != last_hash {
                             if consume_suppressed(&suppressed_hash, &hash) {
                                 last_hash = hash;
-                                thread::sleep(POLL_INTERVAL);
+                                sleep_for_interval(&interval);
                                 continue;
                             }
                             last_hash = hash.clone();
@@ -119,7 +130,7 @@ pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> Clipb
                                 }
                             }
                         }
-                        thread::sleep(POLL_INTERVAL);
+                        sleep_for_interval(&interval);
                         continue;
                     }
                 }
@@ -129,7 +140,7 @@ pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> Clipb
                     if hash != last_hash {
                         if consume_suppressed(&suppressed_hash, &hash) {
                             last_hash = hash;
-                            thread::sleep(POLL_INTERVAL);
+                            sleep_for_interval(&interval);
                             continue;
                         }
                         last_hash = hash.clone();
@@ -145,7 +156,7 @@ pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> Clipb
                             image.height as u32,
                             image.bytes.into_owned(),
                         ) else {
-                            thread::sleep(POLL_INTERVAL);
+                            sleep_for_interval(&interval);
                             continue;
                         };
                         let dynamic = image::DynamicImage::ImageRgba8(buffer);
@@ -186,12 +197,17 @@ pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> Clipb
                     }
                 }
 
-                thread::sleep(POLL_INTERVAL);
+                sleep_for_interval(&interval);
             }
         })
         .ok();
 
     state
+}
+
+fn sleep_for_interval(interval_ms: &AtomicU64) {
+    let millis = interval_ms.load(Ordering::Relaxed).clamp(500, 1_000);
+    thread::sleep(Duration::from_millis(millis));
 }
 
 fn consume_suppressed(suppressed: &Mutex<Option<String>>, current_hash: &str) -> bool {

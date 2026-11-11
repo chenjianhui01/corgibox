@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
+  confirmAction,
   exportDiagnostics,
   clearLogs,
   isTauri,
@@ -85,7 +86,12 @@ export function LogsView({ initialLogs }: LogsViewProps) {
   };
 
   const handleClear = async () => {
-    if (!window.confirm("确认清空本地日志？此操作不会删除截图和剪贴板历史。")) {
+    if (
+      !(await confirmAction(
+        "确认清空本地日志？此操作不会删除截图和剪贴板历史。",
+        "清空日志",
+      ))
+    ) {
       return;
     }
     try {

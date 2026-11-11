@@ -153,6 +153,15 @@ export function QuickPanel() {
     }
   };
 
+  const openSettings = async () => {
+    try {
+      await showWindow("settings");
+      await getCurrentWindow().hide();
+    } catch (error) {
+      setStatus(`打开设置失败：${String(error)}`);
+    }
+  };
+
   const toggleClipboard = async () => {
     try {
       const paused = await setClipboardPaused(!clipboardPaused);
@@ -312,7 +321,12 @@ export function QuickPanel() {
             {clipboardPaused ? <Play size={16} /> : <Pause size={16} />}
           </button>
         </div>
-        <button className="icon-button" aria-label="打开设置">
+        <button
+          className="icon-button"
+          aria-label="打开设置"
+          title="打开设置"
+          onClick={() => void openSettings()}
+        >
           <Settings size={16} />
         </button>
       </footer>

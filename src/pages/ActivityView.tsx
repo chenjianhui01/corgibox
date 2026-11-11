@@ -1,5 +1,8 @@
 import {
   ArrowUpToLine,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Clipboard,
   Copy,
   Crop,
@@ -11,15 +14,23 @@ import {
   Sparkles,
   Square,
   Trash2,
+  X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useCallback, useDeferredValue, useEffect, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   captureScreenshot,
+  confirmAction,
   copyActivity,
   deleteActivity,
   isTauri,
-  listActivities,
+  listActivityPage,
   openCaptureEditor,
   openScreenCaptureSettings,
   openWindowPicker,
@@ -41,6 +52,85 @@ interface ActivityViewProps {
 }
 
 type QuickFilter = "all" | "capture" | "clipboard" | "favorites";
+type TimeRange = "all" | "today" | "last7" | "last30" | "custom";
+
+const timeRangeOptions: Array<{ value: TimeRange; label: string }> = [
+  { value: "all", label: "全部时间" },
+  { value: "today", label: "今天" },
+  { value: "last7", label: "近 7 天" },
+  { value: "last30", label: "近 30 天" },
+  { value: "custom", label: "自定义" },
+];
+
+function dateInputValue(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function storageTimestamp(date: Date) {
+  return date
+    .toISOString()
+    .replace(/\.\d{3}Z$/, ".000000000+00:00");
+}
+
+function buildDateRange(
+  range: TimeRange,
+  customStart: string,
+  customEnd: string,
+) {
+  if (range === "all") {
+    return { startAt: undefined, endAt: undefined, invalid: false };
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+
+  if (range === "custom") {
+    const start = new Date(`${customStart}T00:00:00`);
+    const end = new Date(`${customEnd}T00:00:00`);
+    if (
+      !customStart ||
+      !customEnd ||
+      Number.isNaN(start.getTime()) ||
+      Number.isNaN(end.getTime()) ||
+      start > end
+    ) {
+      return { startAt: undefined, endAt: undefined, invalid: true };
+    }
+    end.setDate(end.getDate() + 1);
+    return {
+      startAt: storageTimestamp(start),
+      endAt: storageTimestamp(end),
+      invalid: false,
+    };
+  }
+
+  const start = new Date(today);
+  if (range === "last7") {
+    start.setDate(start.getDate() - 6);
+  } else if (range === "last30") {
+    start.setDate(start.getDate() - 29);
+  }
+  return {
+    startAt: storageTimestamp(start),
+    endAt: storageTimestamp(tomorrow),
+    invalid: false,
+  };
+}
+
+function statusTone(message: string): "info" | "success" | "error" {
+  if (/失败|错误|需要|无法|拒绝/.test(message)) {
+    return "error";
+  }
+  if (/已|完成|成功/.test(message)) {
+    return "success";
+  }
+  return "info";
+}
 
 const captureModeLabels: Record<CaptureMode, string> = {
   region: "区域截图",
@@ -97,7 +187,29 @@ export function ActivityView({
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [query, setQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [timeRange, setTimeRange] = useState<TimeRange>("all");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [total, setTotal] = useState(0);
   const deferredQuery = useDeferredValue(query);
+  const dateRange = useMemo(
+    () => buildDateRange(timeRange, customStart, customEnd),
+    [customEnd, customStart, timeRange],
+  );
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  useEffect(() => {
+    if (!status) {
+      return;
+    }
+    const timeout = window.setTimeout(
+      () => setStatus(""),
+      permissionDenied ? 8_000 : 3_200,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [permissionDenied, status]);
 
   const effectiveKind =
     kind ??
@@ -107,22 +219,54 @@ export function ActivityView({
   const effectiveFavorites = favoritesOnly || quickFilter === "favorites";
 
   const loadActivities = useCallback(async () => {
+    if (dateRange.invalid) {
+      setActivities([]);
+      setTotal(0);
+      setStatus("开始日期不能晚于结束日期");
+      return;
+    }
     try {
-      const items = await listActivities({
+      const result = await listActivityPage({
         kind: effectiveKind,
         favoriteOnly: effectiveFavorites,
         query: deferredQuery.trim() || undefined,
-        limit: 100,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+        startAt: dateRange.startAt,
+        endAt: dateRange.endAt,
       });
-      setActivities(items);
+      setTotal(result.total);
+      if (result.items.length === 0 && page > 1) {
+        if (result.total === 0) {
+          setPage(1);
+        } else {
+          setPage((current) => Math.max(1, current - 1));
+        }
+        return;
+      }
+      setActivities(result.items);
     } catch (error) {
       setStatus(`读取历史失败：${String(error)}`);
     }
-  }, [deferredQuery, effectiveFavorites, effectiveKind]);
+  }, [
+    dateRange.endAt,
+    dateRange.invalid,
+    dateRange.startAt,
+    deferredQuery,
+    effectiveFavorites,
+    effectiveKind,
+    page,
+    pageSize,
+  ]);
 
   useEffect(() => {
     void loadActivities();
   }, [loadActivities]);
+
+  useEffect(() => {
+    setPage(1);
+    setQuickFilter("all");
+  }, [favoritesOnly, kind]);
 
   useEffect(() => {
     if (!isTauri()) {
@@ -258,7 +402,7 @@ export function ActivityView({
   };
 
   const handleDelete = async (item: ActivityRecord) => {
-    if (!window.confirm("确认删除这条记录？")) {
+    if (!(await confirmAction("确认删除这条记录？", "删除记录"))) {
       return;
     }
     try {
@@ -270,8 +414,28 @@ export function ActivityView({
     }
   };
 
-  const latestCapture = activities.find((item) => item.kind === "capture");
   const showQuickFilters = !kind && !favoritesOnly;
+  const hasActiveFilters =
+    query.trim() !== "" || quickFilter !== "all" || timeRange !== "all";
+
+  const selectTimeRange = (next: TimeRange) => {
+    if (next === "custom" && (!customStart || !customEnd)) {
+      const today = dateInputValue(new Date());
+      setCustomStart(today);
+      setCustomEnd(today);
+    }
+    setTimeRange(next);
+    setPage(1);
+  };
+
+  const clearFilters = () => {
+    setQuery("");
+    setQuickFilter("all");
+    setTimeRange("all");
+    setCustomStart("");
+    setCustomEnd("");
+    setPage(1);
+  };
 
   return (
     <div className="page">
@@ -313,7 +477,7 @@ export function ActivityView({
         </div>
       </header>
 
-      <div className="filter-bar">
+      <div className="filter-bar activity-filter-bar">
         <label className="search-field">
           <Search size={16} />
           <span className="sr-only">搜索活动</span>
@@ -321,7 +485,10 @@ export function ActivityView({
             type="search"
             placeholder="搜索截图、文字或剪贴板内容"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
           />
         </label>
         {showQuickFilters && (
@@ -335,7 +502,10 @@ export function ActivityView({
               <button
                 key={value}
                 className={`filter-chip ${quickFilter === value ? "active" : ""}`}
-                onClick={() => setQuickFilter(value)}
+                onClick={() => {
+                  setQuickFilter(value);
+                  setPage(1);
+                }}
               >
                 {label}
               </button>
@@ -344,85 +514,53 @@ export function ActivityView({
         )}
       </div>
 
-      {status && (
-        <div className="inline-status" role="status" aria-live="polite">
-          {status}
-          {permissionDenied && (
-            <button
-              className="text-button permission-action"
-              onClick={() => {
-                void requestScreenCapturePermission();
-                void openScreenCaptureSettings();
+      <div className="time-filter-bar" aria-label="时间范围筛选">
+        <span className="time-filter-label">
+          <CalendarDays size={14} />
+          时间
+        </span>
+        {timeRangeOptions.map((option) => (
+          <button
+            key={option.value}
+            className={`filter-chip ${timeRange === option.value ? "active" : ""}`}
+            aria-pressed={timeRange === option.value}
+            onClick={() => selectTimeRange(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+        {timeRange === "custom" && (
+          <div className="custom-date-range">
+            <input
+              type="date"
+              aria-label="开始日期"
+              value={customStart}
+              onChange={(event) => {
+                setCustomStart(event.target.value);
+                setPage(1);
               }}
-            >
-              打开屏幕录制设置
-            </button>
-          )}
-        </div>
-      )}
-
-      {latestCapture && kind !== "clipboard" && (
-        <section className="capture-preview" aria-label="最近截图">
-          <div className="capture-image-frame">
-            <img
-              src={previewSource(latestCapture)}
-              alt="最近一次截图预览"
-              decoding="async"
+            />
+            <span>至</span>
+            <input
+              type="date"
+              aria-label="结束日期"
+              value={customEnd}
+              onChange={(event) => {
+                setCustomEnd(event.target.value);
+                setPage(1);
+              }}
             />
           </div>
-          <div className="capture-meta">
-            <p className="eyebrow">LATEST CAPTURE</p>
-            <h2>截图已就绪</h2>
-            <dl>
-              <div>
-                <dt>尺寸</dt>
-                <dd>
-                  {latestCapture.width ?? 0} × {latestCapture.height ?? 0}
-                </dd>
-              </div>
-              <div>
-                <dt>方式</dt>
-                <dd>
-                  {latestCapture.mode
-                    ? captureModeLabels[latestCapture.mode] ?? latestCapture.mode
-                    : "截图"}
-                </dd>
-              </div>
-              <div>
-                <dt>时间</dt>
-                <dd>{formatTime(latestCapture.createdAt)}</dd>
-              </div>
-              {latestCapture.sourceAppName && (
-                <div>
-                  <dt>来源</dt>
-                  <dd>{latestCapture.sourceAppName}</dd>
-                </div>
-              )}
-            </dl>
-            <div className="empty-actions">
-              <button
-                className="secondary-button"
-                onClick={() => void openCaptureEditor(latestCapture.id)}
-              >
-                <Pencil size={16} />
-                标注
-              </button>
-              <button
-                className="secondary-button"
-                onClick={() => void handlePinToDesktop(latestCapture.id)}
-              >
-                <Pin size={16} />
-                贴图
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+        )}
+      </div>
 
       <section className="activity-section" aria-label="历史记录">
         <div className="section-heading">
           <h2>历史记录</h2>
-          <span>{activities.length} 条</span>
+          <span>
+            共 {total} 条
+            {activities.length > 0 && ` · 当前显示 ${activities.length} 条`}
+          </span>
         </div>
         {activities.length === 0 ? (
           <div className="empty-state compact">
@@ -430,131 +568,222 @@ export function ActivityView({
               <Crop size={28} />
               <Clipboard size={16} />
             </div>
-            <h2>还没有活动记录</h2>
-            <p>从一次截图开始。之后的 OCR、翻译和剪贴板内容都会按时间归档。</p>
+            <h2>{hasActiveFilters ? "没有符合条件的记录" : "还没有活动记录"}</h2>
+            <p>
+              {hasActiveFilters
+                ? "调整搜索关键词、类型或时间范围后再试。"
+                : "从一次截图开始。之后的 OCR、翻译和剪贴板内容都会按时间归档。"}
+            </p>
             <div className="empty-actions">
-              <button
-                className="primary-button"
-                disabled={busyMode !== null}
-                onClick={() => void runCapture("region")}
-              >
-                <Crop size={16} />
-                {busyMode ? "正在截图…" : "开始截图"}
-              </button>
+              {hasActiveFilters ? (
+                <button className="secondary-button" onClick={clearFilters}>
+                  <X size={16} />
+                  清除筛选
+                </button>
+              ) : (
+                <button
+                  className="primary-button"
+                  disabled={busyMode !== null}
+                  onClick={() => void runCapture("region")}
+                >
+                  <Crop size={16} />
+                  {busyMode ? "正在截图…" : "开始截图"}
+                </button>
+              )}
             </div>
           </div>
         ) : (
-          <div className="activity-list">
-            {activities.map((item) => (
-              <article key={item.id} className="activity-item">
+          <>
+            <div className="activity-list">
+              {activities.map((item) => (
+                <article key={item.id} className="activity-item">
+                  <button
+                    className="activity-main"
+                    onClick={() => {
+                      if (item.kind === "capture") {
+                        void openCaptureEditor(item.id);
+                      } else {
+                        void handleCopy(item);
+                      }
+                    }}
+                  >
+                    <span
+                      className="activity-source"
+                      title={item.sourceAppName ?? "来源应用未知"}
+                    >
+                      {sourceIconSource(item) ? (
+                        <img
+                          src={sourceIconSource(item)}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        sourceInitial(item)
+                      )}
+                    </span>
+                    <span className="activity-thumb">
+                      {previewSource(item) ? (
+                        <img
+                          src={previewSource(item)}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <Clipboard size={20} />
+                      )}
+                    </span>
+                    <span className="activity-copy">
+                      <strong>
+                        {item.title}
+                        {item.pinned && <ArrowUpToLine size={12} />}
+                      </strong>
+                      <span>{activitySummary(item)}</span>
+                    </span>
+                    <time>{formatTime(item.createdAt)}</time>
+                  </button>
+                  <div className="activity-actions">
+                    {item.kind === "capture" && (
+                      <>
+                        <button
+                          aria-label="标注截图"
+                          title="标注"
+                          onClick={() => void openCaptureEditor(item.id)}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          aria-label="识别截图文字"
+                          title="识别文字"
+                          onClick={() => void handleOcr(item)}
+                        >
+                          <ScanText size={15} />
+                        </button>
+                        <button
+                          aria-label="固定到桌面"
+                          title="固定到桌面"
+                          onClick={() => void handlePinToDesktop(item.id)}
+                        >
+                          <Pin size={15} />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      aria-label="复制内容"
+                      title="复制"
+                      onClick={() => void handleCopy(item)}
+                    >
+                      <Copy size={15} />
+                    </button>
+                    <button
+                      aria-label={item.favorite ? "取消收藏" : "收藏"}
+                      title={item.favorite ? "取消收藏" : "收藏"}
+                      className={item.favorite ? "active" : ""}
+                      onClick={() => void handleFavorite(item)}
+                    >
+                      <Heart size={15} />
+                    </button>
+                    <button
+                      aria-label={item.pinned ? "取消置顶记录" : "置顶记录"}
+                      title={item.pinned ? "取消置顶记录" : "置顶记录"}
+                      className={item.pinned ? "active" : ""}
+                      onClick={() => void handlePin(item)}
+                    >
+                      <ArrowUpToLine size={15} />
+                    </button>
+                    <button
+                      aria-label="删除记录"
+                      title="删除"
+                      onClick={() => void handleDelete(item)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <nav className="activity-pagination" aria-label="历史记录分页">
+              <span>
+                第 {page} / {totalPages} 页
+              </span>
+              <div>
+                <label>
+                  每页
+                  <select
+                    aria-label="每页记录数"
+                    value={pageSize}
+                    onChange={(event) => {
+                      setPageSize(Number(event.target.value));
+                      setPage(1);
+                    }}
+                  >
+                    <option value={20}>20 条</option>
+                    <option value={50}>50 条</option>
+                    <option value={100}>100 条</option>
+                  </select>
+                </label>
                 <button
-                  className="activity-main"
-                  onClick={() => {
-                    if (item.kind === "capture") {
-                      void openCaptureEditor(item.id);
-                    } else {
-                      void handleCopy(item);
-                    }
-                  }}
+                  className="icon-text-button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
                 >
-                  <span
-                    className="activity-source"
-                    title={item.sourceAppName ?? "来源应用未知"}
-                  >
-                    {sourceIconSource(item) ? (
-                      <img
-                        src={sourceIconSource(item)}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      sourceInitial(item)
-                    )}
-                  </span>
-                  <span className="activity-thumb">
-                    {previewSource(item) ? (
-                      <img
-                        src={previewSource(item)}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <Clipboard size={20} />
-                    )}
-                  </span>
-                  <span className="activity-copy">
-                    <strong>
-                      {item.title}
-                      {item.pinned && <ArrowUpToLine size={12} />}
-                    </strong>
-                    <span>{activitySummary(item)}</span>
-                  </span>
-                  <time>{formatTime(item.createdAt)}</time>
+                  <ChevronLeft size={15} />
+                  上一页
                 </button>
-                <div className="activity-actions">
-                  {item.kind === "capture" && (
-                    <>
-                      <button
-                        aria-label="标注截图"
-                        title="标注"
-                        onClick={() => void openCaptureEditor(item.id)}
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      <button
-                        aria-label="识别截图文字"
-                        title="识别文字"
-                        onClick={() => void handleOcr(item)}
-                      >
-                        <ScanText size={15} />
-                      </button>
-                      <button
-                        aria-label="固定到桌面"
-                        title="固定到桌面"
-                        onClick={() => void handlePinToDesktop(item.id)}
-                      >
-                        <Pin size={15} />
-                      </button>
-                    </>
-                  )}
-                  <button
-                    aria-label="复制内容"
-                    title="复制"
-                    onClick={() => void handleCopy(item)}
-                  >
-                    <Copy size={15} />
-                  </button>
-                  <button
-                    aria-label={item.favorite ? "取消收藏" : "收藏"}
-                    title={item.favorite ? "取消收藏" : "收藏"}
-                    className={item.favorite ? "active" : ""}
-                    onClick={() => void handleFavorite(item)}
-                  >
-                    <Heart size={15} />
-                  </button>
-                  <button
-                    aria-label={item.pinned ? "取消置顶记录" : "置顶记录"}
-                    title={item.pinned ? "取消置顶记录" : "置顶记录"}
-                    className={item.pinned ? "active" : ""}
-                    onClick={() => void handlePin(item)}
-                  >
-                    <ArrowUpToLine size={15} />
-                  </button>
-                  <button
-                    aria-label="删除记录"
-                    title="删除"
-                    onClick={() => void handleDelete(item)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
+                <button
+                  className="icon-text-button"
+                  disabled={page >= totalPages}
+                  onClick={() =>
+                    setPage((current) => Math.min(totalPages, current + 1))
+                  }
+                >
+                  下一页
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            </nav>
+          </>
         )}
       </section>
+
+      {status && (
+        <aside
+          className={`activity-toast ${statusTone(status)}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="activity-toast-copy">
+            <strong>
+              {statusTone(status) === "error"
+                ? "操作未完成"
+                : statusTone(status) === "success"
+                  ? "操作完成"
+                  : "提示"}
+            </strong>
+            <span>{status}</span>
+            {permissionDenied && (
+              <button
+                className="activity-toast-action"
+                onClick={() => {
+                  void requestScreenCapturePermission();
+                  void openScreenCaptureSettings();
+                }}
+              >
+                打开屏幕录制设置
+              </button>
+            )}
+          </div>
+          <button
+            className="activity-toast-close"
+            aria-label="关闭提示"
+            title="关闭提示"
+            onClick={() => setStatus("")}
+          >
+            <X size={14} />
+          </button>
+        </aside>
+      )}
     </div>
   );
 }

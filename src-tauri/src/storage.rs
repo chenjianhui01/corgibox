@@ -19,6 +19,9 @@ pub struct ActivityQuery {
     pub favorite_only: bool,
     pub query: Option<String>,
     pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    pub start_at: Option<String>,
+    pub end_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -77,6 +80,13 @@ pub struct ActivityRecord {
     pub source_app_name: Option<String>,
     pub source_app_bundle_id: Option<String>,
     pub source_app_icon_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityPage {
+    pub items: Vec<ActivityRecord>,
+    pub total: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,23 +421,82 @@ impl Database {
                     OR a.title LIKE '%' || ?3 || '%'
                     OR a.search_text LIKE '%' || ?3 || '%'
                   )
+                  AND (?5 IS NULL OR a.created_at >= ?5)
+                  AND (?6 IS NULL OR a.created_at < ?6)
                 ORDER BY a.pinned DESC, a.created_at DESC
-                LIMIT ?4
+                LIMIT ?4 OFFSET ?7
                 ",
             )
             .map_err(|error| error.to_string())?;
 
-        let keyword = query.query.unwrap_or_default();
-        let limit = query.limit.unwrap_or(100).clamp(1, 500) as i64;
+        let ActivityQuery {
+            kind,
+            favorite_only,
+            query,
+            limit,
+            offset,
+            start_at,
+            end_at,
+        } = query;
+        let keyword = query.unwrap_or_default();
+        let limit = limit.unwrap_or(100).clamp(1, 500) as i64;
+        let offset = offset.unwrap_or_default() as i64;
         let rows = statement
             .query_map(
-                params![query.kind, query.favorite_only as i64, keyword, limit],
+                params![
+                    kind,
+                    favorite_only as i64,
+                    keyword,
+                    limit,
+                    start_at,
+                    end_at,
+                    offset
+                ],
                 activity_from_row,
             )
             .map_err(|error| error.to_string())?;
 
         rows.map(|row| row.map_err(|error| error.to_string()))
             .collect()
+    }
+
+    pub fn activity_page(&self, query: ActivityQuery) -> Result<ActivityPage, String> {
+        let total = self.count_activities(query.clone())?;
+        let items = self.list_activities(query)?;
+        Ok(ActivityPage { items, total })
+    }
+
+    fn count_activities(&self, query: ActivityQuery) -> Result<usize, String> {
+        let connection = self.connection.lock().unwrap();
+        let ActivityQuery {
+            kind,
+            favorite_only,
+            query,
+            start_at,
+            end_at,
+            ..
+        } = query;
+        let keyword = query.unwrap_or_default();
+        connection
+            .query_row(
+                "
+                SELECT COUNT(*)
+                FROM activities a
+                WHERE (?1 IS NULL OR a.kind = ?1)
+                  AND (?2 = 0 OR a.favorite = 1)
+                  AND (
+                    ?3 = ''
+                    OR a.title LIKE '%' || ?3 || '%'
+                    OR a.search_text LIKE '%' || ?3 || '%'
+                  )
+                  AND (?4 IS NULL OR a.created_at >= ?4)
+                  AND (?5 IS NULL OR a.created_at < ?5)
+                ",
+                params![kind, favorite_only as i64, keyword, start_at, end_at],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|count| count.max(0) as usize)
+            .map_err(|error| error.to_string())
     }
 
     pub fn get_activity(&self, id: &str) -> Result<ActivityRecord, String> {
@@ -926,6 +995,58 @@ mod tests {
     }
 
     #[test]
+    fn paginates_and_filters_activities_by_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png(dir.path());
+
+        for (id, created_at) in [
+            ("capture-old", "2026-11-11T04:00:00Z"),
+            ("capture-middle", "2026-11-11T06:00:00Z"),
+            ("capture-new", "2026-11-11T08:00:00Z"),
+        ] {
+            db.insert_capture(NewCapture {
+                id: id.into(),
+                path: path.clone(),
+                mode: "region".into(),
+                width: 4,
+                height: 3,
+                copied_to_clipboard: false,
+                created_at: created_at.into(),
+                source_app_name: None,
+                source_app_bundle_id: None,
+                source_app_icon_path: None,
+            })
+            .unwrap();
+        }
+
+        let first_page = db
+            .activity_page(ActivityQuery {
+                limit: Some(1),
+                offset: Some(0),
+                start_at: Some("2026-11-11T05:00:00Z".into()),
+                end_at: Some("2026-11-11T09:00:00Z".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(first_page.total, 2);
+        assert_eq!(first_page.items.len(), 1);
+        assert_eq!(first_page.items[0].id, "capture-new");
+
+        let second_page = db
+            .activity_page(ActivityQuery {
+                limit: Some(1),
+                offset: Some(1),
+                start_at: Some("2026-11-11T05:00:00Z".into()),
+                end_at: Some("2026-11-11T09:00:00Z".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(second_page.total, 2);
+        assert_eq!(second_page.items[0].id, "capture-middle");
+    }
+
+    #[test]
     fn activity_query_defaults_missing_filters() {
         let query: ActivityQuery =
             serde_json::from_str(r#"{"limit":8}"#).expect("query should deserialize");
@@ -933,5 +1054,8 @@ mod tests {
         assert!(!query.favorite_only);
         assert_eq!(query.query, None);
         assert_eq!(query.limit, Some(8));
+        assert_eq!(query.offset, None);
+        assert_eq!(query.start_at, None);
+        assert_eq!(query.end_at, None);
     }
 }

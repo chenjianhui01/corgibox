@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { message, save } from "@tauri-apps/plugin-dialog";
+import { confirm, message, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
+  AppSettings,
+  ActivityPage,
   ActivityQuery,
   ActivityRecord,
   CaptureMode,
@@ -14,12 +16,43 @@ import type {
   WindowPickerPayload,
 } from "../types";
 
+export const defaultAppSettings: AppSettings = {
+  clipboardIntervalMs: 1000,
+  shortcuts: {
+    quickPanel: "Control+Alt+Space",
+    regionCapture: "F1",
+    regionCaptureAlt: "Control+Alt+A",
+    windowCapture: "F2",
+    windowCaptureAlt: "Control+Alt+W",
+    fullscreenCapture: "Control+Alt+F",
+    repeatCapture: "Control+Alt+R",
+    screenshotOcr: "Control+Alt+O",
+    silentScreenshotOcr: "Control+Alt+Shift+O",
+  },
+};
+
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 export async function appInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
+}
+
+export async function getAppSettings(): Promise<AppSettings> {
+  if (!isTauri()) {
+    return defaultAppSettings;
+  }
+  return invoke<AppSettings>("get_app_settings");
+}
+
+export async function updateAppSettings(
+  settings: AppSettings,
+): Promise<AppSettings> {
+  if (!isTauri()) {
+    return settings;
+  }
+  return invoke<AppSettings>("update_app_settings", { settings });
 }
 
 export async function captureScreenshot(
@@ -101,6 +134,21 @@ export async function showScreenCapturePermissionDialog(): Promise<void> {
   );
 }
 
+export async function confirmAction(
+  text: string,
+  title = "确认操作",
+): Promise<boolean> {
+  if (!isTauri()) {
+    return window.confirm(text);
+  }
+  return confirm(text, {
+    title,
+    kind: "warning",
+    okLabel: "确认",
+    cancelLabel: "取消",
+  });
+}
+
 export async function openScreenCaptureSettings(): Promise<void> {
   if (!isTauri()) {
     return;
@@ -122,6 +170,15 @@ export async function listActivities(
     return [];
   }
   return invoke<ActivityRecord[]>("list_activities", { query });
+}
+
+export async function listActivityPage(
+  query: ActivityQuery = {},
+): Promise<ActivityPage> {
+  if (!isTauri()) {
+    return { items: [], total: 0 };
+  }
+  return invoke<ActivityPage>("list_activity_page", { query });
 }
 
 export async function toggleActivityFavorite(id: string): Promise<boolean> {

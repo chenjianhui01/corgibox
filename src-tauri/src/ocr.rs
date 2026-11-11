@@ -16,9 +16,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 const OCR_TIMEOUT: Duration = Duration::from_secs(12);
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
-pub const OCR_SHORTCUTS: [(&str, bool); 2] =
-    [("Control+Alt+O", false), ("Control+Alt+Shift+O", true)];
-
 #[derive(Clone, Default)]
 pub struct OcrService(Arc<Mutex<Option<VisionWorker>>>);
 
@@ -676,7 +673,7 @@ fn save_canvas_input(app: &AppHandle, capture_id: &str, data_url: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{is_cjk, needs_space, smart_paragraph, OcrLine, OCR_SHORTCUTS};
+    use super::{is_cjk, needs_space, smart_paragraph, OcrLine};
 
     fn line(text: &str, x: f64, y: f64, width: f64, height: f64) -> OcrLine {
         OcrLine {
@@ -722,15 +719,5 @@ mod tests {
         assert!(!needs_space('中', '文'));
         assert!(needs_space('a', 'b'));
         assert!(is_cjk('中'));
-    }
-
-    #[test]
-    fn registers_regular_and_silent_ocr_shortcuts() {
-        assert!(OCR_SHORTCUTS
-            .iter()
-            .any(|(accelerator, silent)| *accelerator == "Control+Alt+O" && !*silent));
-        assert!(OCR_SHORTCUTS
-            .iter()
-            .any(|(accelerator, silent)| *accelerator == "Control+Alt+Shift+O" && *silent));
     }
 }

@@ -1,6 +1,6 @@
 use crate::capture::{self, CaptureMode, CaptureRecord};
 use crate::logging::{LogEntry, LogLevel, LogStore};
-use crate::storage::{ActivityQuery, ActivityRecord, CaptureImage, Database};
+use crate::storage::{ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, Database};
 use arboard::Clipboard;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
@@ -166,6 +166,29 @@ pub fn list_activities(
             LogLevel::Info,
             "activity",
             &format!("list activities count={count} elapsed_ms={elapsed_ms}"),
+        );
+    }
+    result
+}
+
+#[tauri::command]
+pub fn list_activity_page(
+    store: State<'_, LogStore>,
+    database: State<'_, Database>,
+    query: ActivityQuery,
+) -> Result<ActivityPage, String> {
+    let started = Instant::now();
+    let result = database.activity_page(query);
+    let elapsed_ms = started.elapsed().as_millis();
+    if elapsed_ms >= 50 {
+        let (count, total) = result
+            .as_ref()
+            .map(|page| (page.items.len(), page.total))
+            .unwrap_or_default();
+        let _ = store.append(
+            LogLevel::Info,
+            "activity",
+            &format!("list activity page count={count} total={total} elapsed_ms={elapsed_ms}"),
         );
     }
     result
@@ -421,12 +444,21 @@ pub fn export_diagnostics(store: State<'_, LogStore>) -> Result<String, String> 
 
 #[tauri::command]
 pub fn show_window(app: AppHandle, label: String) -> Result<(), String> {
+    let target_label = match label.as_str() {
+        "logs" | "settings" => "main",
+        other => other,
+    };
     let window = app
-        .get_webview_window(&label)
+        .get_webview_window(target_label)
         .ok_or_else(|| format!("窗口不存在：{label}"))?;
     window.show().map_err(|error| error.to_string())?;
-    if label == "quick" {
+    if target_label == "quick" {
         window.center().map_err(|error| error.to_string())?;
     }
-    window.set_focus().map_err(|error| error.to_string())
+    window.set_focus().map_err(|error| error.to_string())?;
+    if matches!(label.as_str(), "logs" | "settings") {
+        app.emit("navigate", label)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }

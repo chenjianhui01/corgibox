@@ -50,6 +50,14 @@ export interface ActivityQuery {
   favoriteOnly?: boolean;
   query?: string;
   limit?: number;
+  offset?: number;
+  startAt?: string;
+  endAt?: string;
+}
+
+export interface ActivityPage {
+  items: ActivityRecord[];
+  total: number;
 }
 
 export interface CaptureImage {
@@ -102,4 +110,23 @@ export interface OcrResultPayload {
   captureWidth: number;
   captureHeight: number;
   copiedToClipboard: boolean;
+}
+
+export type ClipboardIntervalMs = 500 | 1000;
+
+export interface ShortcutSettings {
+  quickPanel: string;
+  regionCapture: string;
+  regionCaptureAlt: string;
+  windowCapture: string;
+  windowCaptureAlt: string;
+  fullscreenCapture: string;
+  repeatCapture: string;
+  screenshotOcr: string;
+  silentScreenshotOcr: string;
+}
+
+export interface AppSettings {
+  clipboardIntervalMs: ClipboardIntervalMs;
+  shortcuts: ShortcutSettings;
 }

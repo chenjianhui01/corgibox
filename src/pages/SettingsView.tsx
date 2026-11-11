@@ -1,42 +1,432 @@
 import {
-  Bell,
-  Database,
+  Check,
+  Clipboard,
   Keyboard,
-  Monitor,
-  ScanText,
-  ShieldCheck,
+  RotateCcw,
+  Save,
+  X,
 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  defaultAppSettings,
+  getAppSettings,
+  updateAppSettings,
+} from "../lib/tauri";
+import type {
+  AppSettings,
+  ClipboardIntervalMs,
+  ShortcutSettings,
+} from "../types";
 
-const sections = [
-  { icon: Monitor, title: "截图与标注", detail: "默认保存、复制和贴图行为" },
-  { icon: ScanText, title: "OCR 与翻译", detail: "识别语言、代码模式和系统翻译" },
-  { icon: Keyboard, title: "快捷键", detail: "截图、OCR、快速面板和冲突检测" },
-  { icon: Database, title: "存储与清理", detail: "90 天保留、5 GB 容量和永久收藏" },
-  { icon: ShieldCheck, title: "隐私与权限", detail: "屏幕录制、辅助功能与敏感内容过滤" },
-  { icon: Bell, title: "通知", detail: "后台 OCR 与诊断完成提醒" },
+type ShortcutKey = keyof ShortcutSettings;
+
+const shortcutRows: Array<{
+  key: ShortcutKey;
+  label: string;
+  detail: string;
+}> = [
+  {
+    key: "quickPanel",
+    label: "快速面板",
+    detail: "显示截图入口和最近活动",
+  },
+  {
+    key: "regionCapture",
+    label: "区域截图",
+    detail: "拖动选择屏幕区域",
+  },
+  {
+    key: "regionCaptureAlt",
+    label: "区域截图（备用）",
+    detail: "可留空或设置为另一组组合键",
+  },
+  {
+    key: "windowCapture",
+    label: "窗口截图",
+    detail: "打开窗口选择器",
+  },
+  {
+    key: "windowCaptureAlt",
+    label: "窗口截图（备用）",
+    detail: "可留空或设置为另一组组合键",
+  },
+  {
+    key: "fullscreenCapture",
+    label: "全屏截图",
+    detail: "截取当前主显示器",
+  },
+  {
+    key: "repeatCapture",
+    label: "重复区域截图",
+    detail: "重新选择上一次截图区域",
+  },
+  {
+    key: "screenshotOcr",
+    label: "截图 OCR",
+    detail: "截图识别后打开结果窗口",
+  },
+  {
+    key: "silentScreenshotOcr",
+    label: "静默截图 OCR",
+    detail: "识别完成后直接复制文字",
+  },
 ];
 
+const intervalOptions: Array<{
+  value: ClipboardIntervalMs;
+  label: string;
+  detail: string;
+}> = [
+  {
+    value: 1000,
+    label: "1 秒",
+    detail: "正常",
+  },
+  {
+    value: 500,
+    label: "0.5 秒",
+    detail: "频繁",
+  },
+];
+
+function formatShortcut(value: string) {
+  if (!value) {
+    return "未设置";
+  }
+  return value
+    .replace(/\bControl\b/g, "⌃")
+    .replace(/\bAlt\b/g, "⌥")
+    .replace(/\bShift\b/g, "⇧")
+    .replace(/\bCommand\b/g, "⌘")
+    .replaceAll("+", " + ");
+}
+
+function acceleratorFromEvent(event: KeyboardEvent): string | null {
+  if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) {
+    return null;
+  }
+
+  const parts: string[] = [];
+  if (event.metaKey) {
+    parts.push("Command");
+  }
+  if (event.ctrlKey) {
+    parts.push("Control");
+  }
+  if (event.altKey) {
+    parts.push("Alt");
+  }
+  if (event.shiftKey) {
+    parts.push("Shift");
+  }
+
+  const code = event.code;
+  let key = code;
+  if (/^Key[A-Z]$/.test(code)) {
+    key = code.slice(3);
+  } else if (/^Digit[0-9]$/.test(code)) {
+    key = code.slice(5);
+  } else if (!code) {
+    key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+  }
+  if (!key) {
+    return null;
+  }
+
+  parts.push(key);
+  return parts.join("+");
+}
+
+function sameSettings(left: AppSettings | null, right: AppSettings | null) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
 export function SettingsView() {
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [persisted, setPersisted] = useState<AppSettings | null>(null);
+  const [recording, setRecording] = useState<ShortcutKey | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<{
+    message: string;
+    error: boolean;
+  } | null>(null);
+
+  const dirty = useMemo(
+    () => settings !== null && !sameSettings(settings, persisted),
+    [persisted, settings],
+  );
+
+  useEffect(() => {
+    let disposed = false;
+    void getAppSettings()
+      .then((next) => {
+        if (!disposed) {
+          setSettings(next);
+          setPersisted(next);
+        }
+      })
+      .catch((error) => {
+        if (!disposed) {
+          setStatus({
+            message: `读取设置失败：${String(error)}`,
+            error: true,
+          });
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!recording) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setRecording(null);
+        return;
+      }
+      const accelerator = acceleratorFromEvent(event);
+      if (!accelerator) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              shortcuts: {
+                ...current.shortcuts,
+                [recording]: accelerator,
+              },
+            }
+          : current,
+      );
+      setRecording(null);
+      setStatus({
+        message: "快捷键已录入，点击保存后生效",
+        error: false,
+      });
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [recording]);
+
+  const updateInterval = (clipboardIntervalMs: ClipboardIntervalMs) => {
+    setSettings((current) =>
+      current ? { ...current, clipboardIntervalMs } : current,
+    );
+    setStatus({
+      message: "监控频率已修改，点击保存后生效",
+      error: false,
+    });
+  };
+
+  const updateShortcut = (key: ShortcutKey, value: string) => {
+    setSettings((current) =>
+      current
+        ? {
+            ...current,
+            shortcuts: {
+              ...current.shortcuts,
+              [key]: value,
+            },
+          }
+        : current,
+    );
+  };
+
+  const save = async () => {
+    if (!settings || saving) {
+      return;
+    }
+    setSaving(true);
+    setStatus({
+      message: "正在保存并重新注册快捷键…",
+      error: false,
+    });
+    try {
+      const saved = await updateAppSettings(settings);
+      setSettings(saved);
+      setPersisted(saved);
+      setStatus({
+        message: "设置已保存，快捷键与剪贴板监控已生效",
+        error: false,
+      });
+    } catch (error) {
+      setStatus({
+        message: `保存失败：${String(error)}`,
+        error: true,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const restoreDefaults = () => {
+    setSettings(defaultAppSettings);
+    setRecording(null);
+    setStatus({
+      message: "已载入默认设置，点击保存后生效",
+      error: false,
+    });
+  };
+
   return (
-    <div className="page">
+    <div className="page settings-page">
       <header className="page-header">
         <div className="title-group">
           <p className="eyebrow">PREFERENCES</p>
           <h1>设置</h1>
-          <p>首版先建立设置结构与默认值，后续逐项接入真实配置。</p>
+          <p>调整剪贴板监控频率和全局快捷键，保存后立即生效。</p>
         </div>
       </header>
-      <section className="settings-grid" aria-label="设置分类">
-        {sections.map(({ icon: Icon, title, detail }) => (
-          <button key={title} className="settings-card">
-            <Icon size={20} />
-            <span>
-              <strong>{title}</strong>
-              <small>{detail}</small>
-            </span>
-          </button>
-        ))}
-      </section>
+
+      {!settings ? (
+        <div className="settings-loading">
+          <span className="editor-spinner" />
+          正在读取设置…
+        </div>
+      ) : (
+        <>
+          <section
+            className="settings-section"
+            aria-labelledby="clipboard-settings"
+          >
+            <div className="settings-section-heading">
+              <span className="settings-section-icon">
+                <Clipboard size={18} />
+              </span>
+              <div>
+                <h2 id="clipboard-settings">剪贴板监控</h2>
+                <p>
+                  频率越高，复制内容进入历史的速度越快，资源占用也会略有增加。
+                </p>
+              </div>
+            </div>
+            <div
+              className="interval-options"
+              role="radiogroup"
+              aria-label="剪贴板监控间隔"
+            >
+              {intervalOptions.map((option) => {
+                const selected =
+                  settings.clipboardIntervalMs === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={selected ? "active" : ""}
+                    onClick={() => updateInterval(option.value)}
+                  >
+                    <span>
+                      <strong>{option.label}</strong>
+                      <small>{option.detail}</small>
+                    </span>
+                    {selected && <Check size={16} />}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section
+            className="settings-section"
+            aria-labelledby="shortcut-settings"
+          >
+            <div className="settings-section-heading">
+              <span className="settings-section-icon">
+                <Keyboard size={18} />
+              </span>
+              <div>
+                <h2 id="shortcut-settings">全局快捷键</h2>
+                <p>点击快捷键后直接按下新的组合键。按 Esc 取消录入。</p>
+              </div>
+            </div>
+            <div className="shortcut-list">
+              {shortcutRows.map((row) => {
+                const value = settings.shortcuts[row.key];
+                const isRecording = recording === row.key;
+                return (
+                  <div className="shortcut-row" key={row.key}>
+                    <div className="shortcut-copy">
+                      <strong>{row.label}</strong>
+                      <small>{row.detail}</small>
+                    </div>
+                    <div className="shortcut-control">
+                      <button
+                        type="button"
+                        className={`shortcut-recorder ${isRecording ? "recording" : ""}`}
+                        aria-label={`修改${row.label}快捷键，当前${formatShortcut(value)}`}
+                        onClick={() =>
+                          setRecording((current) =>
+                            current === row.key ? null : row.key,
+                          )
+                        }
+                      >
+                        {isRecording
+                          ? "请按下新的快捷键…"
+                          : formatShortcut(value)}
+                      </button>
+                      {value && (
+                        <button
+                          type="button"
+                          className="shortcut-clear"
+                          aria-label={`清除${row.label}快捷键`}
+                          title="清除快捷键"
+                          onClick={() => updateShortcut(row.key, "")}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="shortcut-note">
+              普通按键必须搭配 Control、Alt、Shift 或 Command；F1-F24
+              可以单独使用。
+            </p>
+          </section>
+
+          {status && (
+            <div
+              className={`settings-status ${status.error ? "error" : ""}`}
+              role="status"
+              aria-live="polite"
+            >
+              {status.message}
+            </div>
+          )}
+
+          <footer className="settings-actions">
+            <button
+              type="button"
+              className="icon-text-button"
+              onClick={restoreDefaults}
+            >
+              <RotateCcw size={16} />
+              恢复默认
+            </button>
+            <button
+              type="button"
+              className="primary-button"
+              disabled={!dirty || saving}
+              onClick={() => void save()}
+            >
+              <Save size={16} />
+              {saving ? "正在保存…" : "保存设置"}
+            </button>
+          </footer>
+        </>
+      )}
     </div>
   );
 }

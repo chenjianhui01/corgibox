@@ -4,6 +4,7 @@ mod commands;
 mod logging;
 mod menu;
 mod ocr;
+mod settings;
 mod source_app;
 mod storage;
 mod window_picker;
@@ -12,8 +13,6 @@ mod windows;
 use logging::LogStore;
 use storage::Database;
 use tauri::Manager;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -27,58 +26,30 @@ pub fn run() {
             let store = LogStore::new(data_dir.join("logs"));
             let database = Database::open(data_dir.clone())
                 .map_err(|error| format!("database initialization failed: {error}"))?;
+            let settings = settings::SettingsStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
-            for (accelerator, mode) in capture::DEFAULT_SHORTCUTS {
-                let result =
-                    app.global_shortcut()
-                        .on_shortcut(accelerator, move |app, _shortcut, event| {
-                            if event.state == ShortcutState::Pressed {
-                                capture::start_background_capture(app.clone(), mode);
-                            }
-                        });
-                if let Err(error) = result {
-                    let _ = store.append(
-                        logging::LogLevel::Warn,
-                        "permission",
-                        &format!("global shortcut registration failed: {accelerator}: {error}"),
-                    );
-                } else {
-                    let _ = store.append(
-                        logging::LogLevel::Info,
-                        "permission",
-                        &format!("global shortcut registered: {accelerator}"),
-                    );
-                }
+            let current_settings = settings.snapshot();
+            if let Err(error) = settings::install_shortcuts(app.handle(), &current_settings) {
+                let _ = store.append(logging::LogLevel::Warn, "permission", &error);
+            } else {
+                let _ = store.append(
+                    logging::LogLevel::Info,
+                    "permission",
+                    "global shortcuts registered from settings",
+                );
             }
-            for (accelerator, silent) in ocr::OCR_SHORTCUTS {
-                let result =
-                    app.global_shortcut()
-                        .on_shortcut(accelerator, move |app, _shortcut, event| {
-                            if event.state == ShortcutState::Pressed {
-                                ocr::start_background_screenshot_ocr(app.clone(), silent);
-                            }
-                        });
-                if let Err(error) = result {
-                    let _ = store.append(
-                        logging::LogLevel::Warn,
-                        "permission",
-                        &format!("OCR shortcut registration failed: {accelerator}: {error}"),
-                    );
-                } else {
-                    let _ = store.append(
-                        logging::LogLevel::Info,
-                        "permission",
-                        &format!("OCR shortcut registered: {accelerator}"),
-                    );
-                }
-            }
-            let clipboard_state =
-                clipboard::start_monitor(app.handle().clone(), database.clone(), store.clone());
+            let clipboard_state = clipboard::start_monitor(
+                app.handle().clone(),
+                database.clone(),
+                store.clone(),
+                current_settings.clipboard_interval_ms,
+            );
             app.manage(clipboard_state);
             app.manage(windows::EditorSession::default());
             app.manage(windows::OcrResultSession::default());
             app.manage(window_picker::WindowPickerSession::default());
             app.manage(ocr::OcrService::default());
+            app.manage(settings);
             app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
@@ -93,6 +64,7 @@ pub fn run() {
             commands::read_logs,
             commands::write_diagnostic_log,
             commands::list_activities,
+            commands::list_activity_page,
             commands::toggle_activity_favorite,
             commands::toggle_activity_pinned,
             commands::delete_activity,
@@ -119,6 +91,8 @@ pub fn run() {
             ocr::ocr_update_text,
             ocr::ocr_copy_text,
             ocr::start_screenshot_ocr,
+            settings::get_app_settings,
+            settings::update_app_settings,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run CorgiBox");

@@ -329,6 +329,51 @@ select:focus-visible {
   background: var(--surface);
 }
 
+.activity-filter-bar {
+  margin-bottom: 8px;
+}
+
+.time-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  margin-bottom: 18px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.time-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 2px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.custom-date-range {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.custom-date-range input {
+  min-height: 28px;
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--text);
+  font-size: 11px;
+}
+
 .search-field {
   display: flex;
   align-items: center;
@@ -656,6 +701,46 @@ select:focus-visible {
   color: var(--accent-strong);
 }
 
+.activity-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 2px 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.activity-pagination > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.activity-pagination label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.activity-pagination select {
+  min-height: 30px;
+  padding: 4px 24px 4px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.activity-pagination button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
 .feature-strip > div {
   display: grid;
   gap: 3px;
@@ -703,6 +788,87 @@ select:focus-visible {
   color: var(--muted);
   font-size: 11px;
   word-break: break-all;
+}
+
+.activity-toast {
+  position: fixed;
+  right: 28px;
+  bottom: 24px;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  width: min(390px, calc(100vw - 48px));
+  padding: 12px 10px 12px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+  animation: activity-toast-enter 160ms ease-out;
+}
+
+.activity-toast.success {
+  border-left-color: var(--success);
+}
+
+.activity-toast.error {
+  border-left-color: var(--danger);
+}
+
+.activity-toast-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.activity-toast-copy strong {
+  font-size: 11px;
+}
+
+.activity-toast-copy span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.activity-toast-action {
+  justify-self: start;
+  padding: 3px 0;
+  margin-top: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-strong);
+  font-size: 11px;
+}
+
+.activity-toast-close {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.activity-toast-close:hover {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+@keyframes activity-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .permission-action {
@@ -823,6 +989,229 @@ select:focus-visible {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.settings-page {
+  width: min(100%, 980px);
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+.settings-page .page-header {
+  margin-bottom: 8px;
+}
+
+.settings-section {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.settings-section-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.settings-section-heading > div {
+  display: grid;
+  gap: 4px;
+}
+
+.settings-section-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0;
+}
+
+.settings-section-heading p {
+  max-width: 680px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.settings-section-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.interval-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.interval-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 64px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  text-align: left;
+}
+
+.interval-options button:hover {
+  border-color: var(--border-strong);
+}
+
+.interval-options button.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.interval-options button span {
+  display: grid;
+  gap: 3px;
+}
+
+.interval-options button strong {
+  font-size: 13px;
+}
+
+.interval-options button small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.shortcut-list {
+  display: grid;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, auto);
+  align-items: center;
+  gap: 18px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.shortcut-row:first-child {
+  border-top: 0;
+}
+
+.shortcut-copy {
+  display: grid;
+  gap: 3px;
+}
+
+.shortcut-copy strong {
+  font-size: 12px;
+}
+
+.shortcut-copy small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.shortcut-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.shortcut-recorder {
+  width: 210px;
+  min-height: 34px;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--background);
+  color: var(--text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shortcut-recorder:hover {
+  border-color: var(--border-strong);
+}
+
+.shortcut-recorder.recording {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.shortcut-clear {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.shortcut-clear:hover {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--text);
+}
+
+.shortcut-note {
+  margin: -6px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.settings-status {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 34%, var(--border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.settings-status.error {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-actions .primary-button:disabled {
+  cursor: default;
+}
+
+.settings-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 280px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
 }
 
 html.quick-window {
@@ -1617,6 +2006,46 @@ html.editor-window body {
   .settings-grid,
   .feature-strip {
     grid-template-columns: 1fr;
+  }
+
+  .activity-pagination {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .activity-pagination > div {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 700px) {
+  .interval-options {
+    grid-template-columns: 1fr;
+  }
+
+  .shortcut-row {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  .shortcut-control {
+    justify-content: flex-start;
+  }
+
+  .shortcut-recorder {
+    flex: 1;
+    width: auto;
+  }
+
+  .settings-actions {
+    align-items: stretch;
+    flex-direction: column-reverse;
+  }
+
+  .custom-date-range {
+    width: 100%;
+    flex-wrap: wrap;
+    padding: 4px 0 0;
   }
 }
 
