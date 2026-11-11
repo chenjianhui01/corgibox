@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::process::Command;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -214,30 +214,52 @@ pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
-    let store = app.state::<LogStore>().inner().clone();
-    let label = format!("pin-{}", sanitize_label(&id));
-    if let Some(window) = app.get_webview_window(&label) {
-        window.show().map_err(|error| error.to_string())?;
-        return window.set_focus().map_err(|error| error.to_string());
-    }
+    let database = app.state::<Database>();
+    let activity = database.get_activity(&id)?;
+    let path = activity
+        .path
+        .ok_or_else(|| "截图文件不存在".to_string())?;
+    crate::windows::show_pinned_capture(
+        &app,
+        &id,
+        &path,
+        activity.width.unwrap_or(520),
+        activity.height.unwrap_or(360),
+    )
+}
 
-    let url = format!("index.html?window=pin&id={}", urlencoding(&id));
-    let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
-        .title("柯基盒贴图")
-        .inner_size(520.0, 360.0)
-        .min_inner_size(180.0, 120.0)
-        .decorations(false)
-        .transparent(true)
-        .always_on_top(true)
-        .resizable(true)
-        .skip_taskbar(true)
-        .visible(false)
-        .build()
-        .map_err(|error| format!("创建贴图窗口失败：{error}"))?;
-    if let Err(error) = window.center().and_then(|_| window.show()).and_then(|_| window.set_focus()) {
-        let message = format!("显示贴图窗口失败：{error}");
-        let _ = store.append(LogLevel::Error, "capture", &message);
-        return Err(message);
+#[tauri::command]
+pub fn pin_capture_snapshot(
+    app: AppHandle,
+    data_url: String,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let store = app.state::<LogStore>().inner().clone();
+    let encoded = data_url
+        .strip_prefix("data:image/png;base64,")
+        .ok_or_else(|| "贴图图片格式无效".to_string())?;
+    let bytes = STANDARD
+        .decode(encoded)
+        .map_err(|error| error.to_string())?;
+    let pins_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("pins");
+    fs::create_dir_all(&pins_dir).map_err(|error| error.to_string())?;
+    let id = format!("pin-{}", chrono::Utc::now().timestamp_millis());
+    let path = pins_dir.join(format!("{id}.png"));
+    fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    if let Err(error) = crate::windows::show_pinned_capture(
+        &app,
+        &id,
+        &path.display().to_string(),
+        width,
+        height,
+    ) {
+        let _ = store.append(LogLevel::Error, "capture", &error);
+        return Err(error);
     }
     Ok(())
 }
@@ -249,32 +271,6 @@ pub fn set_clipboard_paused(
 ) -> bool {
     state.set_paused(paused);
     state.is_paused()
-}
-
-fn sanitize_label(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '-' {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
-fn urlencoding(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
 }
 
 #[tauri::command]

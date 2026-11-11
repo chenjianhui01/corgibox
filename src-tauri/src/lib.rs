@@ -79,6 +79,7 @@ pub fn run() {
             commands::save_capture_copy,
             commands::open_capture_editor,
             commands::pin_capture,
+            commands::pin_capture_snapshot,
             commands::set_clipboard_paused,
             commands::clear_logs,
             commands::open_logs_folder,

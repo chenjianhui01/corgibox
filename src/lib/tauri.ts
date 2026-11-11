@@ -129,6 +129,14 @@ export async function pinCapture(id: string): Promise<void> {
   await invoke("pin_capture", { id });
 }
 
+export async function pinCaptureSnapshot(
+  dataUrl: string,
+  width: number,
+  height: number,
+): Promise<void> {
+  await invoke("pin_capture_snapshot", { dataUrl, width, height });
+}
+
 export async function setClipboardPaused(paused: boolean): Promise<boolean> {
   return invoke<boolean>("set_clipboard_paused", { paused });
 }

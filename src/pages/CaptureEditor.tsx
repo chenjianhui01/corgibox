@@ -7,7 +7,6 @@ import {
   Hand,
   Pencil,
   Pin,
-  Save,
   Square,
   Type,
   Undo2,
@@ -23,9 +22,10 @@ import {
   chooseCaptureSavePath,
   copyCaptureData,
   getCaptureImage,
-  pinCapture,
+  pinCaptureSnapshot,
   saveCaptureAnnotation,
   saveCaptureCopy,
+  showWindow,
 } from "../lib/tauri";
 import type { CaptureImage } from "../types";
 
@@ -112,7 +112,6 @@ export function CaptureEditor() {
   const [color, setColor] = useState("#e8833a");
   const [lineWidth, setLineWidth] = useState(4);
   const [status, setStatus] = useState("正在载入截图…");
-  const [saving, setSaving] = useState(false);
   const [textDraft, setTextDraft] = useState<{
     point: Point;
     left: number;
@@ -146,6 +145,11 @@ export function CaptureEditor() {
         height: imageHeight,
         dataUrl: imageSource,
       });
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          void showWindow("editor");
+        });
+      });
     };
     base.onerror = () => {
       if (!imageSource.startsWith("data:image/")) {
@@ -160,9 +164,11 @@ export function CaptureEditor() {
           )
           .catch(() => {
             setStatus("读取截图失败");
+            void showWindow("editor");
           });
       } else {
         setStatus("读取截图失败");
+        void showWindow("editor");
       }
     };
     base.src = imageSource;
@@ -231,11 +237,11 @@ export function CaptureEditor() {
         setTextDraft(null);
         return;
       }
-      void getCurrentWindow().close();
+      void handleClose();
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [textDraft]);
+  }, [textDraft, shapes, capture]);
 
   const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current!;
@@ -327,25 +333,6 @@ export function CaptureEditor() {
     setShapes((current) => [...current, completed]);
   };
 
-  const handleSave = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas || !capture) {
-      return;
-    }
-    setSaving(true);
-    setStatus("正在保存标注…");
-    try {
-      redraw();
-      const image = canvas.toDataURL("image/png");
-      await saveCaptureAnnotation(capture.id, image);
-      setStatus("标注已保存");
-    } catch (error) {
-      setStatus(`保存失败：${String(error)}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const currentCanvasData = () => {
     const canvas = canvasRef.current;
     if (!canvas) {
@@ -393,12 +380,25 @@ export function CaptureEditor() {
       return;
     }
     try {
-      await saveCaptureAnnotation(capture.id, image);
-      await pinCapture(capture.id);
-      setStatus("当前编辑结果已置顶悬浮");
+      await pinCaptureSnapshot(image, capture.width, capture.height);
+      setStatus("当前截图已固定到桌面");
     } catch (error) {
-      setStatus(`贴图失败：${String(error)}`);
+      setStatus(`固定到桌面失败：${String(error)}`);
     }
+  };
+
+  const handleClose = async () => {
+    if (capture && shapes.length > 0) {
+      const image = currentCanvasData();
+      if (image) {
+        try {
+          await saveCaptureAnnotation(capture.id, image);
+        } catch {
+          // Closing must not be blocked by a failed annotation save.
+        }
+      }
+    }
+    await getCurrentWindow().close();
   };
 
   return (
@@ -451,6 +451,7 @@ export function CaptureEditor() {
               className={tool === toolId ? "active" : ""}
               aria-label={label}
               title={label}
+              data-tooltip={label}
               onClick={() => selectTool(toolId)}
             >
               <Icon size={17} />
@@ -482,6 +483,7 @@ export function CaptureEditor() {
             className="icon-button"
             aria-label="撤销"
             title="撤销"
+            data-tooltip="撤销"
             onClick={() => setShapes((current) => current.slice(0, -1))}
           >
             <Undo2 size={17} />
@@ -490,6 +492,7 @@ export function CaptureEditor() {
             className="icon-button"
             aria-label="复制当前图片"
             title="复制"
+            data-tooltip="复制当前图片"
             onClick={() => void handleCopy()}
           >
             <Copy size={17} />
@@ -498,6 +501,7 @@ export function CaptureEditor() {
             className="icon-button"
             aria-label="另存为"
             title="另存为"
+            data-tooltip="另存为 PNG"
             onClick={() => void handleSaveAs()}
           >
             <Download size={17} />
@@ -506,22 +510,16 @@ export function CaptureEditor() {
             className="icon-button"
             aria-label="置顶悬浮"
             title="置顶悬浮"
+            data-tooltip="固定到桌面"
             onClick={() => void handlePin()}
           >
             <Pin size={17} />
           </button>
           <button
-            className="primary-button"
-            disabled={saving || !capture}
-            onClick={() => void handleSave()}
-          >
-            <Save size={16} />
-            {saving ? "保存中…" : "保存"}
-          </button>
-          <button
             className="icon-button"
             aria-label="关闭标注窗口"
-            onClick={() => void getCurrentWindow().close()}
+            data-tooltip="关闭（Esc）"
+            onClick={() => void handleClose()}
           >
             <X size={18} />
           </button>

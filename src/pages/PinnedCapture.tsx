@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { X } from "lucide-react";
 import {
   type PointerEvent as ReactPointerEvent,
@@ -12,6 +13,10 @@ import type { CaptureImage } from "../types";
 
 export function PinnedCapture() {
   const id = new URLSearchParams(window.location.search).get("id") ?? "";
+  const params = new URLSearchParams(window.location.search);
+  const path = params.get("path") ?? "";
+  const width = Number(params.get("width") ?? 0);
+  const height = Number(params.get("height") ?? 0);
   const [image, setImage] = useState<CaptureImage | null>(null);
   const [error, setError] = useState("");
   const dragState = useRef<{
@@ -30,10 +35,20 @@ export function PinnedCapture() {
       setError("缺少截图 ID");
       return;
     }
+    if (path) {
+      setImage({
+        id,
+        path,
+        width,
+        height,
+        dataUrl: convertFileSrc(path),
+      });
+      return;
+    }
     void getCaptureImage(id)
       .then(setImage)
       .catch((reason) => setError(String(reason)));
-  }, [id]);
+  }, [height, id, path, width]);
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -119,6 +134,7 @@ export function PinnedCapture() {
       <button
         className="pin-close"
         aria-label="关闭贴图"
+        data-tooltip="关闭（Esc）"
         onPointerDown={(event) => event.stopPropagation()}
         onClick={() => void getCurrentWindow().close()}
       >

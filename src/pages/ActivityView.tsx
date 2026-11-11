@@ -152,6 +152,15 @@ export function ActivityView({
     }
   };
 
+  const handlePinToDesktop = async (id: string) => {
+    try {
+      await pinCapture(id);
+      setStatus("截图已固定到桌面");
+    } catch (error) {
+      setStatus(`固定到桌面失败：${String(error)}`);
+    }
+  };
+
   const handleCopy = async (item: ActivityRecord) => {
     try {
       await copyActivity(item.id);
@@ -287,7 +296,7 @@ export function ActivityView({
               </button>
               <button
                 className="secondary-button"
-                onClick={() => void pinCapture(latestCapture.id)}
+                onClick={() => void handlePinToDesktop(latestCapture.id)}
               >
                 <Pin size={16} />
                 贴图
@@ -368,7 +377,7 @@ export function ActivityView({
                       <button
                         aria-label="贴图"
                         title="贴图"
-                        onClick={() => void pinCapture(item.id)}
+                        onClick={() => void handlePinToDesktop(item.id)}
                       >
                         <Pin size={15} />
                       </button>

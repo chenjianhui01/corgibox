@@ -53,7 +53,41 @@ pub fn show_capture_editor(
         .map_err(|error| error.to_string())?;
 
     position_near_cursor(app, &window, display_width, display_height)?;
-    window.show().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub fn show_pinned_capture(
+    app: &AppHandle,
+    id: &str,
+    path: &str,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let label = format!("pin-{}", sanitize_label(id));
+    if let Some(window) = app.get_webview_window(&label) {
+        window.show().map_err(|error| error.to_string())?;
+        return window.set_focus().map_err(|error| error.to_string());
+    }
+
+    let url = format!(
+        "index.html?window=pin&id={}&path={}&width={}&height={}",
+        urlencoding(id),
+        urlencoding(path),
+        width,
+        height
+    );
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
+        .title("柯基盒贴图")
+        .inner_size(520.0, 360.0)
+        .min_inner_size(180.0, 120.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .resizable(true)
+        .skip_taskbar(true)
+        .build()
+        .map_err(|error| format!("创建贴图窗口失败：{error}"))?;
+    window.center().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
 }
 

@@ -165,14 +165,6 @@ pub fn run_capture(
 
         let (width, height) =
             image::image_dimensions(&path).map_err(|error| format!("无法读取截图：{error}"))?;
-        let image = image::open(&path).map_err(|error| format!("无法读取截图：{error}"))?;
-        let (copied_to_clipboard, clipboard_hash) =
-            copy_image_to_clipboard(&image, store);
-        if let Some(hash) = clipboard_hash {
-            if let Some(state) = app.try_state::<ClipboardMonitorState>() {
-                state.suppress_hash(hash);
-            }
-        }
         let mut record = CaptureRecord {
             id: id.clone(),
             path: path.display().to_string(),
@@ -180,7 +172,7 @@ pub fn run_capture(
             captured_at: timestamp.to_rfc3339(),
             width,
             height,
-            copied_to_clipboard: Some(copied_to_clipboard),
+            copied_to_clipboard: None,
             preview_data_url: String::new(),
         };
         database
@@ -190,7 +182,7 @@ pub fn run_capture(
                 mode: record.mode.clone(),
                 width: record.width,
                 height: record.height,
-                copied_to_clipboard,
+                copied_to_clipboard: false,
                 created_at: record.captured_at.clone(),
             })
             .map_err(|error| format!("保存截图历史失败：{error}"))?;
@@ -206,6 +198,16 @@ pub fn run_capture(
                 "capture",
                 &format!("open floating editor failed: {error}"),
             );
+        }
+
+        let image = image::open(&path).map_err(|error| format!("无法读取截图：{error}"))?;
+        let (copied_to_clipboard, clipboard_hash) =
+            copy_image_to_clipboard(&image, store);
+        record.copied_to_clipboard = Some(copied_to_clipboard);
+        if let Some(hash) = clipboard_hash {
+            if let Some(state) = app.try_state::<ClipboardMonitorState>() {
+                state.suppress_hash(hash);
+            }
         }
         let preview = image.thumbnail(520, 360);
         let mut preview_bytes = Cursor::new(Vec::new());
