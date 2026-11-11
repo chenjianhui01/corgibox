@@ -1,0 +1,30 @@
+[package]
+name = "corgibox"
+version = "0.1.0"
+description = "柯基盒 macOS 效率工具"
+authors = ["chenjianhui01"]
+edition = "2021"
+
+[lib]
+name = "corgibox_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+arboard = "3"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+thiserror = "2"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,333 @@
+use crate::logging::{LogLevel, LogStore};
+use arboard::{Clipboard, ImageData};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chrono::Utc;
+use serde::Serialize;
+use std::io::Cursor;
+use std::path::Path;
+use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const DEFAULT_SHORTCUTS: [(&str, CaptureMode); 4] = [
+    ("Control+Alt+A", CaptureMode::Region),
+    ("Control+Alt+W", CaptureMode::Window),
+    ("Control+Alt+F", CaptureMode::Fullscreen),
+    ("Control+Alt+R", CaptureMode::Repeat),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureMode {
+    Region,
+    Window,
+    Fullscreen,
+    Repeat,
+}
+
+impl CaptureMode {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "region" => Ok(Self::Region),
+            "window" => Ok(Self::Window),
+            "fullscreen" => Ok(Self::Fullscreen),
+            "repeat" => Ok(Self::Repeat),
+            _ => Err(format!("不支持的截图方式：{value}")),
+        }
+    }
+
+    fn slug(self) -> &'static str {
+        match self {
+            Self::Region => "region",
+            Self::Window => "window",
+            Self::Fullscreen => "fullscreen",
+            Self::Repeat => "repeat",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureRecord {
+    pub id: String,
+    pub path: String,
+    pub mode: String,
+    pub captured_at: String,
+    pub width: u32,
+    pub height: u32,
+    pub copied_to_clipboard: Option<bool>,
+    pub preview_data_url: String,
+}
+
+pub fn capture_args(mode: CaptureMode, path: &Path) -> Vec<String> {
+    let path = path.to_string_lossy().to_string();
+    match mode {
+        CaptureMode::Region | CaptureMode::Repeat => {
+            vec!["-x".into(), "-i".into(), path]
+        }
+        CaptureMode::Window => {
+            vec![
+                "-x".into(),
+                "-i".into(),
+                "-w".into(),
+                "-o".into(),
+                path,
+            ]
+        }
+        CaptureMode::Fullscreen => vec!["-x".into(), "-m".into(), path],
+    }
+}
+
+pub fn start_background_capture(app: AppHandle, mode: CaptureMode) {
+    tauri::async_runtime::spawn(async move {
+        let store = app.state::<LogStore>().inner().clone();
+        let capture_app = app.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            run_capture(&capture_app, &store, mode)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(record)) => {
+                let _ = app.emit("capture-completed", record);
+            }
+            Ok(Err(error)) => {
+                let store = app.state::<LogStore>();
+                let _ = store.append(LogLevel::Warn, "capture", &error);
+                let _ = app.emit("capture-failed", error);
+            }
+            Err(error) => {
+                let message = format!("截图任务异常：{error}");
+                let store = app.state::<LogStore>();
+                let _ = store.append(LogLevel::Error, "capture", &message);
+                let _ = app.emit("capture-failed", message);
+            }
+        }
+    });
+}
+
+pub fn run_capture(
+    app: &AppHandle,
+    store: &LogStore,
+    mode: CaptureMode,
+) -> Result<CaptureRecord, String> {
+    let captures_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法读取应用数据目录：{error}"))?
+        .join("captures");
+    std::fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
+
+    let timestamp = Utc::now();
+    let id = format!(
+        "capture-{}-{}",
+        timestamp.format("%Y%m%d-%H%M%S"),
+        timestamp.timestamp_millis() % 1000
+    );
+    let path = captures_dir.join(format!("Screenshot-{}-{}.png", mode.slug(), id));
+
+    let labels = ["main", "quick"];
+    let visible_windows = labels
+        .iter()
+        .filter_map(|label| {
+            app.get_webview_window(label).map(|window| {
+                let was_visible = window.is_visible().unwrap_or(false);
+                (window, was_visible)
+            })
+        })
+        .collect::<Vec<_>>();
+
+    for (window, _) in &visible_windows {
+        let _ = window.hide();
+    }
+    sleep(Duration::from_millis(140));
+
+    let capture_result = (|| {
+        let status = Command::new("/usr/sbin/screencapture")
+            .args(capture_args(mode, &path))
+            .status()
+            .map_err(|error| format!("无法启动系统截图：{error}"))?;
+
+        if !status.success() || !path.exists() {
+            return Err("截图已取消".to_string());
+        }
+
+        let image = image::open(&path).map_err(|error| format!("无法读取截图：{error}"))?;
+        let (width, height) = (image.width(), image.height());
+        let copied_to_clipboard = copy_image_to_clipboard(&image, store);
+        let preview = image.thumbnail(520, 360);
+        let mut preview_bytes = Cursor::new(Vec::new());
+        preview
+            .write_to(&mut preview_bytes, image::ImageFormat::Png)
+            .map_err(|error| format!("无法生成预览：{error}"))?;
+        let preview_data_url = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(preview_bytes.into_inner())
+        );
+
+        let record = CaptureRecord {
+            id: id.clone(),
+            path: path.display().to_string(),
+            mode: mode.slug().to_string(),
+            captured_at: timestamp.to_rfc3339(),
+            width,
+            height,
+            copied_to_clipboard: Some(copied_to_clipboard),
+            preview_data_url,
+        };
+        let _ = store.append(
+            LogLevel::Info,
+            "capture",
+            &format!(
+                "screenshot captured mode={} width={} height={} copied={}",
+                mode.slug(),
+                width,
+                height,
+                copied_to_clipboard
+            ),
+        );
+        Ok(record)
+    })();
+
+    for (window, was_visible) in visible_windows {
+        if was_visible {
+            let _ = window.show();
+            if window.label() == "main" {
+                let _ = window.set_focus();
+            }
+        }
+    }
+
+    capture_result
+}
+
+pub fn latest_capture(app: &AppHandle) -> Result<Option<CaptureRecord>, String> {
+    let captures_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法读取应用数据目录：{error}"))?
+        .join("captures");
+    if !captures_dir.exists() {
+        return Ok(None);
+    }
+
+    let latest = std::fs::read_dir(&captures_dir)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("png"))
+        .max_by_key(|path| {
+            std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        });
+
+    latest
+        .map(|path| capture_record_from_path(&path, None))
+        .transpose()
+}
+
+fn capture_record_from_path(
+    path: &Path,
+    copied_to_clipboard: Option<bool>,
+) -> Result<CaptureRecord, String> {
+    let image = image::open(path).map_err(|error| format!("无法读取截图：{error}"))?;
+    let (width, height) = (image.width(), image.height());
+    let preview = image.thumbnail(520, 360);
+    let mut preview_bytes = Cursor::new(Vec::new());
+    preview
+        .write_to(&mut preview_bytes, image::ImageFormat::Png)
+        .map_err(|error| format!("无法生成预览：{error}"))?;
+    let preview_data_url = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(preview_bytes.into_inner())
+    );
+    let mode = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .and_then(|value| value.split('-').nth(1))
+        .unwrap_or("region")
+        .to_string();
+    let modified = std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .map(chrono::DateTime::<Utc>::from)
+        .unwrap_or_else(|_| Utc::now());
+    let id = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("capture")
+        .to_string();
+
+    Ok(CaptureRecord {
+        id,
+        path: path.display().to_string(),
+        mode,
+        captured_at: modified.to_rfc3339(),
+        width,
+        height,
+        copied_to_clipboard,
+        preview_data_url,
+    })
+}
+
+fn copy_image_to_clipboard(image: &image::DynamicImage, store: &LogStore) -> bool {
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let data = ImageData {
+        width: width as usize,
+        height: height as usize,
+        bytes: rgba.into_raw().into(),
+    };
+
+    match Clipboard::new().and_then(|mut clipboard| clipboard.set_image(data)) {
+        Ok(()) => true,
+        Err(error) => {
+            let _ = store.append(
+                LogLevel::Warn,
+                "capture",
+                &format!("copy screenshot to clipboard failed: {error}"),
+            );
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn parses_supported_capture_modes() {
+        assert_eq!(CaptureMode::parse("region").unwrap(), CaptureMode::Region);
+        assert_eq!(CaptureMode::parse("window").unwrap(), CaptureMode::Window);
+        assert_eq!(
+            CaptureMode::parse("fullscreen").unwrap(),
+            CaptureMode::Fullscreen
+        );
+        assert_eq!(CaptureMode::parse("repeat").unwrap(), CaptureMode::Repeat);
+        assert!(CaptureMode::parse("unknown").is_err());
+    }
+
+    #[test]
+    fn builds_expected_screencapture_arguments() {
+        let path = Path::new("/tmp/capture.png");
+
+        assert_eq!(
+            capture_args(CaptureMode::Region, path),
+            vec!["-x", "-i", "/tmp/capture.png"]
+        );
+        assert_eq!(
+            capture_args(CaptureMode::Window, path),
+            vec!["-x", "-i", "-w", "-o", "/tmp/capture.png"]
+        );
+        assert_eq!(
+            capture_args(CaptureMode::Fullscreen, path),
+            vec!["-x", "-m", "/tmp/capture.png"]
+        );
+        assert_eq!(
+            capture_args(CaptureMode::Repeat, path),
+            vec!["-x", "-i", "/tmp/capture.png"]
+        );
+    }
+}

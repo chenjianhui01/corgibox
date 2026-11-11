@@ -48,7 +48,7 @@ src-tauri/icons/                 应用与托盘图标
 - Create: `README.md`
 - Create: `docs/superpowers/plans/2026-11-11-foundation.md`
 
-- [ ] **Step 1: 初始化 Git 仓库**
+- [x] **Step 1: 初始化 Git 仓库**
 
 ```bash
 git init -b main
@@ -57,7 +57,7 @@ git remote add origin https://github.com/chenjianhui01/corgibox.git
 
 预期：`git status` 显示仓库已初始化，且 `origin` 指向私有仓库。
 
-- [ ] **Step 2: 提交设计与计划**
+- [x] **Step 2: 提交设计与计划**
 
 ```bash
 git add .gitignore README.md AGENTS.md docs research assets/references/corgi
@@ -75,7 +75,7 @@ git commit -m "docs: initialize CorgiBox design and plan"
 - Create: `index.html`
 - Create: `src/test/setup.ts`
 
-- [ ] **Step 1: 创建前端配置**
+- [x] **Step 1: 创建前端配置**
 
 `package.json`：
 
@@ -140,7 +140,7 @@ export default defineConfig({
 import "@testing-library/jest-dom/vitest";
 ```
 
-- [ ] **Step 2: 安装依赖**
+- [x] **Step 2: 安装依赖**
 
 ```bash
 pnpm install
@@ -154,7 +154,7 @@ pnpm install
 - Create: `src-tauri/src/logging.rs`
 - Test: `src-tauri/src/logging.rs` 内的 `#[cfg(test)]`
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```rust
 #[cfg(test)]
@@ -185,7 +185,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml logging::tests::redacts_api_keys_and_bearer_tokens
@@ -193,7 +193,7 @@ cargo test --manifest-path src-tauri/Cargo.toml logging::tests::redacts_api_keys
 
 预期：编译失败，提示 `LogStore`、`LogLevel` 或 `redact_sensitive` 未定义。
 
-- [ ] **Step 3: 实现最小日志服务**
+- [x] **Step 3: 实现最小日志服务**
 
 ```rust
 use chrono::{DateTime, Utc};
@@ -276,7 +276,7 @@ pub fn redact_sensitive(input: &str) -> String {
 }
 ```
 
-- [ ] **Step 4: 运行日志测试**
+- [x] **Step 4: 运行日志测试**
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml logging::tests
@@ -293,7 +293,7 @@ cargo test --manifest-path src-tauri/Cargo.toml logging::tests
 - Create: `src-tauri/tauri.conf.json`
 - Create: `src-tauri/capabilities/default.json`
 
-- [ ] **Step 1: 创建 Tauri 配置**
+- [x] **Step 1: 创建 Tauri 配置**
 
 `src-tauri/tauri.conf.json`：
 
@@ -346,7 +346,7 @@ cargo test --manifest-path src-tauri/Cargo.toml logging::tests
 }
 ```
 
-- [ ] **Step 2: 暴露最小命令**
+- [x] **Step 2: 暴露最小命令**
 
 `src-tauri/src/commands.rs`：
 
@@ -398,7 +398,7 @@ pub fn show_main_window(app: AppHandle) -> Result<(), String> {
 }
 ```
 
-- [ ] **Step 3: 注册命令**
+- [x] **Step 3: 注册命令**
 
 `src-tauri/src/lib.rs`：
 
@@ -437,7 +437,7 @@ fn main() {
 }
 ```
 
-- [ ] **Step 4: 构建 Rust 工程**
+- [x] **Step 4: 构建 Rust 工程**
 
 ```bash
 cargo test --manifest-path src-tauri/Cargo.toml
@@ -454,7 +454,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - Create: `src/styles.css`
 - Create: `src/types.ts`
 
-- [ ] **Step 1: 写应用外壳失败测试**
+- [x] **Step 1: 写应用外壳失败测试**
 
 `src/App.test.tsx`：
 
@@ -474,7 +474,7 @@ describe("App", () => {
 });
 ```
 
-- [ ] **Step 2: 运行测试确认失败**
+- [x] **Step 2: 运行测试确认失败**
 
 ```bash
 pnpm test src/App.test.tsx
@@ -482,7 +482,7 @@ pnpm test src/App.test.tsx
 
 预期：失败，提示无法找到 `src/App.tsx`。
 
-- [ ] **Step 3: 实现最小应用外壳**
+- [x] **Step 3: 实现最小应用外壳**
 
 `src/App.tsx`：
 
@@ -537,7 +537,7 @@ export default function App() {
 }
 ```
 
-- [ ] **Step 4: 添加占位页面并运行测试**
+- [x] **Step 4: 添加占位页面并运行测试**
 
 ```bash
 pnpm test src/App.test.tsx
@@ -554,7 +554,7 @@ pnpm test src/App.test.tsx
 - Create: `src/pages/SettingsView.tsx`
 - Create: `src/lib/tauri.ts`
 
-- [ ] **Step 1: 为日志筛选写失败测试**
+- [x] **Step 1: 为日志筛选写失败测试**
 
 ```tsx
 it("filters logs by module", async () => {
@@ -568,7 +568,7 @@ it("filters logs by module", async () => {
 });
 ```
 
-- [ ] **Step 2: 运行并确认失败**
+- [x] **Step 2: 运行并确认失败**
 
 ```bash
 pnpm test src/pages/LogsView.test.tsx
@@ -576,11 +576,11 @@ pnpm test src/pages/LogsView.test.tsx
 
 预期：失败，提示日志页面或筛选控件不存在。
 
-- [ ] **Step 3: 实现日志页**
+- [x] **Step 3: 实现日志页**
 
 日志页必须具备模块选择、级别选择、搜索、复制和导出按钮。数据通过 `read_logs` 命令读取；测试通过 `initialLogs` 注入，不依赖真实 Tauri。
 
-- [ ] **Step 4: 运行全部前端测试**
+- [x] **Step 4: 运行全部前端测试**
 
 ```bash
 pnpm test
@@ -593,7 +593,7 @@ pnpm test
 **Files:**
 - Create: `scripts/build_and_run.sh`
 
-- [ ] **Step 1: 添加启动脚本**
+- [x] **Step 1: 添加启动脚本**
 
 ```bash
 #!/usr/bin/env bash
@@ -604,7 +604,7 @@ pnpm install
 pnpm tauri dev
 ```
 
-- [ ] **Step 2: 运行应用**
+- [x] **Step 2: 运行应用**
 
 ```bash
 chmod +x scripts/build_and_run.sh
@@ -613,7 +613,7 @@ chmod +x scripts/build_and_run.sh
 
 预期：应用启动，显示主窗口和“全部活动”页面。
 
-- [ ] **Step 3: 验证日志页面**
+- [x] **Step 3: 验证日志页面**
 
 点击“日志与诊断”，确认页面切换、模块筛选和空状态正常显示。
 
@@ -622,7 +622,7 @@ chmod +x scripts/build_and_run.sh
 **Files:**
 - Modify: `docs/decisions.md`
 
-- [ ] **Step 1: 运行完整检查**
+- [x] **Step 1: 运行完整检查**
 
 ```bash
 pnpm test
