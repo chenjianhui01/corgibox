@@ -15,7 +15,7 @@ if (windowMode === "editor") {
   document.documentElement.classList.add("editor-window");
 }
 if (windowMode === "pin") {
-  document.documentElement.classList.add("pin-window");
+  document.documentElement.classList.add("pin-window-root");
 }
 
 createRoot(document.getElementById("root")!).render(
