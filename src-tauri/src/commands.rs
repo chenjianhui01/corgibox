@@ -53,6 +53,29 @@ pub async fn capture_screenshot(
 }
 
 #[tauri::command]
+pub fn request_screen_capture_permission() -> Result<bool, String> {
+    Ok(capture::request_screen_capture_access())
+}
+
+#[tauri::command]
+pub fn open_screen_capture_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        .spawn();
+
+    #[cfg(not(target_os = "macos"))]
+    let result = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "unsupported platform",
+    ));
+
+    result
+        .map(|_| ())
+        .map_err(|error| format!("无法打开屏幕录制设置：{error}"))
+}
+
+#[tauri::command]
 pub fn latest_capture(app: AppHandle) -> Result<Option<CaptureRecord>, String> {
     capture::latest_capture(&app)
 }

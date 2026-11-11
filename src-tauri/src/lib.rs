@@ -63,6 +63,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::capture_screenshot,
+            commands::request_screen_capture_permission,
+            commands::open_screen_capture_settings,
             commands::latest_capture,
             commands::read_logs,
             commands::write_diagnostic_log,

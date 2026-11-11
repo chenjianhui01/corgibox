@@ -115,6 +115,14 @@ pub fn run_capture(
     database: &Database,
     mode: CaptureMode,
 ) -> Result<CaptureRecord, String> {
+    if !screen_capture_allowed() {
+        let _ = request_screen_capture_access();
+        return Err(
+            "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒"
+                .to_string(),
+        );
+    }
+
     let captures_dir = app
         .path()
         .app_data_dir()
@@ -229,6 +237,28 @@ pub fn run_capture(
     }
 
     capture_result
+}
+
+#[cfg(target_os = "macos")]
+pub fn screen_capture_allowed() -> bool {
+    use core_graphics::access::ScreenCaptureAccess;
+    ScreenCaptureAccess.preflight()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn screen_capture_allowed() -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+pub fn request_screen_capture_access() -> bool {
+    use core_graphics::access::ScreenCaptureAccess;
+    ScreenCaptureAccess.request()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_screen_capture_access() -> bool {
+    true
 }
 
 pub fn latest_capture(app: &AppHandle) -> Result<Option<CaptureRecord>, String> {

@@ -485,6 +485,7 @@ dependencies = [
  "base64 0.22.1",
  "blake3",
  "chrono",
+ "core-graphics",
  "image",
  "regex",
  "rusqlite",

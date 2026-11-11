@@ -17,7 +17,9 @@ import {
   isTauri,
   listActivities,
   openCaptureEditor,
+  openScreenCaptureSettings,
   pinCapture,
+  requestScreenCapturePermission,
   showWindow,
   toggleActivityFavorite,
   toggleActivityPinned,
@@ -56,6 +58,7 @@ export function ActivityView({
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [busyMode, setBusyMode] = useState<CaptureMode | null>(null);
   const [status, setStatus] = useState("");
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const [query, setQuery] = useState("");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const deferredQuery = useDeferredValue(query);
@@ -104,6 +107,7 @@ export function ActivityView({
 
   const runCapture = async (mode: CaptureMode) => {
     setBusyMode(mode);
+    setPermissionDenied(false);
     setStatus("正在截图，请拖动选择区域…");
     try {
       const capture = await captureScreenshot(mode);
@@ -116,7 +120,13 @@ export function ActivityView({
       );
       await loadActivities();
     } catch (error) {
-      setStatus(`截图失败：${String(error)}`);
+      const message = String(error);
+      if (message.includes("SCREEN_CAPTURE_DENIED")) {
+        setPermissionDenied(true);
+        setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
+      } else {
+        setStatus(`截图失败：${message}`);
+      }
     } finally {
       setBusyMode(null);
     }
@@ -223,6 +233,17 @@ export function ActivityView({
       {status && (
         <div className="inline-status" role="status" aria-live="polite">
           {status}
+          {permissionDenied && (
+            <button
+              className="text-button permission-action"
+              onClick={() => {
+                void requestScreenCapturePermission();
+                void openScreenCaptureSettings();
+              }}
+            >
+              打开屏幕录制设置
+            </button>
+          )}
         </div>
       )}
 

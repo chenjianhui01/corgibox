@@ -19,6 +19,8 @@ import {
   isTauri,
   listActivities,
   openCaptureEditor,
+  openScreenCaptureSettings,
+  requestScreenCapturePermission,
   setClipboardPaused,
   showWindow,
   writeDiagnosticLog,
@@ -43,6 +45,7 @@ export function QuickPanel() {
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [query, setQuery] = useState("");
   const [clipboardPaused, setClipboardPausedState] = useState(false);
+  const [permissionDenied, setPermissionDenied] = useState(false);
 
   const loadActivities = async () => {
     if (!isTauri()) {
@@ -76,6 +79,7 @@ export function QuickPanel() {
 
   const handleCapture = async (label: string, mode: CaptureMode) => {
     setBusy(true);
+    setPermissionDenied(false);
     setStatus(`${label}已启动，请拖动选择区域…`);
     try {
       await writeDiagnosticLog("capture", `quick action requested: ${label}`);
@@ -89,7 +93,13 @@ export function QuickPanel() {
       );
       await loadActivities();
     } catch (error) {
-      setStatus(`截图失败：${String(error)}`);
+      const message = String(error);
+      if (message.includes("SCREEN_CAPTURE_DENIED")) {
+        setPermissionDenied(true);
+        setStatus("需要屏幕录制权限，授权后请重新打开柯基盒。");
+      } else {
+        setStatus(`截图失败：${message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -195,6 +205,17 @@ export function QuickPanel() {
       {status && (
         <div className="inline-status" role="status" aria-live="polite">
           {status}
+          {permissionDenied && (
+            <button
+              className="text-button permission-action"
+              onClick={() => {
+                void requestScreenCapturePermission();
+                void openScreenCaptureSettings();
+              }}
+            >
+              打开设置
+            </button>
+          )}
         </div>
       )}
 

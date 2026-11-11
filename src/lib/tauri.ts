@@ -28,6 +28,20 @@ export async function captureScreenshot(
   return invoke<CaptureRecord>("capture_screenshot", { mode });
 }
 
+export async function requestScreenCapturePermission(): Promise<boolean> {
+  if (!isTauri()) {
+    return false;
+  }
+  return invoke<boolean>("request_screen_capture_permission");
+}
+
+export async function openScreenCaptureSettings(): Promise<void> {
+  if (!isTauri()) {
+    return;
+  }
+  await invoke("open_screen_capture_settings");
+}
+
 export async function loadLatestCapture(): Promise<CaptureRecord | null> {
   if (!isTauri()) {
     return null;

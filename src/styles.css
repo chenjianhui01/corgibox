@@ -685,6 +685,14 @@ select:focus-visible {
   word-break: break-all;
 }
 
+.permission-action {
+  display: flex;
+  margin-top: 5px;
+  padding: 0;
+  color: var(--accent-strong);
+  font-size: 11px;
+}
+
 .log-panel {
   min-height: 360px;
   overflow: hidden;
