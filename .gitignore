@@ -15,6 +15,7 @@ src-tauri/gen/
 .env
 .env.*
 !.env.example
+github-token.txt
 
 # IDE
 .idea/
