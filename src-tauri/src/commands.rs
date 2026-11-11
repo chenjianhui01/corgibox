@@ -200,9 +200,13 @@ fn decode_png_data(
 pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
     let activity = database.get_activity(&id)?;
+    let path = activity
+        .path
+        .ok_or_else(|| "截图文件不存在".to_string())?;
     crate::windows::show_capture_editor(
         &app,
         &id,
+        &path,
         activity.width.unwrap_or(960),
         activity.height.unwrap_or(540),
     )
@@ -210,6 +214,7 @@ pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
+    let store = app.state::<LogStore>().inner().clone();
     let label = format!("pin-{}", sanitize_label(&id));
     if let Some(window) = app.get_webview_window(&label) {
         window.show().map_err(|error| error.to_string())?;
@@ -217,7 +222,7 @@ pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
     }
 
     let url = format!("index.html?window=pin&id={}", urlencoding(&id));
-    WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+    let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
         .title("柯基盒贴图")
         .inner_size(520.0, 360.0)
         .min_inner_size(180.0, 120.0)
@@ -225,9 +230,16 @@ pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
         .transparent(true)
         .always_on_top(true)
         .resizable(true)
+        .skip_taskbar(true)
+        .visible(false)
         .build()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| format!("创建贴图窗口失败：{error}"))?;
+    if let Err(error) = window.center().and_then(|_| window.show()).and_then(|_| window.set_focus()) {
+        let message = format!("显示贴图窗口失败：{error}");
+        let _ = store.append(LogLevel::Error, "capture", &message);
+        return Err(message);
+    }
+    Ok(())
 }
 
 #[tauri::command]

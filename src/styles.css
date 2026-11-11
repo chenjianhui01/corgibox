@@ -1223,6 +1223,20 @@ html.editor-window body {
   cursor: grabbing;
 }
 
+.editor-text-input {
+  position: absolute;
+  z-index: 4;
+  width: 200px;
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+  background: rgba(24, 26, 28, 0.94);
+  color: #fff6ec;
+  font-size: 13px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+}
+
 .editor-status {
   position: absolute;
   top: 12px;

@@ -163,8 +163,9 @@ pub fn run_capture(
             return Err("截图已取消".to_string());
         }
 
+        let (width, height) =
+            image::image_dimensions(&path).map_err(|error| format!("无法读取截图：{error}"))?;
         let image = image::open(&path).map_err(|error| format!("无法读取截图：{error}"))?;
-        let (width, height) = (image.width(), image.height());
         let (copied_to_clipboard, clipboard_hash) =
             copy_image_to_clipboard(&image, store);
         if let Some(hash) = clipboard_hash {
@@ -193,9 +194,13 @@ pub fn run_capture(
                 created_at: record.captured_at.clone(),
             })
             .map_err(|error| format!("保存截图历史失败：{error}"))?;
-        if let Err(error) =
-            crate::windows::show_capture_editor(app, &record.id, record.width, record.height)
-        {
+        if let Err(error) = crate::windows::show_capture_editor(
+            app,
+            &record.id,
+            &record.path,
+            record.width,
+            record.height,
+        ) {
             let _ = store.append(
                 LogLevel::Warn,
                 "capture",

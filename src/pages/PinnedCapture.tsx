@@ -35,6 +35,16 @@ export function PinnedCapture() {
       .catch((reason) => setError(String(reason)));
   }, [id]);
 
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        void getCurrentWindow().close();
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, []);
+
   const startWindowDrag = async (event: ReactPointerEvent) => {
     if (event.button !== 0) {
       return;

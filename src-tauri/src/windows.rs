@@ -11,6 +11,7 @@ const EDITOR_MIN_WIDTH: f64 = 360.0;
 pub fn show_capture_editor(
     app: &AppHandle,
     id: &str,
+    path: &str,
     width: u32,
     height: u32,
 ) -> Result<(), String> {
@@ -31,8 +32,13 @@ pub fn show_capture_editor(
     };
     let display_height =
         (height as f64 * image_scale).max(150.0) + toolbar_height;
-    let url = format!("index.html?window=editor&id={}", urlencoding(id));
-
+    let url = format!(
+        "index.html?window=editor&id={}&path={}&width={}&height={}",
+        urlencoding(id),
+        urlencoding(path),
+        width,
+        height
+    );
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("截图标注")
         .inner_size(display_width, display_height)
@@ -42,12 +48,39 @@ pub fn show_capture_editor(
         .transparent(true)
         .resizable(true)
         .skip_taskbar(true)
+        .visible(false)
         .build()
         .map_err(|error| error.to_string())?;
 
     position_near_cursor(app, &window, display_width, display_height)?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
+}
+
+fn sanitize_label(value: &str) -> String {
+    value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '-' {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+fn urlencoding(value: &str) -> String {
+    value
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
 }
 
 fn position_near_cursor(
@@ -88,28 +121,3 @@ fn position_near_cursor(
         .map_err(|error| error.to_string())
 }
 
-fn sanitize_label(value: &str) -> String {
-    value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '-' {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
-fn urlencoding(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
-}

@@ -1,4 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   ArrowUpRight,
   Copy,
@@ -97,7 +98,11 @@ function drawShape(context: CanvasRenderingContext2D, shape: Shape) {
 }
 
 export function CaptureEditor() {
-  const id = new URLSearchParams(window.location.search).get("id") ?? "";
+  const params = new URLSearchParams(window.location.search);
+  const initialId = params.get("id") ?? "";
+  const initialPath = params.get("path") ?? "";
+  const initialWidth = Number(params.get("width") ?? 0);
+  const initialHeight = Number(params.get("height") ?? 0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseImage = useRef<HTMLImageElement | null>(null);
   const draft = useRef<Shape | null>(null);
@@ -106,33 +111,88 @@ export function CaptureEditor() {
   const [tool, setTool] = useState<Tool>("move");
   const [color, setColor] = useState("#e8833a");
   const [lineWidth, setLineWidth] = useState(4);
-  const [status, setStatus] = useState("拖动画布可移动截图");
+  const [status, setStatus] = useState("正在载入截图…");
   const [saving, setSaving] = useState(false);
+  const [textDraft, setTextDraft] = useState<{
+    point: Point;
+    left: number;
+    top: number;
+    value: string;
+  } | null>(null);
+  const textInputRef = useRef<HTMLInputElement>(null);
+
+  const prepareImage = async (
+    imageSource: string,
+    imageWidth: number,
+    imageHeight: number,
+    imageId: string,
+  ) => {
+    const base = new Image();
+    base.onload = () => {
+      baseImage.current = base;
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        return;
+      }
+      canvas.width = imageWidth;
+      canvas.height = imageHeight;
+      const context = canvas.getContext("2d");
+      context?.drawImage(base, 0, 0);
+      setStatus(tool === "move" ? "拖动画布可移动截图" : "拖动鼠标进行标注");
+      setCapture({
+        id: imageId,
+        path: imageSource,
+        width: imageWidth,
+        height: imageHeight,
+        dataUrl: imageSource,
+      });
+    };
+    base.onerror = () => {
+      if (!imageSource.startsWith("data:image/")) {
+        void getCaptureImage(imageId)
+          .then((fallback) =>
+            prepareImage(
+              fallback.dataUrl,
+              fallback.width,
+              fallback.height,
+              fallback.id,
+            ),
+          )
+          .catch(() => {
+            setStatus("读取截图失败");
+          });
+      } else {
+        setStatus("读取截图失败");
+      }
+    };
+    base.src = imageSource;
+  };
 
   useEffect(() => {
-    if (!id) {
+    if (!initialId) {
       setStatus("缺少截图 ID");
       return;
     }
-    void getCaptureImage(id)
-      .then((image) => {
-        setCapture(image);
-        const base = new Image();
-        base.onload = () => {
-          baseImage.current = base;
-          const canvas = canvasRef.current;
-          if (!canvas) {
-            return;
-          }
-          canvas.width = image.width;
-          canvas.height = image.height;
-          const context = canvas.getContext("2d");
-          context?.drawImage(base, 0, 0);
-        };
-        base.src = image.dataUrl;
-      })
+    if (initialPath && initialWidth > 0 && initialHeight > 0) {
+      void prepareImage(
+        convertFileSrc(initialPath),
+        initialWidth,
+        initialHeight,
+        initialId,
+      );
+      return;
+    }
+    void getCaptureImage(initialId)
+      .then((image) =>
+        prepareImage(
+          image.dataUrl,
+          image.width,
+          image.height,
+          image.id,
+        ),
+      )
       .catch((error) => setStatus(`读取截图失败：${String(error)}`));
-  }, [id]);
+  }, [initialHeight, initialId, initialPath, initialWidth]);
 
   const redraw = (currentDraft: Shape | null = draft.current) => {
     const canvas = canvasRef.current;
@@ -156,6 +216,27 @@ export function CaptureEditor() {
     redraw();
   }, [shapes]);
 
+  useEffect(() => {
+    if (textDraft) {
+      requestAnimationFrame(() => textInputRef.current?.focus());
+    }
+  }, [textDraft]);
+
+  useEffect(() => {
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (textDraft) {
+        setTextDraft(null);
+        return;
+      }
+      void getCurrentWindow().close();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [textDraft]);
+
   const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current!;
     const bounds = canvas.getBoundingClientRect();
@@ -175,18 +256,46 @@ export function CaptureEditor() {
     }
     const point = pointFromEvent(event);
     if (tool === "text") {
-      const text = window.prompt("输入标注文字");
-      if (text?.trim()) {
-        setShapes((current) => [
-          ...current,
-          { tool, color, lineWidth, points: [point], text },
-        ]);
+      const canvas = event.currentTarget;
+      const stage = canvas.parentElement;
+      if (!stage) {
+        return;
       }
+      const canvasBounds = canvas.getBoundingClientRect();
+      const stageBounds = stage.getBoundingClientRect();
+      setTextDraft({
+        point,
+        left: Math.min(
+          event.clientX - stageBounds.left,
+          Math.max(12, stageBounds.width - 210),
+        ),
+        top: Math.min(
+          event.clientY - stageBounds.top,
+          Math.max(12, stageBounds.height - 40),
+        ),
+        value: "",
+      });
+      setStatus("输入文字后按回车");
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     draft.current = { tool, color, lineWidth, points: [point, point] };
     redraw();
+  };
+
+  const commitTextDraft = () => {
+    if (!textDraft) {
+      return;
+    }
+    const value = textDraft.value.trim();
+    if (value) {
+      setShapes((current) => [
+        ...current,
+        { tool: "text", color, lineWidth, points: [textDraft.point], text: value },
+      ]);
+    }
+    setTextDraft(null);
+    setStatus("拖动鼠标进行标注");
   };
 
   const selectTool = (nextTool: Tool) => {
@@ -304,6 +413,31 @@ export function CaptureEditor() {
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         />
+        {textDraft && (
+          <input
+            ref={textInputRef}
+            className="editor-text-input"
+            style={{ left: textDraft.left, top: textDraft.top }}
+            value={textDraft.value}
+            onChange={(event) =>
+              setTextDraft((current) =>
+                current ? { ...current, value: event.target.value } : current,
+              )
+            }
+            onBlur={commitTextDraft}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.stopPropagation();
+                setTextDraft(null);
+                setStatus("拖动鼠标进行标注");
+              } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                commitTextDraft();
+              }
+            }}
+            placeholder="输入标注文字"
+          />
+        )}
       </section>
 
       <footer className="editor-bottom-bar">
