@@ -2,8 +2,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
@@ -313,16 +312,8 @@ impl Database {
             )
             .map_err(|error| error.to_string())?;
 
-        let mut items = Vec::new();
-        for row in rows {
-            let mut item = row.map_err(|error| error.to_string())?;
-            item.preview_data_url = item
-                .path
-                .as_deref()
-                .and_then(|path| preview_data_url(Path::new(path)));
-            items.push(item);
-        }
-        Ok(items)
+        rows.map(|row| row.map_err(|error| error.to_string()))
+            .collect()
     }
 
     pub fn get_activity(&self, id: &str) -> Result<ActivityRecord, String> {
@@ -528,23 +519,10 @@ fn capture_title(mode: &str) -> &'static str {
     }
 }
 
-fn preview_data_url(path: &Path) -> Option<String> {
-    if !path.exists() {
-        return None;
-    }
-    let image = image::open(path).ok()?;
-    let preview = image.thumbnail(420, 260);
-    let mut bytes = Cursor::new(Vec::new());
-    preview.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
-    Some(format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(bytes.into_inner())
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn create_test_png(dir: &Path) -> String {
         let path = dir.join("capture.png");
@@ -577,7 +555,8 @@ mod tests {
         assert_eq!(items[0].title, "区域截图");
         assert_eq!(items[0].width, Some(4));
         assert_eq!(items[0].height, Some(3));
-        assert!(items[0].preview_data_url.is_some());
+        assert!(items[0].path.is_some());
+        assert!(items[0].preview_data_url.is_none());
 
         let activity = db.get_activity("capture-1").unwrap();
         assert_eq!(activity.id, "capture-1");

@@ -26,6 +26,7 @@ import {
   pinCaptureSnapshot,
   saveCaptureAnnotation,
   saveCaptureCopy,
+  writeDiagnosticLog,
 } from "../lib/tauri";
 import type { CaptureImage } from "../types";
 
@@ -134,9 +135,16 @@ export function CaptureEditor() {
     imageHeight: number,
     imageId: string,
   ) => {
+    const loadStartedAt = performance.now();
     const base = new Image();
     base.crossOrigin = "anonymous";
-    base.onload = () => {
+    base.decoding = "async";
+    base.onload = async () => {
+      try {
+        await base.decode();
+      } catch {
+        // WebKit may reject decode() for already-decoded images.
+      }
       baseImage.current = base;
       const canvas = canvasRef.current;
       if (!canvas) {
@@ -153,6 +161,20 @@ export function CaptureEditor() {
         width: imageWidth,
         height: imageHeight,
         dataUrl: imageSource,
+      });
+      const decodeMs = Math.round(performance.now() - loadStartedAt);
+      void writeDiagnosticLog(
+        "capture",
+        `editor image ready: ${imageWidth}x${imageHeight} decode_ms=${decodeMs}`,
+      );
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const interactiveMs = Math.round(performance.now() - loadStartedAt);
+          void writeDiagnosticLog(
+            "capture",
+            `editor interactive: ${imageWidth}x${imageHeight} total_ms=${interactiveMs}`,
+          );
+        });
       });
     };
     base.onerror = () => {

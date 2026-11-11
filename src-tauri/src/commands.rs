@@ -6,6 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::process::Command;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Debug, Clone, Serialize)]
@@ -85,10 +86,22 @@ pub fn latest_capture(app: AppHandle) -> Result<Option<CaptureRecord>, String> {
 
 #[tauri::command]
 pub fn list_activities(
+    store: State<'_, LogStore>,
     database: State<'_, Database>,
     query: ActivityQuery,
 ) -> Result<Vec<ActivityRecord>, String> {
-    database.list_activities(query)
+    let started = Instant::now();
+    let result = database.list_activities(query);
+    let elapsed_ms = started.elapsed().as_millis();
+    if elapsed_ms >= 50 {
+        let count = result.as_ref().map(Vec::len).unwrap_or_default();
+        let _ = store.append(
+            LogLevel::Info,
+            "activity",
+            &format!("list activities count={count} elapsed_ms={elapsed_ms}"),
+        );
+    }
+    result
 }
 
 #[tauri::command]

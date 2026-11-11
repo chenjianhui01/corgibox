@@ -11,6 +11,7 @@ import {
   Square,
   X,
 } from "lucide-react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -39,6 +40,16 @@ const captureActions: Array<{
   { icon: Monitor, label: "全屏截图", shortcut: "⌃⌥F", mode: "fullscreen" },
   { icon: Maximize, label: "重复上次区域", shortcut: "⌃⌥R", mode: "repeat" },
 ];
+
+function previewSource(item: ActivityRecord): string {
+  if (item.previewDataUrl) {
+    return item.previewDataUrl;
+  }
+  if (item.path && isTauri()) {
+    return convertFileSrc(item.path);
+  }
+  return "";
+}
 
 export function QuickPanel() {
   const [status, setStatus] = useState("");
@@ -183,8 +194,13 @@ export function QuickPanel() {
               }}
             >
               <span className="quick-history-thumb">
-                {item.previewDataUrl ? (
-                  <img src={item.previewDataUrl} alt="" />
+                {previewSource(item) ? (
+                  <img
+                    src={previewSource(item)}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                  />
                 ) : (
                   <Clipboard size={16} />
                 )}

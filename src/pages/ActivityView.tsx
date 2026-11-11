@@ -9,6 +9,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useCallback, useDeferredValue, useEffect, useState } from "react";
 import {
   captureScreenshot,
@@ -49,6 +50,16 @@ function formatTime(value: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function previewSource(item: ActivityRecord): string {
+  if (item.previewDataUrl) {
+    return item.previewDataUrl;
+  }
+  if (item.path && isTauri()) {
+    return convertFileSrc(item.path);
+  }
+  return "";
 }
 
 export function ActivityView({
@@ -96,14 +107,29 @@ export function ActivityView({
 
     let unlisten: Array<() => void> = [];
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const refresh = () => void loadActivities();
+      const refresh = () => {
+        if (!document.hidden) {
+          void loadActivities();
+        }
+      };
       unlisten = await Promise.all([
         listen("capture-completed", refresh),
         listen("clipboard-updated", refresh),
       ]);
     });
+    const refreshWhenVisible = () => {
+      if (!document.hidden) {
+        void loadActivities();
+      }
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("focus", refreshWhenVisible);
 
-    return () => unlisten.forEach((dispose) => dispose());
+    return () => {
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.removeEventListener("focus", refreshWhenVisible);
+      unlisten.forEach((dispose) => dispose());
+    };
   }, [loadActivities]);
 
   const runCapture = async (mode: CaptureMode) => {
@@ -119,7 +145,9 @@ export function ActivityView({
             ? "截图已保存，但复制到剪贴板失败"
             : "截图已保存",
       );
-      await loadActivities();
+      if (!document.hidden) {
+        await loadActivities();
+      }
     } catch (error) {
       const message = String(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
@@ -261,7 +289,11 @@ export function ActivityView({
       {latestCapture && kind !== "clipboard" && (
         <section className="capture-preview" aria-label="最近截图">
           <div className="capture-image-frame">
-            <img src={latestCapture.previewDataUrl ?? ""} alt="最近一次截图预览" />
+            <img
+              src={previewSource(latestCapture)}
+              alt="最近一次截图预览"
+              decoding="async"
+            />
           </div>
           <div className="capture-meta">
             <p className="eyebrow">LATEST CAPTURE</p>
@@ -345,8 +377,13 @@ export function ActivityView({
                   }}
                 >
                   <span className="activity-thumb">
-                    {item.previewDataUrl ? (
-                      <img src={item.previewDataUrl} alt="" />
+                    {previewSource(item) ? (
+                      <img
+                        src={previewSource(item)}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                      />
                     ) : (
                       <Clipboard size={20} />
                     )}
