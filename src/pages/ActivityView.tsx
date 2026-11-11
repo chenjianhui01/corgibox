@@ -1,11 +1,11 @@
 import {
+  ArrowUpToLine,
   Clipboard,
   Copy,
   Crop,
   Heart,
   Pencil,
   PictureInPicture2,
-  Pin,
   Search,
   Sparkles,
   Trash2,
@@ -392,7 +392,7 @@ export function ActivityView({
                   <span className="activity-copy">
                     <strong>
                       {item.title}
-                      {item.pinned && <Pin size={12} />}
+                      {item.pinned && <ArrowUpToLine size={12} />}
                     </strong>
                     <span>
                       {item.text
@@ -442,7 +442,7 @@ export function ActivityView({
                     className={item.pinned ? "active" : ""}
                     onClick={() => void handlePin(item)}
                   >
-                    <Pin size={15} />
+                    <ArrowUpToLine size={15} />
                   </button>
                   <button
                     aria-label="删除记录"
