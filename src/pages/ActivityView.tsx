@@ -8,6 +8,7 @@ import {
   Pin,
   Search,
   Sparkles,
+  Square,
   Trash2,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -20,6 +21,7 @@ import {
   listActivities,
   openCaptureEditor,
   openScreenCaptureSettings,
+  openWindowPicker,
   pinCapture,
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
@@ -154,8 +156,16 @@ export function ActivityView({
   const runCapture = async (mode: CaptureMode) => {
     setBusyMode(mode);
     setPermissionDenied(false);
-    setStatus("正在截图，请拖动选择区域…");
+    setStatus(
+      mode === "window"
+        ? "请选择要截取的窗口…"
+        : "正在截图，请拖动选择区域…",
+    );
     try {
+      if (mode === "window") {
+        await openWindowPicker();
+        return;
+      }
       const capture = await captureScreenshot(mode);
       setStatus(
         capture.copiedToClipboard === true
@@ -245,6 +255,14 @@ export function ActivityView({
           <button className="secondary-button" onClick={() => void showWindow("quick")}>
             <Sparkles size={16} />
             打开快速面板
+          </button>
+          <button
+            className="secondary-button"
+            disabled={busyMode !== null}
+            onClick={() => void runCapture("window")}
+          >
+            <Square size={16} />
+            窗口截图
           </button>
           <button
             className="primary-button"

@@ -1164,6 +1164,102 @@ html.pin-window-root #root {
   background: transparent;
 }
 
+html.window-picker-root,
+html.window-picker-root body,
+html.window-picker-root #root {
+  background: transparent;
+}
+
+.window-picker {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.window-picker-mask {
+  position: absolute;
+  background: rgba(8, 12, 16, 0.42);
+  pointer-events: none;
+}
+
+.window-picker-highlight {
+  position: absolute;
+  z-index: 2;
+  border: 2px solid #f0a35c;
+  background: transparent;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.72),
+    0 0 28px rgba(240, 163, 92, 0.32);
+  pointer-events: none;
+}
+
+.window-picker-label {
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 6px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  background: rgba(18, 22, 26, 0.94);
+  color: #f6f1e9;
+  white-space: nowrap;
+}
+
+.window-picker-label strong {
+  font-size: 12px;
+}
+
+.window-picker-label span {
+  max-width: 380px;
+  overflow: hidden;
+  color: #b8bdc2;
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+
+.window-picker-hint {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: 3;
+  padding: 7px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  background: rgba(18, 22, 26, 0.92);
+  color: #f4eee7;
+  font-size: 11px;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.window-picker-cancel {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 4;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  background: rgba(18, 22, 26, 0.94);
+  color: #f4eee7;
+  cursor: pointer;
+  place-items: center;
+}
+
+.window-picker-cancel:hover {
+  border-color: rgba(240, 163, 92, 0.7);
+  background: rgba(40, 31, 24, 0.96);
+}
+
 .pin-window {
   position: relative;
   display: grid;

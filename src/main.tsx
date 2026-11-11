@@ -4,6 +4,7 @@ import App from "./App";
 import { CaptureEditor } from "./pages/CaptureEditor";
 import { PinnedCapture } from "./pages/PinnedCapture";
 import { QuickPanel } from "./pages/QuickPanel";
+import { WindowPicker } from "./pages/WindowPicker";
 import "./styles.css";
 
 const windowMode = new URLSearchParams(window.location.search).get("window");
@@ -17,6 +18,9 @@ if (windowMode === "editor") {
 if (windowMode === "pin") {
   document.documentElement.classList.add("pin-window-root");
 }
+if (windowMode === "window-picker") {
+  document.documentElement.classList.add("window-picker-root");
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -26,6 +30,8 @@ createRoot(document.getElementById("root")!).render(
       <CaptureEditor />
     ) : windowMode === "pin" ? (
       <PinnedCapture />
+    ) : windowMode === "window-picker" ? (
+      <WindowPicker />
     ) : (
       <App />
     )}

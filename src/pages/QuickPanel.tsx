@@ -21,6 +21,7 @@ import {
   listActivities,
   openCaptureEditor,
   openScreenCaptureSettings,
+  openWindowPicker,
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
   setClipboardPaused,
@@ -111,6 +112,10 @@ export function QuickPanel() {
     setStatus(`${label}已启动，请拖动选择区域…`);
     try {
       await writeDiagnosticLog("capture", `quick action requested: ${label}`);
+      if (mode === "window") {
+        await openWindowPicker();
+        return;
+      }
       const capture = await captureScreenshot(mode);
       setStatus(
         capture.copiedToClipboard === true

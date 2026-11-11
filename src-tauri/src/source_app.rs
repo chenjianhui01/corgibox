@@ -16,31 +16,23 @@ pub fn current_source_app(icon_dir: &Path) -> SourceApp {
         let Some(application) = workspace.frontmostApplication() else {
             return SourceApp::default();
         };
-        let name = application
-            .localizedName()
-            .map(|value| value.to_string())
-            .filter(|value| !value.trim().is_empty());
-        let bundle_id = application
-            .bundleIdentifier()
-            .map(|value| value.to_string())
-            .filter(|value| !value.trim().is_empty());
-        let bundle_path = application
-            .bundleURL()
-            .and_then(|url| url.path())
-            .map(|value| value.to_string());
+        source_app_from_application(&application, icon_dir)
+    })
+}
 
-        let icon_path = bundle_path.as_deref().and_then(|path| {
-            cache_app_icon(
-                icon_dir,
-                bundle_id.as_deref().or(name.as_deref()),
-                path,
-            )
-        });
+#[cfg(target_os = "macos")]
+pub fn source_app_for_pid(pid: i32, icon_dir: &Path, fallback_name: &str) -> SourceApp {
+    use objc2_app_kit::NSRunningApplication;
 
+    objc2::rc::autoreleasepool(|_| {
+        if let Some(application) =
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        {
+            return source_app_from_application(&application, icon_dir);
+        }
         SourceApp {
-            name,
-            bundle_id,
-            icon_path,
+            name: Some(fallback_name.to_string()),
+            ..Default::default()
         }
     })
 }
@@ -48,6 +40,41 @@ pub fn current_source_app(icon_dir: &Path) -> SourceApp {
 #[cfg(not(target_os = "macos"))]
 pub fn current_source_app(_icon_dir: &Path) -> SourceApp {
     SourceApp::default()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn source_app_for_pid(_pid: i32, _icon_dir: &Path, fallback_name: &str) -> SourceApp {
+    SourceApp {
+        name: Some(fallback_name.to_string()),
+        ..Default::default()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn source_app_from_application(
+    application: &objc2_app_kit::NSRunningApplication,
+    icon_dir: &Path,
+) -> SourceApp {
+    let name = application
+        .localizedName()
+        .map(|value| value.to_string())
+        .filter(|value| !value.trim().is_empty());
+    let bundle_id = application
+        .bundleIdentifier()
+        .map(|value| value.to_string())
+        .filter(|value| !value.trim().is_empty());
+    let bundle_path = application
+        .bundleURL()
+        .and_then(|url| url.path())
+        .map(|value| value.to_string());
+    let icon_path = bundle_path
+        .as_deref()
+        .and_then(|path| cache_app_icon(icon_dir, bundle_id.as_deref().or(name.as_deref()), path));
+    SourceApp {
+        name,
+        bundle_id,
+        icon_path,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -69,8 +96,7 @@ fn cache_app_icon(icon_dir: &Path, app_key: Option<&str>, bundle_path: &str) -> 
     let workspace = NSWorkspace::sharedWorkspace();
     let image = workspace.iconForFile(&NSString::from_str(bundle_path));
     let tiff = image.TIFFRepresentation()?;
-    let decoded =
-        image::load_from_memory_with_format(&tiff.to_vec(), ImageFormat::Tiff).ok()?;
+    let decoded = image::load_from_memory_with_format(&tiff.to_vec(), ImageFormat::Tiff).ok()?;
     let thumbnail = decoded.thumbnail(64, 64);
     thumbnail.save(&cache_path).ok()?;
     Some(cache_path.display().to_string())

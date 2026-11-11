@@ -37,12 +37,7 @@ impl LogStore {
         &self.path
     }
 
-    pub fn append(
-        &self,
-        level: LogLevel,
-        module: &str,
-        message: &str,
-    ) -> std::io::Result<()> {
+    pub fn append(&self, level: LogLevel, module: &str, message: &str) -> std::io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -146,9 +141,7 @@ mod tests {
         store
             .append(LogLevel::Info, "capture", "capture started")
             .unwrap();
-        store
-            .append(LogLevel::Error, "ocr", "ocr failed")
-            .unwrap();
+        store.append(LogLevel::Error, "ocr", "ocr failed").unwrap();
 
         let entries = store.read_recent(10).unwrap();
 

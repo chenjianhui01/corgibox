@@ -1,10 +1,11 @@
-mod commands;
 mod capture;
 mod clipboard;
+mod commands;
 mod logging;
 mod menu;
 mod source_app;
 mod storage;
+mod window_picker;
 mod windows;
 
 use logging::LogStore;
@@ -25,20 +26,15 @@ pub fn run() {
             let store = LogStore::new(data_dir.join("logs"));
             let database = Database::open(data_dir.clone())
                 .map_err(|error| format!("database initialization failed: {error}"))?;
-            let _ = store.append(
-                logging::LogLevel::Info,
-                "app",
-                "application started",
-            );
+            let _ = store.append(logging::LogLevel::Info, "app", "application started");
             for (accelerator, mode) in capture::DEFAULT_SHORTCUTS {
-                let result = app.global_shortcut().on_shortcut(
-                    accelerator,
-                    move |app, _shortcut, event| {
-                        if event.state == ShortcutState::Pressed {
-                            capture::start_background_capture(app.clone(), mode);
-                        }
-                    },
-                );
+                let result =
+                    app.global_shortcut()
+                        .on_shortcut(accelerator, move |app, _shortcut, event| {
+                            if event.state == ShortcutState::Pressed {
+                                capture::start_background_capture(app.clone(), mode);
+                            }
+                        });
                 if let Err(error) = result {
                     let _ = store.append(
                         logging::LogLevel::Warn,
@@ -57,6 +53,7 @@ pub fn run() {
                 clipboard::start_monitor(app.handle().clone(), database.clone(), store.clone());
             app.manage(clipboard_state);
             app.manage(windows::EditorSession::default());
+            app.manage(window_picker::WindowPickerSession::default());
             app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
@@ -88,6 +85,10 @@ pub fn run() {
             commands::open_logs_folder,
             commands::export_diagnostics,
             commands::show_window,
+            commands::open_window_picker,
+            commands::get_window_picker_session,
+            commands::capture_selected_window,
+            commands::cancel_window_picker,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run CorgiBox");

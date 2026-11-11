@@ -59,3 +59,21 @@ export interface CaptureImage {
   height: number;
   dataUrl: string;
 }
+
+export interface WindowPickerWindow {
+  id: number;
+  ownerPid: number;
+  ownerName: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface WindowPickerPayload {
+  windows: WindowPickerWindow[];
+  width: number;
+  height: number;
+  initialWindowId: number | null;
+}

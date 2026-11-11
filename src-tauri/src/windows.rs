@@ -1,9 +1,8 @@
-use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
-    WebviewWindowBuilder,
-};
 use serde::Serialize;
 use std::sync::Mutex;
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+};
 
 const EDITOR_TOOLBAR_HEIGHT: f64 = 58.0;
 const EDITOR_TOOLBAR_WRAP_HEIGHT: f64 = 104.0;
@@ -46,8 +45,7 @@ pub fn show_capture_editor(
     } else {
         EDITOR_TOOLBAR_HEIGHT
     };
-    let display_height =
-        (height as f64 * image_scale).max(150.0) + toolbar_height;
+    let display_height = (height as f64 * image_scale).max(150.0) + toolbar_height;
     window
         .set_size(LogicalSize::new(display_width, display_height))
         .map_err(|error| error.to_string())?;
@@ -140,10 +138,7 @@ fn center_on_cursor_monitor(
     height: f64,
 ) -> Result<(), String> {
     let cursor = app.cursor_position().map_err(|error| error.to_string())?;
-    let monitor = app
-        .monitor_from_point(cursor.x, cursor.y)
-        .ok()
-        .flatten();
+    let monitor = app.monitor_from_point(cursor.x, cursor.y).ok().flatten();
     let scale = monitor
         .as_ref()
         .map(|value| value.scale_factor())
@@ -178,10 +173,8 @@ fn centered_position(
     window_width: f64,
     window_height: f64,
 ) -> (i32, i32) {
-    let x = monitor_x as f64
-        + (monitor_width as f64 - window_width).max(0.0) / 2.0;
-    let y = monitor_y as f64
-        + (monitor_height as f64 - window_height).max(0.0) / 2.0;
+    let x = monitor_x as f64 + (monitor_width as f64 - window_width).max(0.0) / 2.0;
+    let y = monitor_y as f64 + (monitor_height as f64 - window_height).max(0.0) / 2.0;
     (x as i32, y as i32)
 }
 
@@ -205,4 +198,3 @@ mod tests {
         );
     }
 }
-

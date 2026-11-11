@@ -92,8 +92,8 @@ pub struct CaptureImage {
 impl Database {
     pub fn open(app_data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
-        let connection = Connection::open(app_data_dir.join("history.db"))
-            .map_err(|error| error.to_string())?;
+        let connection =
+            Connection::open(app_data_dir.join("history.db")).map_err(|error| error.to_string())?;
         let db = Self {
             connection: Arc::new(Mutex::new(connection)),
             assets_dir: app_data_dir.join("assets"),
@@ -175,7 +175,9 @@ impl Database {
         );
         {
             let mut connection = self.connection.lock().unwrap();
-            let transaction = connection.transaction().map_err(|error| error.to_string())?;
+            let transaction = connection
+                .transaction()
+                .map_err(|error| error.to_string())?;
             transaction
                 .execute(
                     "INSERT INTO activities
@@ -233,10 +235,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_clipboard_text(
-        &self,
-        item: NewClipboardText,
-    ) -> Result<ActivityRecord, String> {
+    pub fn insert_clipboard_text(&self, item: NewClipboardText) -> Result<ActivityRecord, String> {
         if let Some(existing) = self.find_clipboard_by_hash(&item.content_hash)? {
             return self.get_activity(&existing);
         }
@@ -248,7 +247,9 @@ impl Database {
         );
         {
             let mut connection = self.connection.lock().unwrap();
-            let transaction = connection.transaction().map_err(|error| error.to_string())?;
+            let transaction = connection
+                .transaction()
+                .map_err(|error| error.to_string())?;
             transaction
                 .execute(
                     "INSERT INTO activities
@@ -292,7 +293,9 @@ impl Database {
         );
         {
             let mut connection = self.connection.lock().unwrap();
-            let transaction = connection.transaction().map_err(|error| error.to_string())?;
+            let transaction = connection
+                .transaction()
+                .map_err(|error| error.to_string())?;
             transaction
                 .execute(
                     "INSERT INTO activities
@@ -509,8 +512,7 @@ impl Database {
 
     pub fn copy_content_to_clipboard(&self, id: &str) -> Result<Option<String>, String> {
         let activity = self.get_activity(id)?;
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|error| error.to_string())?;
+        let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
         if let Some(text) = activity.text {
             let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
             clipboard

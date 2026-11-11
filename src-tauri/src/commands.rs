@@ -57,6 +57,73 @@ pub async fn capture_screenshot(
 }
 
 #[tauri::command]
+pub async fn open_window_picker(app: AppHandle) -> Result<(), String> {
+    let picker_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::window_picker::open(&picker_app))
+        .await
+        .map_err(|error| format!("窗口选择任务异常：{error}"))??;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_window_picker_session(
+    state: State<'_, crate::window_picker::WindowPickerSession>,
+) -> Option<crate::window_picker::WindowPickerPayload> {
+    crate::window_picker::session_payload(&state)
+}
+
+#[tauri::command]
+pub async fn capture_selected_window(
+    app: AppHandle,
+    store: State<'_, LogStore>,
+    database: State<'_, Database>,
+    id: u32,
+) -> Result<CaptureRecord, String> {
+    let window = crate::window_picker::selected_window(&app, id)
+        .ok_or_else(|| "所选窗口已失效".to_string())?;
+    crate::window_picker::hide_for_capture(&app);
+    let store = store.inner().clone();
+    let database = database.inner().clone();
+    let capture_app = app.clone();
+    let capture_store = store.clone();
+    let capture_database = database.clone();
+    let capture_result = tauri::async_runtime::spawn_blocking(move || {
+        capture::run_window_capture_by_id(&capture_app, &capture_store, &capture_database, &window)
+    })
+    .await
+    .map_err(|error| format!("窗口截图任务异常：{error}"));
+    let record = match capture_result {
+        Ok(Ok(record)) => record,
+        Ok(Err(error)) => {
+            let _ = store.append(LogLevel::Warn, "capture", &error);
+            crate::window_picker::cancel(&app);
+            let _ = app.emit("capture-failed", &error);
+            return Err(error);
+        }
+        Err(error) => {
+            let _ = store.append(LogLevel::Error, "capture", &error);
+            crate::window_picker::cancel(&app);
+            let _ = app.emit("capture-failed", &error);
+            return Err(error);
+        }
+    };
+    let finalized = capture::finalize_capture_record(app.clone(), store.clone(), database, record)
+        .await
+        .inspect_err(|error| {
+            let _ = store.append(LogLevel::Warn, "capture", error);
+        });
+    crate::window_picker::finish_capture(&app);
+    let result = finalized?;
+    let _ = app.emit("capture-completed", &result);
+    Ok(result)
+}
+
+#[tauri::command]
+pub fn cancel_window_picker(app: AppHandle) {
+    crate::window_picker::cancel(&app);
+}
+
+#[tauri::command]
 pub fn request_screen_capture_permission() -> Result<bool, String> {
     Ok(capture::request_screen_capture_access())
 }
@@ -105,18 +172,12 @@ pub fn list_activities(
 }
 
 #[tauri::command]
-pub fn toggle_activity_favorite(
-    database: State<'_, Database>,
-    id: String,
-) -> Result<bool, String> {
+pub fn toggle_activity_favorite(database: State<'_, Database>, id: String) -> Result<bool, String> {
     database.toggle_favorite(&id)
 }
 
 #[tauri::command]
-pub fn toggle_activity_pinned(
-    database: State<'_, Database>,
-    id: String,
-) -> Result<bool, String> {
+pub fn toggle_activity_pinned(database: State<'_, Database>, id: String) -> Result<bool, String> {
     database.toggle_pinned(&id)
 }
 
@@ -158,10 +219,7 @@ pub fn save_capture_annotation(
 }
 
 #[tauri::command]
-pub fn copy_capture_data(
-    app: AppHandle,
-    data_url: String,
-) -> Result<(), String> {
+pub fn copy_capture_data(app: AppHandle, data_url: String) -> Result<(), String> {
     let (_, _, image) = decode_png_data(&data_url)?;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
@@ -199,9 +257,7 @@ pub fn save_capture_copy(data_url: String, path: String) -> Result<String, Strin
     Ok(path.display().to_string())
 }
 
-fn decode_png_data(
-    data_url: &str,
-) -> Result<(u32, u32, image::DynamicImage), String> {
+fn decode_png_data(data_url: &str) -> Result<(u32, u32, image::DynamicImage), String> {
     let encoded = data_url
         .strip_prefix("data:image/png;base64,")
         .ok_or_else(|| "图片格式无效".to_string())?;
@@ -216,9 +272,7 @@ fn decode_png_data(
 pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
     let activity = database.get_activity(&id)?;
-    let path = activity
-        .path
-        .ok_or_else(|| "截图文件不存在".to_string())?;
+    let path = activity.path.ok_or_else(|| "截图文件不存在".to_string())?;
     crate::windows::show_capture_editor(
         &app,
         &id,
@@ -239,9 +293,7 @@ pub fn get_editor_session(
 pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
     let activity = database.get_activity(&id)?;
-    let path = activity
-        .path
-        .ok_or_else(|| "截图文件不存在".to_string())?;
+    let path = activity.path.ok_or_else(|| "截图文件不存在".to_string())?;
     crate::windows::show_pinned_capture(
         &app,
         &id,
@@ -274,13 +326,9 @@ pub fn pin_capture_snapshot(
     let id = format!("pin-{}", chrono::Utc::now().timestamp_millis());
     let path = pins_dir.join(format!("{id}.png"));
     fs::write(&path, bytes).map_err(|error| error.to_string())?;
-    if let Err(error) = crate::windows::show_pinned_capture(
-        &app,
-        &id,
-        &path.display().to_string(),
-        width,
-        height,
-    ) {
+    if let Err(error) =
+        crate::windows::show_pinned_capture(&app, &id, &path.display().to_string(), width, height)
+    {
         let _ = store.append(LogLevel::Error, "capture", &error);
         return Err(error);
     }
@@ -344,9 +392,7 @@ pub fn open_logs_folder(store: State<'_, LogStore>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn export_diagnostics(
-    store: State<'_, LogStore>,
-) -> Result<String, String> {
+pub fn export_diagnostics(store: State<'_, LogStore>) -> Result<String, String> {
     let logs = store.read_recent(500).map_err(|error| error.to_string())?;
     let info = current_app_info(&store);
     let export_dir = store

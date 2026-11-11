@@ -1,6 +1,6 @@
+use crate::clipboard::ClipboardMonitorState;
 use crate::logging::{LogLevel, LogStore};
 use crate::storage::{Database, NewCapture};
-use crate::clipboard::ClipboardMonitorState;
 use arboard::{Clipboard, ImageData};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::Utc;
@@ -70,19 +70,30 @@ pub fn capture_args(mode: CaptureMode, path: &Path) -> Vec<String> {
             vec!["-x".into(), "-i".into(), path]
         }
         CaptureMode::Window => {
-            vec![
-                "-x".into(),
-                "-i".into(),
-                "-w".into(),
-                "-o".into(),
-                path,
-            ]
+            vec!["-x".into(), "-i".into(), "-w".into(), "-o".into(), path]
         }
         CaptureMode::Fullscreen => vec!["-x".into(), "-m".into(), path],
     }
 }
 
 pub fn start_background_capture(app: AppHandle, mode: CaptureMode) {
+    if mode == CaptureMode::Window {
+        let window_app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                crate::window_picker::open(&window_app)
+            })
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result)
+            {
+                let store = app.state::<LogStore>();
+                let _ = store.append(LogLevel::Warn, "capture", &error);
+                let _ = app.emit("capture-failed", error);
+            }
+        });
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let store = app.state::<LogStore>().inner().clone();
         let database = app.state::<Database>().inner().clone();
@@ -131,8 +142,7 @@ pub fn run_capture(
 ) -> Result<CaptureRecord, String> {
     if !screen_capture_allowed() {
         return Err(
-            "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒"
-                .to_string(),
+            "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒".to_string(),
         );
     }
 
@@ -142,9 +152,8 @@ pub fn run_capture(
         .map_err(|error| format!("无法读取应用数据目录：{error}"))?;
     let captures_dir = data_dir.join("captures");
     std::fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
-    let source_app = crate::source_app::current_source_app(
-        &data_dir.join("assets").join("source-icons"),
-    );
+    let source_app =
+        crate::source_app::current_source_app(&data_dir.join("assets").join("source-icons"));
 
     let timestamp = Utc::now();
     let id = format!(
@@ -251,6 +260,90 @@ pub fn run_capture(
     }
 
     capture_result
+}
+
+pub fn run_window_capture_by_id(
+    app: &AppHandle,
+    store: &LogStore,
+    database: &Database,
+    window: &crate::window_picker::PickerWindow,
+) -> Result<CaptureRecord, String> {
+    if !screen_capture_allowed() {
+        return Err(
+            "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒".to_string(),
+        );
+    }
+
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法读取应用数据目录：{error}"))?;
+    let captures_dir = data_dir.join("captures");
+    std::fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
+    let source_app = crate::source_app::source_app_for_pid(
+        window.owner_pid,
+        &data_dir.join("assets").join("source-icons"),
+        &window.owner_name,
+    );
+    let timestamp = Utc::now();
+    let id = format!(
+        "capture-{}-{}",
+        timestamp.format("%Y%m%d-%H%M%S"),
+        timestamp.timestamp_millis() % 1000
+    );
+    let path = captures_dir.join(format!("Screenshot-window-{id}.png"));
+    let window_id_arg = format!("-l{}", window.id);
+    let status = Command::new("/usr/sbin/screencapture")
+        .args(["-x", "-o", &window_id_arg])
+        .arg(&path)
+        .status()
+        .map_err(|error| format!("无法启动窗口截图：{error}"))?;
+    if !status.success() || !path.exists() {
+        return Err("窗口截图失败".to_string());
+    }
+
+    let (width, height) =
+        image::image_dimensions(&path).map_err(|error| format!("无法读取截图：{error}"))?;
+    let record = CaptureRecord {
+        id: id.clone(),
+        path: path.display().to_string(),
+        mode: "window".to_string(),
+        captured_at: timestamp.to_rfc3339(),
+        width,
+        height,
+        copied_to_clipboard: None,
+        preview_data_url: String::new(),
+    };
+    database
+        .insert_capture(NewCapture {
+            id: record.id.clone(),
+            path: record.path.clone(),
+            mode: record.mode.clone(),
+            width: record.width,
+            height: record.height,
+            copied_to_clipboard: false,
+            created_at: record.captured_at.clone(),
+            source_app_name: source_app.name,
+            source_app_bundle_id: source_app.bundle_id,
+            source_app_icon_path: source_app.icon_path,
+        })
+        .map_err(|error| format!("保存截图历史失败：{error}"))?;
+    crate::windows::show_capture_editor(
+        app,
+        &record.id,
+        &record.path,
+        record.width,
+        record.height,
+    )?;
+    let _ = store.append(
+        LogLevel::Info,
+        "capture",
+        &format!(
+            "window selected id={} owner={} width={} height={}",
+            window.id, window.owner_name, width, height
+        ),
+    );
+    Ok(record)
 }
 
 pub async fn finalize_capture_record(

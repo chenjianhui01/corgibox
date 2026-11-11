@@ -31,11 +31,7 @@ impl ClipboardMonitorState {
     }
 }
 
-pub fn start_monitor(
-    app: AppHandle,
-    database: Database,
-    log: LogStore,
-) -> ClipboardMonitorState {
+pub fn start_monitor(app: AppHandle, database: Database, log: LogStore) -> ClipboardMonitorState {
     let state = ClipboardMonitorState {
         paused: Arc::new(AtomicBool::new(false)),
         suppressed_hash: Arc::new(Mutex::new(None)),
@@ -111,8 +107,7 @@ pub fn start_monitor(
                                 });
                                 match item {
                                     Ok(activity) => {
-                                        let _ =
-                                            app.emit("clipboard-updated", activity);
+                                        let _ = app.emit("clipboard-updated", activity);
                                     }
                                     Err(error) => {
                                         let _ = log.append(
@@ -169,8 +164,7 @@ pub fn start_monitor(
                                 });
                                 match item {
                                     Ok(activity) => {
-                                        let _ =
-                                            app.emit("clipboard-updated", activity);
+                                        let _ = app.emit("clipboard-updated", activity);
                                     }
                                     Err(error) => {
                                         let _ = log.append(
@@ -200,10 +194,7 @@ pub fn start_monitor(
     state
 }
 
-fn consume_suppressed(
-    suppressed: &Mutex<Option<String>>,
-    current_hash: &str,
-) -> bool {
+fn consume_suppressed(suppressed: &Mutex<Option<String>>, current_hash: &str) -> bool {
     let mut guard = suppressed.lock().unwrap();
     let matched = guard.as_deref() == Some(current_hash);
     if guard.is_some() {
@@ -257,6 +248,8 @@ mod tests {
     fn keeps_ordinary_text_and_short_codes() {
         assert!(!should_ignore_text("普通剪贴板文本"));
         assert!(!should_ignore_text("验证码 123456"));
-        assert!(!should_ignore_text("https://example.com/api-key-documentation"));
+        assert!(!should_ignore_text(
+            "https://example.com/api-key-documentation"
+        ));
     }
 }

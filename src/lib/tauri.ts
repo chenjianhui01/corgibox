@@ -9,6 +9,7 @@ import type {
   CaptureRecord,
   LogEntry,
   LogLevel,
+  WindowPickerPayload,
 } from "../types";
 
 export function isTauri(): boolean {
@@ -26,6 +27,25 @@ export async function captureScreenshot(
     throw new Error("请在柯基盒桌面应用中使用截图功能");
   }
   return invoke<CaptureRecord>("capture_screenshot", { mode });
+}
+
+export async function openWindowPicker(): Promise<void> {
+  await invoke("open_window_picker");
+}
+
+export async function getWindowPickerSession(): Promise<WindowPickerPayload | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return invoke<WindowPickerPayload | null>("get_window_picker_session");
+}
+
+export async function captureSelectedWindow(id: number): Promise<void> {
+  await invoke("capture_selected_window", { id });
+}
+
+export async function cancelWindowPicker(): Promise<void> {
+  await invoke("cancel_window_picker");
 }
 
 export async function requestScreenCapturePermission(): Promise<boolean> {
