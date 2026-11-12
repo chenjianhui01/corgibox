@@ -2,7 +2,6 @@ import {
   Clipboard,
   Copy,
   Crop,
-  Maximize,
   Monitor,
   Pause,
   Play,
@@ -15,6 +14,8 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { BrandLogo } from "../components/BrandLogo";
+import { Toast, type ToastTone } from "../components/Toast";
 import {
   captureScreenshot,
   copyActivity,
@@ -42,7 +43,6 @@ const captureActions: Array<{
   { icon: Crop, label: "区域截图", shortcut: "Fn+F1", mode: "region" },
   { icon: Square, label: "窗口截图", shortcut: "Fn+F2", mode: "window" },
   { icon: Monitor, label: "全屏截图", shortcut: "⌃⌥F", mode: "fullscreen" },
-  { icon: Maximize, label: "重复上次区域", shortcut: "⌃⌥R", mode: "repeat" },
 ];
 
 function previewSource(item: ActivityRecord): string {
@@ -69,6 +69,16 @@ function sourceInitial(item: ActivityRecord): string {
 function quickSummary(item: ActivityRecord): string {
   const detail = item.text?.slice(0, 70) ?? `${item.width} × ${item.height}`;
   return item.sourceAppName ? `${item.sourceAppName} · ${detail}` : detail;
+}
+
+function statusTone(message: string): ToastTone {
+  if (/失败|错误|无法|需要|拒绝/.test(message)) {
+    return "error";
+  }
+  if (/已|完成|成功/.test(message)) {
+    return "success";
+  }
+  return "info";
 }
 
 export function QuickPanel() {
@@ -112,6 +122,17 @@ export function QuickPanel() {
     });
     return () => unlisten.forEach((dispose) => dispose());
   }, []);
+
+  useEffect(() => {
+    if (!status) {
+      return;
+    }
+    const timeout = window.setTimeout(
+      () => setStatus(""),
+      permissionDenied ? 8_000 : 3_200,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [permissionDenied, status]);
 
   const handleCapture = async (label: string, mode: CaptureMode) => {
     setBusy(true);
@@ -191,7 +212,7 @@ export function QuickPanel() {
     <main className="quick-panel">
       <header className="quick-header" data-tauri-drag-region>
         <div>
-          <span className="brand-mark small">C</span>
+          <BrandLogo small />
           <div>
             <strong>柯基盒</strong>
             <span>快速面板</span>
@@ -234,7 +255,7 @@ export function QuickPanel() {
         <input
           type="search"
           aria-label="搜索历史"
-          placeholder="搜索最近内容"
+          placeholder="搜索标题、来源或文字"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -296,23 +317,6 @@ export function QuickPanel() {
         </section>
       )}
 
-      {status && (
-        <div className="inline-status" role="status" aria-live="polite">
-          {status}
-          {permissionDenied && (
-            <button
-              className="text-button permission-action"
-              onClick={() => {
-                void requestScreenCapturePermission();
-                void openScreenCaptureSettings();
-              }}
-            >
-              打开设置
-            </button>
-          )}
-        </div>
-      )}
-
       <footer className="quick-footer">
         <div className="empty-actions">
           <button className="text-button" onClick={() => void showWindow("main")}>
@@ -336,6 +340,26 @@ export function QuickPanel() {
           <Settings size={16} />
         </button>
       </footer>
+      {status && (
+        <Toast
+          message={status}
+          tone={statusTone(status)}
+          onClose={() => setStatus("")}
+          action={
+            permissionDenied ? (
+              <button
+                className="app-toast-action"
+                onClick={() => {
+                  void requestScreenCapturePermission();
+                  void openScreenCaptureSettings();
+                }}
+              >
+                打开屏幕录制设置
+              </button>
+            ) : undefined
+          }
+        />
+      )}
     </main>
   );
 }

@@ -25,7 +25,6 @@ export const defaultAppSettings: AppSettings = {
     windowCapture: "F2",
     windowCaptureAlt: "Control+Alt+W",
     fullscreenCapture: "Control+Alt+F",
-    repeatCapture: "Control+Alt+R",
     screenshotOcr: "Control+Alt+O",
     silentScreenshotOcr: "Control+Alt+Shift+O",
   },

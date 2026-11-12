@@ -17,7 +17,6 @@ pub enum CaptureMode {
     Region,
     Window,
     Fullscreen,
-    Repeat,
 }
 
 impl CaptureMode {
@@ -26,7 +25,6 @@ impl CaptureMode {
             "region" => Ok(Self::Region),
             "window" => Ok(Self::Window),
             "fullscreen" => Ok(Self::Fullscreen),
-            "repeat" => Ok(Self::Repeat),
             _ => Err(format!("不支持的截图方式：{value}")),
         }
     }
@@ -36,7 +34,6 @@ impl CaptureMode {
             Self::Region => "region",
             Self::Window => "window",
             Self::Fullscreen => "fullscreen",
-            Self::Repeat => "repeat",
         }
     }
 }
@@ -57,7 +54,7 @@ pub struct CaptureRecord {
 pub fn capture_args(mode: CaptureMode, path: &Path) -> Vec<String> {
     let path = path.to_string_lossy().to_string();
     match mode {
-        CaptureMode::Region | CaptureMode::Repeat => {
+        CaptureMode::Region => {
             vec!["-x".into(), "-i".into(), path]
         }
         CaptureMode::Window => {
@@ -529,7 +526,6 @@ mod tests {
             CaptureMode::parse("fullscreen").unwrap(),
             CaptureMode::Fullscreen
         );
-        assert_eq!(CaptureMode::parse("repeat").unwrap(), CaptureMode::Repeat);
         assert!(CaptureMode::parse("unknown").is_err());
     }
 
@@ -548,10 +544,6 @@ mod tests {
         assert_eq!(
             capture_args(CaptureMode::Fullscreen, path),
             vec!["-x", "-m", "/tmp/capture.png"]
-        );
-        assert_eq!(
-            capture_args(CaptureMode::Repeat, path),
-            vec!["-x", "-i", "/tmp/capture.png"]
         );
     }
 }

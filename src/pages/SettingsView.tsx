@@ -57,11 +57,6 @@ const shortcutRows: Array<{
     detail: "截取当前主显示器",
   },
   {
-    key: "repeatCapture",
-    label: "重复区域截图",
-    detail: "重新选择上一次截图区域",
-  },
-  {
     key: "screenshotOcr",
     label: "截图 OCR",
     detail: "截图识别后打开结果窗口",

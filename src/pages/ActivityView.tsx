@@ -134,7 +134,7 @@ function statusTone(message: string): "info" | "success" | "error" {
   return "info";
 }
 
-const captureModeLabels: Record<CaptureMode, string> = {
+const captureModeLabels: Record<CaptureMode | "repeat", string> = {
   region: "区域截图",
   window: "窗口截图",
   fullscreen: "全屏截图",
@@ -490,7 +490,7 @@ export function ActivityView({
           <span className="sr-only">搜索活动</span>
           <input
             type="search"
-            placeholder="搜索截图、文字或剪贴板内容"
+            placeholder="搜索标题、来源或文字"
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);

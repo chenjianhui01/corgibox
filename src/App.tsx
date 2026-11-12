@@ -7,6 +7,7 @@ import {
   Settings,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { BrandLogo } from "./components/BrandLogo";
 import { ActivityView } from "./pages/ActivityView";
 import { LogsView } from "./pages/LogsView";
 import { SettingsView } from "./pages/SettingsView";
@@ -64,7 +65,7 @@ export default function App() {
     <main className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">C</span>
+          <BrandLogo />
           <div>
             <strong>柯基盒</strong>
             <span>CorgiBox</span>

@@ -24,7 +24,6 @@ pub struct ShortcutSettings {
     pub window_capture: String,
     pub window_capture_alt: String,
     pub fullscreen_capture: String,
-    pub repeat_capture: String,
     pub screenshot_ocr: String,
     pub silent_screenshot_ocr: String,
 }
@@ -38,7 +37,6 @@ impl Default for ShortcutSettings {
             window_capture: "F2".to_string(),
             window_capture_alt: "Control+Alt+W".to_string(),
             fullscreen_capture: "Control+Alt+F".to_string(),
-            repeat_capture: "Control+Alt+R".to_string(),
             screenshot_ocr: "Control+Alt+O".to_string(),
             silent_screenshot_ocr: "Control+Alt+Shift+O".to_string(),
         }
@@ -54,7 +52,6 @@ impl ShortcutSettings {
         normalized.window_capture = normalized.window_capture.trim().to_string();
         normalized.window_capture_alt = normalized.window_capture_alt.trim().to_string();
         normalized.fullscreen_capture = normalized.fullscreen_capture.trim().to_string();
-        normalized.repeat_capture = normalized.repeat_capture.trim().to_string();
         normalized.screenshot_ocr = normalized.screenshot_ocr.trim().to_string();
         normalized.silent_screenshot_ocr = normalized.silent_screenshot_ocr.trim().to_string();
         normalized.validate()?;
@@ -110,11 +107,6 @@ impl ShortcutSettings {
                 ShortcutAction::FullscreenCapture,
                 "全屏截图",
                 &self.fullscreen_capture,
-            ),
-            (
-                ShortcutAction::RepeatCapture,
-                "重复区域截图",
-                &self.repeat_capture,
             ),
             (
                 ShortcutAction::ScreenshotOcr,
@@ -233,7 +225,6 @@ enum ShortcutAction {
     RegionCapture,
     WindowCapture,
     FullscreenCapture,
-    RepeatCapture,
     ScreenshotOcr,
     SilentScreenshotOcr,
 }
@@ -311,9 +302,6 @@ fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
         }
         ShortcutAction::FullscreenCapture => {
             capture::start_background_capture(app.clone(), CaptureMode::Fullscreen)
-        }
-        ShortcutAction::RepeatCapture => {
-            crate::native_selection::start_background(app.clone(), CaptureMode::Repeat)
         }
         ShortcutAction::ScreenshotOcr => ocr::start_background_screenshot_ocr(app.clone(), false),
         ShortcutAction::SilentScreenshotOcr => {

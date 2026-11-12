@@ -14,7 +14,7 @@ export interface AppInfo {
   logPath: string;
 }
 
-export type CaptureMode = "region" | "window" | "fullscreen" | "repeat";
+export type CaptureMode = "region" | "window" | "fullscreen";
 
 export interface CaptureRecord {
   id: string;
@@ -34,7 +34,7 @@ export interface ActivityRecord {
   createdAt: string;
   favorite: boolean;
   pinned: boolean;
-  mode: CaptureMode | null;
+  mode: CaptureMode | "repeat" | null;
   width: number | null;
   height: number | null;
   text: string | null;
@@ -121,7 +121,6 @@ export interface ShortcutSettings {
   windowCapture: string;
   windowCaptureAlt: string;
   fullscreenCapture: string;
-  repeatCapture: string;
   screenshotOcr: string;
   silentScreenshotOcr: string;
 }

@@ -40,13 +40,12 @@
 - 区域截图：`Fn + F1`，备用 `Control + Option + A`
 - 窗口截图：`Fn + F2`，备用 `Control + Option + W`
 - 全屏截图：`Control + Option + F`
-- 重复上次区域：`Control + Option + R`
 - OCR：`Control + Option + O`
 - 截图翻译：`Control + Option + T`
 
 ## 截图
 
-- 支持区域截图、窗口截图、全屏截图和重复上次区域。
+- 支持区域截图、窗口截图和全屏截图。
 - 滚动长截图、延时截图放入后续版本。
 - 截图完成后显示悬浮工具条。
 - 工具条提供复制、保存、标注、贴图、OCR、翻译和大模型处理。
