@@ -224,6 +224,11 @@ pub fn delete_activity(database: State<'_, Database>, id: String) -> Result<(), 
 }
 
 #[tauri::command]
+pub fn delete_activities(database: State<'_, Database>, ids: Vec<String>) -> Result<usize, String> {
+    database.delete_activities(&ids)
+}
+
+#[tauri::command]
 pub fn copy_activity(
     app: AppHandle,
     database: State<'_, Database>,

@@ -202,6 +202,10 @@ export async function deleteActivity(id: string): Promise<void> {
   await invoke("delete_activity", { id });
 }
 
+export async function deleteActivities(ids: string[]): Promise<number> {
+  return invoke<number>("delete_activities", { ids });
+}
+
 export async function copyActivity(id: string): Promise<void> {
   await invoke("copy_activity", { id });
 }

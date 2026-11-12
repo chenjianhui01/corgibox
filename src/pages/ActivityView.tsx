@@ -7,6 +7,7 @@ import {
   Copy,
   Crop,
   Heart,
+  ListChecks,
   Pencil,
   Pin,
   ScanText,
@@ -30,6 +31,7 @@ import {
   confirmAction,
   copyActivity,
   deleteActivity,
+  deleteActivities,
   isTauri,
   listActivityPage,
   openCaptureEditor,
@@ -200,6 +202,9 @@ export function ActivityView({
   const [total, setTotal] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const requestSequence = useRef(0);
   const dateRange = useMemo(
     () => buildDateRange(timeRange, customStart, customEnd),
@@ -291,6 +296,19 @@ export function ActivityView({
     setPage(1);
     setQuickFilter("all");
   }, [favoritesOnly, kind]);
+
+  useEffect(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  }, [
+    customEnd,
+    customStart,
+    debouncedQuery,
+    favoritesOnly,
+    kind,
+    quickFilter,
+    timeRange,
+  ]);
 
   useEffect(() => {
     if (!isTauri()) {
@@ -440,9 +458,73 @@ export function ActivityView({
     }
   };
 
+  const toggleSelectionMode = () => {
+    setSelectionMode((current) => {
+      if (current) {
+        setSelectedIds(new Set());
+      }
+      return !current;
+    });
+  };
+
+  const toggleActivitySelection = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleCurrentPageSelection = () => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      const allSelected = activities.every((item) => next.has(item.id));
+      activities.forEach((item) => {
+        if (allSelected) {
+          next.delete(item.id);
+        } else {
+          next.add(item.id);
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleBatchDelete = async () => {
+    if (selectedIds.size === 0 || batchDeleting) {
+      return;
+    }
+    setBatchDeleting(true);
+    try {
+      if (
+        !(await confirmAction(
+          `确认删除选中的 ${selectedIds.size} 条记录？`,
+          "批量删除记录",
+        ))
+      ) {
+        return;
+      }
+      const deleted = await deleteActivities([...selectedIds]);
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+      setStatus(`已删除 ${deleted} 条记录`);
+      await loadActivities();
+    } catch (error) {
+      setStatus(`批量删除失败：${String(error)}`);
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
+
   const showQuickFilters = !kind && !favoritesOnly;
   const hasActiveFilters =
     query.trim() !== "" || quickFilter !== "all" || timeRange !== "all";
+  const allCurrentPageSelected =
+    activities.length > 0 && activities.every((item) => selectedIds.has(item.id));
 
   const selectTimeRange = (next: TimeRange) => {
     if (next === "custom" && (!customStart || !customEnd)) {
@@ -583,12 +665,46 @@ export function ActivityView({
       <section className="activity-section" aria-label="历史记录">
         <div className="section-heading">
           <h2>历史记录</h2>
-          <span>
-            共 {total} 条
-            {activities.length > 0 && ` · 当前显示 ${activities.length} 条`}
-            {loading && " · 正在更新"}
-          </span>
+          <div className="section-heading-meta">
+            <span>
+              共 {total} 条
+              {activities.length > 0 && ` · 当前显示 ${activities.length} 条`}
+              {loading && " · 正在更新"}
+            </span>
+            {activities.length > 0 && (
+              <button
+                type="button"
+                className="icon-text-button"
+                onClick={toggleSelectionMode}
+              >
+                {selectionMode ? <X size={15} /> : <ListChecks size={15} />}
+                {selectionMode ? "退出多选" : "批量选择"}
+              </button>
+            )}
+          </div>
         </div>
+        {selectionMode && activities.length > 0 && (
+          <div className="batch-toolbar">
+            <label className="batch-select-all">
+              <input
+                type="checkbox"
+                checked={allCurrentPageSelected}
+                onChange={toggleCurrentPageSelection}
+              />
+              全选本页
+              <span>已选 {selectedIds.size} 条</span>
+            </label>
+            <button
+              type="button"
+              className="danger-button"
+              disabled={selectedIds.size === 0 || batchDeleting}
+              onClick={() => void handleBatchDelete()}
+            >
+              <Trash2 size={15} />
+              {batchDeleting ? "正在删除…" : "删除选中"}
+            </button>
+          </div>
+        )}
         {loading && activities.length === 0 ? (
           <div className="empty-state compact" aria-live="polite">
             <h2>正在读取历史</h2>
@@ -628,11 +744,28 @@ export function ActivityView({
           <>
             <div className="activity-list">
               {activities.map((item) => (
-                <article key={item.id} className="activity-item">
+                <article
+                  key={item.id}
+                  className={`activity-item ${
+                    selectedIds.has(item.id) ? "selected" : ""
+                  }`}
+                >
+                  {selectionMode && (
+                    <label className="activity-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(item.id)}
+                        onChange={() => toggleActivitySelection(item.id)}
+                        aria-label={`选择${item.title}`}
+                      />
+                    </label>
+                  )}
                   <button
                     className="activity-main"
                     onClick={() => {
-                      if (item.kind === "capture") {
+                      if (selectionMode) {
+                        toggleActivitySelection(item.id);
+                      } else if (item.kind === "capture") {
                         void openCaptureEditor(item.id);
                       } else {
                         void handleCopy(item);
@@ -675,7 +808,7 @@ export function ActivityView({
                     </span>
                     <time>{formatTime(item.createdAt)}</time>
                   </button>
-                  <div className="activity-actions">
+                  {!selectionMode && <div className="activity-actions">
                     {item.kind === "capture" && (
                       <>
                         <button
@@ -731,7 +864,7 @@ export function ActivityView({
                     >
                       <Trash2 size={15} />
                     </button>
-                  </div>
+                  </div>}
                 </article>
               ))}
             </div>

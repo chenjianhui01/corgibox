@@ -564,6 +564,60 @@ select:focus-visible {
   font-size: 11px;
 }
 
+.section-heading-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.batch-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.batch-select-all {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.batch-select-all input,
+.activity-select input {
+  accent-color: var(--accent);
+}
+
+.batch-select-all span {
+  margin-left: 4px;
+  color: var(--accent-strong);
+}
+
+.danger-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.danger-button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
 .activity-list {
   overflow: hidden;
   border: 1px solid var(--border);
@@ -575,6 +629,28 @@ select:focus-visible {
   display: flex;
   align-items: stretch;
   border-bottom: 1px solid var(--border);
+}
+
+.activity-item.selected {
+  background: var(--accent-soft);
+}
+
+.activity-item.selected .activity-main,
+.activity-item.selected .activity-main:hover {
+  background: var(--accent-soft);
+}
+
+.activity-select {
+  display: grid;
+  flex: 0 0 38px;
+  place-items: center;
+  border-right: 1px solid var(--border);
+}
+
+.activity-select input {
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
 }
 
 .activity-item:last-child {
@@ -2042,6 +2118,29 @@ html.editor-window body {
 }
 
 @media (max-width: 700px) {
+  .section-heading {
+    align-items: flex-start;
+  }
+
+  .section-heading-meta {
+    align-items: flex-end;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .batch-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .batch-select-all {
+    justify-content: space-between;
+  }
+
+  .danger-button {
+    align-self: flex-end;
+  }
+
   .interval-options {
     grid-template-columns: 1fr;
   }

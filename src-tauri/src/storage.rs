@@ -854,66 +854,80 @@ impl Database {
     }
 
     pub fn delete_activity(&self, id: &str) -> Result<(), String> {
-        let files = {
-            let connection = self.connection.lock().unwrap();
-            let mut files = Vec::new();
-            let mut statement = connection
-                .prepare(
-                    "SELECT path, annotated_path, preview_path
-                     FROM capture_details
-                     WHERE activity_id = ?1",
-                )
-                .map_err(|error| error.to_string())?;
-            let rows = statement
-                .query_map(params![id], |row| {
-                    Ok((
-                        Some(row.get::<_, String>(0)?),
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })
-                .map_err(|error| error.to_string())?;
-            for row in rows {
-                let (path, annotated_path, preview_path) =
-                    row.map_err(|error| error.to_string())?;
-                files.extend(path.into_iter().chain(annotated_path).chain(preview_path));
-            }
-            drop(statement);
+        let deleted = self.delete_activities(&[id.to_string()])?;
+        if deleted == 0 {
+            return Err(format!("活动不存在：{id}"));
+        }
+        Ok(())
+    }
 
-            let mut statement = connection
-                .prepare(
-                    "SELECT path, preview_path
-                     FROM clipboard_details
-                     WHERE activity_id = ?1",
-                )
+    pub fn delete_activities(&self, ids: &[String]) -> Result<usize, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut files = HashSet::new();
+        let mut deleted = 0;
+        {
+            let mut connection = self.connection.lock().unwrap();
+            let transaction = connection
+                .transaction()
                 .map_err(|error| error.to_string())?;
-            let rows = statement
-                .query_map(params![id], |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                    ))
-                })
-                .map_err(|error| error.to_string())?;
-            for row in rows {
-                let (path, preview_path) = row.map_err(|error| error.to_string())?;
-                files.extend(path.into_iter().chain(preview_path));
+            for id in ids {
+                {
+                    let mut statement = transaction
+                        .prepare(
+                            "SELECT path, annotated_path, preview_path
+                             FROM capture_details
+                             WHERE activity_id = ?1",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let rows = statement
+                        .query_map(params![id], |row| {
+                            Ok((
+                                Some(row.get::<_, String>(0)?),
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, Option<String>>(2)?,
+                            ))
+                        })
+                        .map_err(|error| error.to_string())?;
+                    for row in rows {
+                        let (path, annotated_path, preview_path) =
+                            row.map_err(|error| error.to_string())?;
+                        files.extend(path.into_iter().chain(annotated_path).chain(preview_path));
+                    }
+                }
+                {
+                    let mut statement = transaction
+                        .prepare(
+                            "SELECT path, preview_path
+                             FROM clipboard_details
+                             WHERE activity_id = ?1",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let rows = statement
+                        .query_map(params![id], |row| {
+                            Ok((
+                                row.get::<_, Option<String>>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                            ))
+                        })
+                        .map_err(|error| error.to_string())?;
+                    for row in rows {
+                        let (path, preview_path) = row.map_err(|error| error.to_string())?;
+                        files.extend(path.into_iter().chain(preview_path));
+                    }
+                }
+                deleted += transaction
+                    .execute("DELETE FROM activities WHERE id = ?1", params![id])
+                    .map_err(|error| error.to_string())?;
             }
-            drop(statement);
-
-            let deleted = connection
-                .execute("DELETE FROM activities WHERE id = ?1", params![id])
-                .map_err(|error| error.to_string())?;
-            if deleted == 0 {
-                return Err(format!("活动不存在：{id}"));
-            }
-            files
-        };
+            transaction.commit().map_err(|error| error.to_string())?;
+        }
 
         for path in files {
             remove_file_if_exists(Path::new(&path));
         }
-        Ok(())
+        Ok(deleted)
     }
 
     pub fn backfill_missing_previews(&self, limit: usize) -> Result<usize, String> {
@@ -1221,12 +1235,32 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    fn create_test_png(dir: &Path) -> String {
-        let path = dir.join("capture.png");
+    fn create_test_png_named(dir: &Path, name: &str) -> String {
+        let path = dir.join(name);
         image::RgbaImage::from_pixel(4, 3, image::Rgba([220, 120, 60, 255]))
             .save(&path)
             .unwrap();
         path.display().to_string()
+    }
+
+    fn create_test_png(dir: &Path) -> String {
+        create_test_png_named(dir, "capture.png")
+    }
+
+    fn insert_test_capture(db: &Database, id: &str, path: &str, created_at: &str) {
+        db.insert_capture(NewCapture {
+            id: id.into(),
+            path: path.into(),
+            mode: "region".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: created_at.into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
     }
 
     #[test]
@@ -1299,6 +1333,142 @@ mod tests {
         assert!(!Path::new(&path).exists());
         assert!(!Path::new(&preview_path).exists());
         assert!(db.get_activity("capture-delete").is_err());
+    }
+
+    #[test]
+    fn deletes_multiple_captures_with_all_files_in_one_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let first_path = create_test_png_named(dir.path(), "capture-batch-first.png");
+        let second_path = create_test_png_named(dir.path(), "capture-batch-second.png");
+        let kept_path = create_test_png_named(dir.path(), "capture-batch-kept.png");
+
+        insert_test_capture(
+            &db,
+            "capture-batch-first",
+            &first_path,
+            "2026-11-11T04:00:00Z",
+        );
+        insert_test_capture(
+            &db,
+            "capture-batch-second",
+            &second_path,
+            "2026-11-11T04:01:00Z",
+        );
+        insert_test_capture(
+            &db,
+            "capture-batch-kept",
+            &kept_path,
+            "2026-11-11T04:02:00Z",
+        );
+
+        let first_image = image::open(&first_path).unwrap();
+        let second_image = image::open(&second_path).unwrap();
+        let first_preview = db
+            .save_capture_preview("capture-batch-first", &first_image)
+            .unwrap();
+        let second_preview = db
+            .save_capture_preview("capture-batch-second", &second_image)
+            .unwrap();
+        let first_annotation = db
+            .assets_dir
+            .join("annotations")
+            .join("capture-batch-first-annotated.png");
+        db.save_annotation_bytes("capture-batch-first", &fs::read(&first_path).unwrap())
+            .unwrap();
+
+        let deleted = db
+            .delete_activities(&["capture-batch-first".into(), "capture-batch-second".into()])
+            .unwrap();
+
+        assert_eq!(deleted, 2);
+        for path in [
+            Path::new(&first_path),
+            Path::new(&second_path),
+            Path::new(&first_preview),
+            Path::new(&second_preview),
+            first_annotation.as_path(),
+        ] {
+            assert!(!path.exists(), "{} should be removed", path.display());
+        }
+        assert!(Path::new(&kept_path).exists());
+        assert!(db.get_activity("capture-batch-first").is_err());
+        assert!(db.get_activity("capture-batch-second").is_err());
+        assert!(db.get_activity("capture-batch-kept").is_ok());
+
+        let connection = db.connection.lock().unwrap();
+        let remaining: (i64, i64) = connection
+            .query_row(
+                "SELECT
+                    (SELECT COUNT(*) FROM activities),
+                    (SELECT COUNT(*) FROM capture_details)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(remaining, (1, 1));
+    }
+
+    #[test]
+    fn deletes_capture_and_clipboard_image_files_in_one_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let capture_path = create_test_png_named(dir.path(), "capture-mixed.png");
+        insert_test_capture(&db, "capture-mixed", &capture_path, "2026-11-11T05:00:00Z");
+        let capture_image = image::open(&capture_path).unwrap();
+        let capture_preview = db
+            .save_capture_preview("capture-mixed", &capture_image)
+            .unwrap();
+
+        let clipboard_image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            640,
+            480,
+            image::Rgba([220, 120, 60, 255]),
+        ));
+        let clipboard_saved = db
+            .save_clipboard_image("clipboard-mixed", &clipboard_image)
+            .unwrap();
+        db.insert_clipboard_image(NewClipboardImage {
+            id: "clipboard-mixed".into(),
+            path: clipboard_saved.path.clone(),
+            preview_path: Some(clipboard_saved.preview_path.clone()),
+            width: 640,
+            height: 480,
+            content_hash: "clipboard-mixed-hash".into(),
+            created_at: "2026-11-11T05:01:00Z".into(),
+            source_app_name: Some("Safari".into()),
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        let deleted = db
+            .delete_activities(&["capture-mixed".into(), "clipboard-mixed".into()])
+            .unwrap();
+
+        assert_eq!(deleted, 2);
+        for path in [
+            capture_path.as_str(),
+            capture_preview.as_str(),
+            clipboard_saved.path.as_str(),
+            clipboard_saved.preview_path.as_str(),
+        ] {
+            assert!(!Path::new(path).exists(), "{path} should be removed");
+        }
+        assert!(db.get_activity("capture-mixed").is_err());
+        assert!(db.get_activity("clipboard-mixed").is_err());
+
+        let connection = db.connection.lock().unwrap();
+        let remaining: (i64, i64) = connection
+            .query_row(
+                "SELECT
+                    (SELECT COUNT(*) FROM capture_details),
+                    (SELECT COUNT(*) FROM clipboard_details)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(remaining, (0, 0));
     }
 
     #[test]

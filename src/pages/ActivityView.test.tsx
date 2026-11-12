@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   listActivityPage: vi.fn(),
   confirmAction: vi.fn(),
   deleteActivity: vi.fn(),
+  deleteActivities: vi.fn(),
 }));
 
 vi.mock("../lib/tauri", async (importOriginal) => {
@@ -15,6 +16,7 @@ vi.mock("../lib/tauri", async (importOriginal) => {
     listActivityPage: api.listActivityPage,
     confirmAction: api.confirmAction,
     deleteActivity: api.deleteActivity,
+    deleteActivities: api.deleteActivities,
   };
 });
 
@@ -38,12 +40,22 @@ const activity = {
   sourceAppIconPath: null,
 };
 
+const secondActivity = {
+  ...activity,
+  id: "capture-2",
+  title: "窗口截图",
+  mode: "window" as const,
+  createdAt: "2026-11-11T09:01:00Z",
+};
+
 describe("活动记录删除确认", () => {
   beforeEach(() => {
     api.listActivityPage.mockResolvedValue({ items: [activity], total: 1 });
     api.confirmAction.mockReset();
     api.deleteActivity.mockReset();
     api.deleteActivity.mockResolvedValue(undefined);
+    api.deleteActivities.mockReset();
+    api.deleteActivities.mockResolvedValue(1);
   });
 
   it("取消确认时不会删除记录，确认后才会调用删除", async () => {
@@ -94,5 +106,68 @@ describe("活动记录删除确认", () => {
         }),
       ),
     );
+  });
+
+  it("可以进入多选模式并批量删除记录", async () => {
+    api.confirmAction.mockResolvedValue(true);
+    render(<ActivityView title="截图" kind="capture" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "批量选择" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择区域截图" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除选中" }));
+
+    await waitFor(() =>
+      expect(api.deleteActivities).toHaveBeenCalledWith(["capture-1"]),
+    );
+    expect(api.confirmAction).toHaveBeenCalledWith(
+      "确认删除选中的 1 条记录？",
+      "批量删除记录",
+    );
+  });
+
+  it("可以全选本页并一次删除当前页记录", async () => {
+    api.listActivityPage.mockResolvedValue({
+      items: [activity, secondActivity],
+      total: 2,
+    });
+    api.confirmAction.mockResolvedValue(true);
+    api.deleteActivities.mockResolvedValue(2);
+    render(<ActivityView title="截图" kind="capture" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "批量选择" }));
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /全选本页/ }),
+    );
+    expect(screen.getByText("已选 2 条")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除选中" }));
+
+    await waitFor(() =>
+      expect(api.deleteActivities).toHaveBeenCalledWith([
+        "capture-1",
+        "capture-2",
+      ]),
+    );
+    expect(api.confirmAction).toHaveBeenCalledWith(
+      "确认删除选中的 2 条记录？",
+      "批量删除记录",
+    );
+  });
+
+  it("切换筛选条件会退出多选并清空选中项", async () => {
+    render(<ActivityView title="截图" kind="capture" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "批量选择" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择区域截图" }));
+    fireEvent.click(screen.getByRole("button", { name: "近 7 天" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "批量选择" }),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("checkbox", { name: "选择区域截图" }),
+    ).not.toBeInTheDocument();
   });
 });

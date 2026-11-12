@@ -108,6 +108,7 @@ pub fn run() {
             commands::toggle_activity_favorite,
             commands::toggle_activity_pinned,
             commands::delete_activity,
+            commands::delete_activities,
             commands::copy_activity,
             commands::get_capture_image,
             commands::store_editor_snapshot,
