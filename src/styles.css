@@ -790,7 +790,7 @@ select:focus-visible {
   word-break: break-all;
 }
 
-.activity-toast {
+.app-toast {
   position: fixed;
   right: 28px;
   bottom: 24px;
@@ -806,35 +806,35 @@ select:focus-visible {
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   box-shadow: var(--shadow);
   backdrop-filter: blur(18px);
-  animation: activity-toast-enter 160ms ease-out;
+  animation: app-toast-enter 160ms ease-out;
 }
 
-.activity-toast.success {
+.app-toast.success {
   border-left-color: var(--success);
 }
 
-.activity-toast.error {
+.app-toast.error {
   border-left-color: var(--danger);
 }
 
-.activity-toast-copy {
+.app-toast-copy {
   display: grid;
   gap: 3px;
   min-width: 0;
 }
 
-.activity-toast-copy strong {
+.app-toast-copy strong {
   font-size: 11px;
 }
 
-.activity-toast-copy span {
+.app-toast-copy span {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.activity-toast-action {
+.app-toast-action {
   justify-self: start;
   padding: 3px 0;
   margin-top: 2px;
@@ -844,7 +844,7 @@ select:focus-visible {
   font-size: 11px;
 }
 
-.activity-toast-close {
+.app-toast-close {
   display: grid;
   width: 26px;
   height: 26px;
@@ -855,12 +855,12 @@ select:focus-visible {
   color: var(--muted);
 }
 
-.activity-toast-close:hover {
+.app-toast-close:hover {
   background: var(--surface-muted);
   color: var(--text);
 }
 
-@keyframes activity-toast-enter {
+@keyframes app-toast-enter {
   from {
     opacity: 0;
     transform: translateY(8px);
@@ -1172,22 +1172,6 @@ select:focus-visible {
   margin: -6px 0 0;
   color: var(--muted);
   font-size: 10px;
-}
-
-.settings-status {
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--success) 34%, var(--border));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--success) 8%, var(--surface));
-  color: var(--muted);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-
-.settings-status.error {
-  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
-  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
-  color: var(--danger);
 }
 
 .settings-actions {

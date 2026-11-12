@@ -24,6 +24,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { Toast } from "../components/Toast";
 import {
   captureScreenshot,
   confirmAction,
@@ -754,23 +755,14 @@ export function ActivityView({
       </section>
 
       {status && (
-        <aside
-          className={`activity-toast ${statusTone(status)}`}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="activity-toast-copy">
-            <strong>
-              {statusTone(status) === "error"
-                ? "操作未完成"
-                : statusTone(status) === "success"
-                  ? "操作完成"
-                  : "提示"}
-            </strong>
-            <span>{status}</span>
-            {permissionDenied && (
+        <Toast
+          message={status}
+          tone={statusTone(status)}
+          onClose={() => setStatus("")}
+          action={
+            permissionDenied ? (
               <button
-                className="activity-toast-action"
+                className="app-toast-action"
                 onClick={() => {
                   void requestScreenCapturePermission();
                   void openScreenCaptureSettings();
@@ -778,17 +770,9 @@ export function ActivityView({
               >
                 打开屏幕录制设置
               </button>
-            )}
-          </div>
-          <button
-            className="activity-toast-close"
-            aria-label="关闭提示"
-            title="关闭提示"
-            onClick={() => setStatus("")}
-          >
-            <X size={14} />
-          </button>
-        </aside>
+            ) : undefined
+          }
+        />
       )}
     </div>
   );

@@ -7,6 +7,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Toast } from "../components/Toast";
 import {
   defaultAppSettings,
   getAppSettings,
@@ -177,6 +178,17 @@ export function SettingsView() {
       disposed = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!status || saving) {
+      return;
+    }
+    const timeout = window.setTimeout(
+      () => setStatus(null),
+      status.error ? 5_000 : 3_200,
+    );
+    return () => window.clearTimeout(timeout);
+  }, [saving, status]);
 
   useEffect(() => {
     if (!recording) {
@@ -396,16 +408,6 @@ export function SettingsView() {
             </p>
           </section>
 
-          {status && (
-            <div
-              className={`settings-status ${status.error ? "error" : ""}`}
-              role="status"
-              aria-live="polite"
-            >
-              {status.message}
-            </div>
-          )}
-
           <footer className="settings-actions">
             <button
               type="button"
@@ -425,6 +427,13 @@ export function SettingsView() {
               {saving ? "正在保存…" : "保存设置"}
             </button>
           </footer>
+          {status && (
+            <Toast
+              message={status.message}
+              tone={status.error ? "error" : "success"}
+              onClose={() => setStatus(null)}
+            />
+          )}
         </>
       )}
     </div>
