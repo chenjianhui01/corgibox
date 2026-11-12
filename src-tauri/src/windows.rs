@@ -101,6 +101,9 @@ pub fn show_ocr_result(
         .map_err(|error| error.to_string())?;
     center_on_cursor_monitor(app, &window, 760.0, 520.0)?;
     *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
+    window
+        .set_always_on_top(true)
+        .map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())

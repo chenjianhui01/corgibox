@@ -2,6 +2,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   ArrowUpRight,
+  Blocks,
   Copy,
   Download,
   Hand,
@@ -32,12 +33,13 @@ import {
 } from "../lib/tauri";
 import type { CaptureImage } from "../types";
 
-type Tool = "move" | "rect" | "arrow" | "pen" | "text";
+type Tool = "move" | "rect" | "arrow" | "pen" | "mosaic" | "text";
 type Point = { x: number; y: number };
 type Shape = {
   tool: Tool;
   color: string;
   lineWidth: number;
+  fontSize?: number;
   points: Point[];
   text?: string;
 };
@@ -54,8 +56,20 @@ const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
   { id: "rect", label: "矩形", icon: Square },
   { id: "arrow", label: "箭头", icon: ArrowUpRight },
   { id: "pen", label: "画笔", icon: Pencil },
+  { id: "mosaic", label: "马赛克", icon: Blocks },
   { id: "text", label: "文字", icon: Type },
 ];
+
+const MIN_FONT_SIZE = 12;
+const MAX_FONT_SIZE = 96;
+const DEFAULT_FONT_SIZE = 32;
+
+function toolStatus(tool: Tool) {
+  if (tool === "move") {
+    return "拖动画布可移动截图";
+  }
+  return tool === "mosaic" ? "拖动鼠标涂抹马赛克" : "拖动鼠标进行标注";
+}
 
 function drawArrow(
   context: CanvasRenderingContext2D,
@@ -80,17 +94,120 @@ function drawArrow(
   context.stroke();
 }
 
-function drawShape(context: CanvasRenderingContext2D, shape: Shape) {
-  context.strokeStyle = shape.color;
-  context.fillStyle = shape.color;
-  context.lineWidth = shape.lineWidth;
+function mosaicBrushWidth(lineWidth: number) {
+  return Math.max(28, Math.round(lineWidth * 6));
+}
+
+function createMosaicSource(
+  image: CanvasImageSource,
+  width: number,
+  height: number,
+) {
+  const blockSize = Math.min(
+    40,
+    Math.max(14, Math.round(Math.min(width, height) / 80)),
+  );
+  const reduced = document.createElement("canvas");
+  reduced.width = Math.max(1, Math.ceil(width / blockSize));
+  reduced.height = Math.max(1, Math.ceil(height / blockSize));
+  const reducedContext = reduced.getContext("2d");
+  if (!reducedContext) {
+    return null;
+  }
+  reducedContext.drawImage(
+    image,
+    0,
+    0,
+    width,
+    height,
+    0,
+    0,
+    reduced.width,
+    reduced.height,
+  );
+
+  const pixelated = document.createElement("canvas");
+  pixelated.width = width;
+  pixelated.height = height;
+  const context = pixelated.getContext("2d");
+  if (!context) {
+    return null;
+  }
+  context.imageSmoothingEnabled = false;
+  context.drawImage(
+    reduced,
+    0,
+    0,
+    reduced.width,
+    reduced.height,
+    0,
+    0,
+    width,
+    height,
+  );
+  return pixelated;
+}
+
+function drawMosaicShape(
+  context: CanvasRenderingContext2D,
+  shape: Shape,
+  mosaicSource: HTMLCanvasElement,
+) {
+  const first = shape.points[0];
+  if (!first) {
+    return;
+  }
+  const pattern = context.createPattern(mosaicSource, "no-repeat");
+  if (!pattern) {
+    return;
+  }
+
+  const brushWidth = mosaicBrushWidth(shape.lineWidth);
+  const hasMovement = shape.points.some(
+    (point) =>
+      Math.abs(point.x - first.x) > 0.5 || Math.abs(point.y - first.y) > 0.5,
+  );
+  context.save();
+  context.strokeStyle = pattern;
+  context.fillStyle = pattern;
   context.lineCap = "round";
   context.lineJoin = "round";
+  context.lineWidth = brushWidth;
+  if (hasMovement) {
+    const path = new Path2D();
+    path.moveTo(first.x, first.y);
+    shape.points.slice(1).forEach((point) => path.lineTo(point.x, point.y));
+    context.stroke(path);
+  } else {
+    context.beginPath();
+    context.arc(first.x, first.y, brushWidth / 2, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.restore();
+}
+
+function drawShape(
+  context: CanvasRenderingContext2D,
+  shape: Shape,
+  mosaicSource: HTMLCanvasElement | null,
+) {
   const first = shape.points[0];
   const last = shape.points[shape.points.length - 1];
   if (!first || !last) {
     return;
   }
+  if (shape.tool === "mosaic") {
+    if (mosaicSource) {
+      drawMosaicShape(context, shape, mosaicSource);
+    }
+    return;
+  }
+
+  context.strokeStyle = shape.color;
+  context.fillStyle = shape.color;
+  context.lineWidth = shape.lineWidth;
+  context.lineCap = "round";
+  context.lineJoin = "round";
 
   if (shape.tool === "rect") {
     context.strokeRect(first.x, first.y, last.x - first.x, last.y - first.y);
@@ -102,7 +219,7 @@ function drawShape(context: CanvasRenderingContext2D, shape: Shape) {
     shape.points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
     context.stroke();
   } else if (shape.tool === "text" && shape.text) {
-    context.font = `${Math.max(18, shape.lineWidth * 5)}px -apple-system, sans-serif`;
+    context.font = `${shape.fontSize ?? DEFAULT_FONT_SIZE}px -apple-system, sans-serif`;
     context.fillText(shape.text, first.x, first.y);
   }
 }
@@ -115,17 +232,21 @@ export function CaptureEditor() {
   const initialHeight = Number(params.get("height") ?? 0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const baseImage = useRef<HTMLImageElement | null>(null);
+  const mosaicSource = useRef<HTMLCanvasElement | null>(null);
   const draft = useRef<Shape | null>(null);
   const [capture, setCapture] = useState<CaptureImage | null>(null);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [tool, setTool] = useState<Tool>("move");
+  const toolRef = useRef<Tool>("move");
   const [color, setColor] = useState("#e8833a");
   const [lineWidth, setLineWidth] = useState(4);
+  const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const [status, setStatus] = useState("正在载入截图…");
   const [textDraft, setTextDraft] = useState<{
     point: Point;
     left: number;
     top: number;
+    displayFontSize: number;
     value: string;
   } | null>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
@@ -137,6 +258,7 @@ export function CaptureEditor() {
     imageHeight: number,
     imageId: string,
   ) => {
+    mosaicSource.current = null;
     const loadStartedAt = performance.now();
     const base = new Image();
     base.crossOrigin = "anonymous";
@@ -155,8 +277,13 @@ export function CaptureEditor() {
       canvas.width = imageWidth;
       canvas.height = imageHeight;
       const context = canvas.getContext("2d");
+      mosaicSource.current = createMosaicSource(
+        base,
+        imageWidth,
+        imageHeight,
+      );
       context?.drawImage(base, 0, 0);
-      setStatus(tool === "move" ? "拖动画布可移动截图" : "拖动鼠标进行标注");
+      setStatus(toolStatus(toolRef.current));
       setCapture({
         id: imageId,
         path: imageSource,
@@ -201,13 +328,19 @@ export function CaptureEditor() {
   };
 
   const applyEditorSource = (source: EditorSource) => {
-    if (!source.id || lastLoadedId.current === source.id) {
+    if (!source.id) {
+      return;
+    }
+    toolRef.current = "move";
+    setTool("move");
+    draft.current = null;
+    setTextDraft(null);
+    if (lastLoadedId.current === source.id) {
+      setStatus(toolStatus("move"));
       return;
     }
     lastLoadedId.current = source.id;
-    draft.current = null;
     setShapes([]);
-    setTextDraft(null);
     setStatus("正在载入截图…");
     void prepareImage(
       convertFileSrc(source.path),
@@ -272,9 +405,11 @@ export function CaptureEditor() {
     }
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(base, 0, 0);
-    shapes.forEach((shape) => drawShape(context, shape));
+    shapes.forEach((shape) =>
+      drawShape(context, shape, mosaicSource.current),
+    );
     if (currentDraft) {
-      drawShape(context, currentDraft);
+      drawShape(context, currentDraft, mosaicSource.current);
     }
   };
 
@@ -359,6 +494,10 @@ export function CaptureEditor() {
           event.clientY - stageBounds.top,
           Math.max(12, stageBounds.height - 40),
         ),
+        displayFontSize: Math.max(
+          MIN_FONT_SIZE,
+          fontSize * (canvasBounds.width / Math.max(canvas.width, 1)),
+        ),
         value: "",
       });
       setStatus("输入文字后按回车");
@@ -377,7 +516,14 @@ export function CaptureEditor() {
     if (value) {
       setShapes((current) => [
         ...current,
-        { tool: "text", color, lineWidth, points: [textDraft.point], text: value },
+        {
+          tool: "text",
+          color,
+          lineWidth,
+          fontSize,
+          points: [textDraft.point],
+          text: value,
+        },
       ]);
     }
     setTextDraft(null);
@@ -385,10 +531,9 @@ export function CaptureEditor() {
   };
 
   const selectTool = (nextTool: Tool) => {
+    toolRef.current = nextTool;
     setTool(nextTool);
-    setStatus(
-      nextTool === "move" ? "拖动画布可移动截图" : "拖动鼠标进行标注",
-    );
+    setStatus(toolStatus(nextTool));
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -396,7 +541,10 @@ export function CaptureEditor() {
       return;
     }
     const point = pointFromEvent(event);
-    if (draft.current.tool === "pen") {
+    if (
+      draft.current.tool === "pen" ||
+      draft.current.tool === "mosaic"
+    ) {
       draft.current.points.push(point);
     } else {
       draft.current.points[1] = point;
@@ -538,7 +686,11 @@ export function CaptureEditor() {
           <input
             ref={textInputRef}
             className="editor-text-input"
-            style={{ left: textDraft.left, top: textDraft.top }}
+            style={{
+              left: textDraft.left,
+              top: textDraft.top,
+              fontSize: textDraft.displayFontSize,
+            }}
             value={textDraft.value}
             onChange={(event) =>
               setTextDraft((current) =>
@@ -580,24 +732,41 @@ export function CaptureEditor() {
           ))}
         </div>
         <div className="editor-properties">
-          <label>
-            颜色
-            <input
-              type="color"
-              value={color}
-              onChange={(event) => setColor(event.target.value)}
-            />
-          </label>
-          <label>
-            粗细
-            <input
-              type="range"
-              min="2"
-              max="12"
-              value={lineWidth}
-              onChange={(event) => setLineWidth(Number(event.target.value))}
-            />
-          </label>
+          {tool !== "mosaic" && (
+            <label>
+              颜色
+              <input
+                type="color"
+                value={color}
+                onChange={(event) => setColor(event.target.value)}
+              />
+            </label>
+          )}
+          {tool === "text" ? (
+            <label className="editor-font-size">
+              字号
+              <input
+                type="range"
+                min={MIN_FONT_SIZE}
+                max={MAX_FONT_SIZE}
+                step="2"
+                value={fontSize}
+                onChange={(event) => setFontSize(Number(event.target.value))}
+              />
+              <output>{fontSize}px</output>
+            </label>
+          ) : (
+            <label>
+              {tool === "mosaic" ? "范围" : "粗细"}
+              <input
+                type="range"
+                min="2"
+                max="12"
+                value={lineWidth}
+                onChange={(event) => setLineWidth(Number(event.target.value))}
+              />
+            </label>
+          )}
         </div>
         <div className="editor-actions">
           <button

@@ -135,12 +135,24 @@ final class SelectionWindow: NSPanel {
 }
 
 final class SelectionView: NSView {
+    private enum Handle: CaseIterable {
+        case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
+    }
+
+    private enum Interaction {
+        case drawing(anchor: NSPoint)
+        case moving(original: NSRect, start: NSPoint)
+        case resizing(handle: Handle, original: NSRect)
+    }
+
     private var capture: DisplayCapture?
     private var image: NSImage?
     private let onComplete: (DisplayCapture, NSRect) -> Void
     private let onCancel: () -> Void
-    private var anchor: NSPoint?
+    private var interaction: Interaction?
     private(set) var selection: NSRect?
+    private let minimumSelectionSize: CGFloat = 4
+    private let handleRadius: CGFloat = 4
 
     init(
         onComplete: @escaping (DisplayCapture, NSRect) -> Void,
@@ -203,38 +215,77 @@ final class SelectionView: NSView {
             let border = NSBezierPath(rect: selection)
             border.lineWidth = 2
             border.stroke()
+
+            NSColor.white.setFill()
+            NSColor.black.withAlphaComponent(0.35).setStroke()
+            for (_, point) in handlePoints(for: selection) {
+                let handleRect = NSRect(
+                    x: point.x - handleRadius,
+                    y: point.y - handleRadius,
+                    width: handleRadius * 2,
+                    height: handleRadius * 2
+                )
+                let path = NSBezierPath(ovalIn: handleRect)
+                path.lineWidth = 1
+                path.fill()
+                path.stroke()
+            }
+
+            drawSizeLabel(for: selection)
         }
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard capture != nil else { return }
+        guard let capture else { return }
         window?.makeKey()
-        let point = convert(event.locationInWindow, from: nil)
-        anchor = point
+        window?.makeFirstResponder(self)
+        let point = clamped(convert(event.locationInWindow, from: nil))
+
+        if let selection {
+            if event.clickCount >= 2, selection.contains(point) {
+                onComplete(capture, selection)
+                return
+            }
+            if let handle = handle(at: point, in: selection) {
+                interaction = .resizing(handle: handle, original: selection)
+                return
+            }
+            if selection.contains(point) {
+                interaction = .moving(original: selection, start: point)
+                return
+            }
+        }
+
+        interaction = .drawing(anchor: point)
         selection = NSRect(origin: point, size: .zero)
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard capture != nil, let anchor else { return }
-        let point = convert(event.locationInWindow, from: nil)
-        selection = NSRect(
-            x: min(anchor.x, point.x),
-            y: min(anchor.y, point.y),
-            width: abs(point.x - anchor.x),
-            height: abs(point.y - anchor.y)
-        )
+        guard capture != nil, let interaction else { return }
+        let point = clamped(convert(event.locationInWindow, from: nil))
+        switch interaction {
+        case .drawing(let anchor):
+            selection = rect(from: anchor, to: point)
+        case .moving(let original, let start):
+            let maxX = max(0, bounds.width - original.width)
+            let maxY = max(0, bounds.height - original.height)
+            let x = min(max(0, original.minX + point.x - start.x), maxX)
+            let y = min(max(0, original.minY + point.y - start.y), maxY)
+            selection = NSRect(origin: NSPoint(x: x, y: y), size: original.size)
+        case .resizing(let handle, let original):
+            selection = resize(original, handle: handle, to: point)
+        }
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let capture, let selection, selection.width >= 2, selection.height >= 2 else {
+        interaction = nil
+        if let selection,
+           selection.width < minimumSelectionSize || selection.height < minimumSelectionSize {
             self.selection = nil
-            anchor = nil
-            needsDisplay = true
-            return
         }
-        onComplete(capture, selection)
+        needsDisplay = true
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -242,11 +293,132 @@ final class SelectionView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
+        switch event.keyCode {
+        case 53:
             onCancel()
-        } else {
+        case 36, 76:
+            completeSelection()
+        case 123, 124, 125, 126:
+            moveSelection(with: event)
+        default:
             super.keyDown(with: event)
         }
+    }
+
+    private func completeSelection() {
+        guard let capture, let selection,
+              selection.width >= minimumSelectionSize,
+              selection.height >= minimumSelectionSize else {
+            return
+        }
+        onComplete(capture, selection)
+    }
+
+    private func moveSelection(with event: NSEvent) {
+        guard let selection else { return }
+        let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
+        var dx: CGFloat = 0
+        var dy: CGFloat = 0
+        switch event.keyCode {
+        case 123: dx = -step
+        case 124: dx = step
+        case 125: dy = step
+        case 126: dy = -step
+        default: return
+        }
+        let maxX = max(0, bounds.width - selection.width)
+        let maxY = max(0, bounds.height - selection.height)
+        let x = min(max(0, selection.minX + dx), maxX)
+        let y = min(max(0, selection.minY + dy), maxY)
+        self.selection = NSRect(origin: NSPoint(x: x, y: y), size: selection.size)
+        needsDisplay = true
+    }
+
+    private func clamped(_ point: NSPoint) -> NSPoint {
+        NSPoint(
+            x: min(max(0, point.x), bounds.width),
+            y: min(max(0, point.y), bounds.height)
+        )
+    }
+
+    private func rect(from start: NSPoint, to end: NSPoint) -> NSRect {
+        NSRect(
+            x: min(start.x, end.x),
+            y: min(start.y, end.y),
+            width: abs(end.x - start.x),
+            height: abs(end.y - start.y)
+        )
+    }
+
+    private func resize(_ original: NSRect, handle: Handle, to point: NSPoint) -> NSRect {
+        var minX = original.minX
+        var maxX = original.maxX
+        var minY = original.minY
+        var maxY = original.maxY
+
+        if [.topLeft, .left, .bottomLeft].contains(handle) {
+            minX = min(point.x, maxX - minimumSelectionSize)
+        }
+        if [.topRight, .right, .bottomRight].contains(handle) {
+            maxX = max(point.x, minX + minimumSelectionSize)
+        }
+        if [.topLeft, .top, .topRight].contains(handle) {
+            minY = min(point.y, maxY - minimumSelectionSize)
+        }
+        if [.bottomLeft, .bottom, .bottomRight].contains(handle) {
+            maxY = max(point.y, minY + minimumSelectionSize)
+        }
+        return NSRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    private func handlePoints(for rect: NSRect) -> [(Handle, NSPoint)] {
+        let midX = rect.midX
+        let midY = rect.midY
+        return [
+            (.topLeft, NSPoint(x: rect.minX, y: rect.minY)),
+            (.top, NSPoint(x: midX, y: rect.minY)),
+            (.topRight, NSPoint(x: rect.maxX, y: rect.minY)),
+            (.right, NSPoint(x: rect.maxX, y: midY)),
+            (.bottomRight, NSPoint(x: rect.maxX, y: rect.maxY)),
+            (.bottom, NSPoint(x: midX, y: rect.maxY)),
+            (.bottomLeft, NSPoint(x: rect.minX, y: rect.maxY)),
+            (.left, NSPoint(x: rect.minX, y: midY))
+        ]
+    }
+
+    private func handle(at point: NSPoint, in rect: NSRect) -> Handle? {
+        let hitRadius = handleRadius + 4
+        return handlePoints(for: rect).first { _, center in
+            abs(point.x - center.x) <= hitRadius &&
+                abs(point.y - center.y) <= hitRadius
+        }?.0
+    }
+
+    private func drawSizeLabel(for selection: NSRect) {
+        guard let capture else { return }
+        let image = capture.image
+        let pixelWidth = Int((selection.width * CGFloat(image.width) / max(bounds.width, 1)).rounded())
+        let pixelHeight = Int((selection.height * CGFloat(image.height) / max(bounds.height, 1)).rounded())
+        let text = "\(pixelWidth) × \(pixelHeight)" as NSString
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+            .foregroundColor: NSColor.white
+        ]
+        let textSize = text.size(withAttributes: attributes)
+        var origin = NSPoint(x: selection.minX, y: selection.minY - textSize.height - 10)
+        if origin.y < 4 {
+            origin.y = selection.minY + 6
+        }
+        origin.x = min(max(4, origin.x), bounds.width - textSize.width - 16)
+        let background = NSRect(
+            x: origin.x - 6,
+            y: origin.y - 4,
+            width: textSize.width + 12,
+            height: textSize.height + 8
+        )
+        NSColor.black.withAlphaComponent(0.72).setFill()
+        NSBezierPath(roundedRect: background, xRadius: 4, yRadius: 4).fill()
+        text.draw(at: origin, withAttributes: attributes)
     }
 }
 

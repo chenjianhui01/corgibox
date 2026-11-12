@@ -74,6 +74,7 @@
         "minHeight": 320,
         "resizable": true,
         "decorations": false,
+        "alwaysOnTop": true,
         "skipTaskbar": true,
         "acceptFirstMouse": true,
         "visible": false
