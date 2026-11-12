@@ -64,6 +64,15 @@ export async function captureScreenshot(
   return invoke<CaptureRecord>("capture_screenshot", { mode });
 }
 
+export async function startNativeSelection(
+  mode: CaptureMode,
+): Promise<void> {
+  if (!isTauri()) {
+    throw new Error("请在柯基盒桌面应用中使用截图功能");
+  }
+  await invoke("start_native_selection", { mode });
+}
+
 export async function openWindowPicker(): Promise<void> {
   await invoke("open_window_picker");
 }

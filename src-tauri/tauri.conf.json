@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.chenjianhui01.corgibox",
   "build": {
-    "beforeDevCommand": "./scripts/build_vision_ocr.sh && pnpm dev",
+    "beforeDevCommand": "./scripts/build_vision_ocr.sh && ./scripts/build_screen_capture_selection.sh && pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "./scripts/build_vision_ocr.sh && pnpm build",
+    "beforeBuildCommand": "./scripts/build_vision_ocr.sh && ./scripts/build_screen_capture_selection.sh && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -90,7 +90,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["binaries/vision-ocr"],
+    "externalBin": ["binaries/vision-ocr", "binaries/screen-capture-selection"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

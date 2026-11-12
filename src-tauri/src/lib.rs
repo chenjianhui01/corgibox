@@ -3,6 +3,7 @@ mod clipboard;
 mod commands;
 mod logging;
 mod menu;
+mod native_selection;
 mod ocr;
 mod settings;
 mod source_app;
@@ -49,6 +50,7 @@ pub fn run() {
             app.manage(windows::OcrResultSession::default());
             app.manage(window_picker::WindowPickerSession::default());
             app.manage(ocr::OcrService::default());
+            app.manage(native_selection::NativeSelectionState::default());
             app.manage(settings);
             app.manage(database);
             app.manage(store);
@@ -86,6 +88,7 @@ pub fn run() {
             commands::get_window_picker_session,
             commands::capture_selected_window,
             commands::cancel_window_picker,
+            native_selection::start_native_selection,
             ocr::ocr_recognize_capture,
             ocr::ocr_get_session,
             ocr::ocr_update_text,

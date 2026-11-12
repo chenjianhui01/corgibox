@@ -312,6 +312,26 @@ export function CaptureEditor() {
     };
   };
 
+  const handleBackgroundPointerDown = (
+    event: ReactPointerEvent<HTMLElement>,
+  ) => {
+    if (event.button !== 0) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (
+      target.closest(
+        "button, input, select, textarea, label, a, canvas",
+      )
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void getCurrentWindow()
+      .startDragging()
+      .catch((error) => setStatus(`移动窗口失败：${String(error)}`));
+  };
+
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (tool === "move") {
       event.preventDefault();
@@ -488,7 +508,10 @@ export function CaptureEditor() {
   };
 
   return (
-    <main className="editor-page">
+    <main
+      className="editor-page"
+      onPointerDown={handleBackgroundPointerDown}
+    >
       <section className="editor-stage">
         <span className="editor-status">{status}</span>
         <canvas

@@ -304,7 +304,7 @@ fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
             }
         }
         ShortcutAction::RegionCapture => {
-            capture::start_background_capture(app.clone(), CaptureMode::Region)
+            crate::native_selection::start_background(app.clone(), CaptureMode::Region)
         }
         ShortcutAction::WindowCapture => {
             capture::start_background_capture(app.clone(), CaptureMode::Window)
@@ -313,7 +313,7 @@ fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
             capture::start_background_capture(app.clone(), CaptureMode::Fullscreen)
         }
         ShortcutAction::RepeatCapture => {
-            capture::start_background_capture(app.clone(), CaptureMode::Repeat)
+            crate::native_selection::start_background(app.clone(), CaptureMode::Repeat)
         }
         ShortcutAction::ScreenshotOcr => ocr::start_background_screenshot_ocr(app.clone(), false),
         ShortcutAction::SilentScreenshotOcr => {

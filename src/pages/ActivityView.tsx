@@ -39,6 +39,7 @@ import {
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
   showWindow,
+  startNativeSelection,
   startScreenshotOcr,
   toggleActivityFavorite,
   toggleActivityPinned,
@@ -315,6 +316,11 @@ export function ActivityView({
     try {
       if (mode === "window") {
         await openWindowPicker();
+        return;
+      }
+      if (mode !== "fullscreen") {
+        await startNativeSelection(mode);
+        setStatus("请拖动框选截图区域…");
         return;
       }
       const capture = await captureScreenshot(mode);

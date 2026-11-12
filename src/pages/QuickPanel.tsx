@@ -27,6 +27,7 @@ import {
   showScreenCapturePermissionDialog,
   setClipboardPaused,
   showWindow,
+  startNativeSelection,
   startScreenshotOcr,
   writeDiagnosticLog,
 } from "../lib/tauri";
@@ -120,6 +121,11 @@ export function QuickPanel() {
       await writeDiagnosticLog("capture", `quick action requested: ${label}`);
       if (mode === "window") {
         await openWindowPicker();
+        return;
+      }
+      if (mode !== "fullscreen") {
+        await startNativeSelection(mode);
+        setStatus("请拖动框选截图区域…");
         return;
       }
       const capture = await captureScreenshot(mode);

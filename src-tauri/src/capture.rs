@@ -31,7 +31,7 @@ impl CaptureMode {
         }
     }
 
-    fn slug(self) -> &'static str {
+    pub(crate) fn slug(self) -> &'static str {
         match self {
             Self::Region => "region",
             Self::Window => "window",
