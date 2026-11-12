@@ -94,6 +94,7 @@ export async function cancelWindowPicker(): Promise<void> {
 export async function ocrRecognizeCapture(options: {
   captureId: string;
   imageDataUrl?: string;
+  imagePath?: string;
   force?: boolean;
   options?: OcrOptions;
 }): Promise<OcrResultPayload> {
@@ -223,22 +224,31 @@ export async function getEditorSession(): Promise<EditorSession | null> {
   return invoke<EditorSession | null>("get_editor_session");
 }
 
-export async function saveCaptureAnnotation(
+export async function storeEditorSnapshot(
+  captureId: string,
+  bytes: Uint8Array,
+): Promise<string> {
+  return invoke<string>("store_editor_snapshot", bytes, {
+    headers: { "x-capture-id": captureId },
+  });
+}
+
+export async function saveCaptureAnnotationFromFile(
   id: string,
-  dataUrl: string,
-): Promise<CaptureImage> {
-  return invoke<CaptureImage>("save_capture_annotation", { id, dataUrl });
+  sourcePath: string,
+): Promise<void> {
+  await invoke("save_capture_annotation_from_file", { id, sourcePath });
 }
 
-export async function copyCaptureData(dataUrl: string): Promise<void> {
-  await invoke("copy_capture_data", { dataUrl });
+export async function copyCaptureFile(sourcePath: string): Promise<void> {
+  await invoke("copy_capture_file", { sourcePath });
 }
 
-export async function saveCaptureCopy(
-  dataUrl: string,
+export async function saveCaptureCopyFromFile(
+  sourcePath: string,
   path: string,
 ): Promise<string> {
-  return invoke<string>("save_capture_copy", { dataUrl, path });
+  return invoke<string>("save_capture_copy_from_file", { sourcePath, path });
 }
 
 export async function chooseCaptureSavePath(
@@ -261,12 +271,16 @@ export async function pinCapture(id: string): Promise<void> {
   await invoke("pin_capture", { id });
 }
 
-export async function pinCaptureSnapshot(
-  dataUrl: string,
+export async function pinCaptureSnapshotFromFile(
+  sourcePath: string,
   width: number,
   height: number,
 ): Promise<void> {
-  await invoke("pin_capture_snapshot", { dataUrl, width, height });
+  await invoke("pin_capture_snapshot_from_file", {
+    sourcePath,
+    width,
+    height,
+  });
 }
 
 export async function setClipboardPaused(paused: boolean): Promise<boolean> {

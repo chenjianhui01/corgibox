@@ -30,6 +30,44 @@ pub fn run() {
             let settings = settings::SettingsStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
             let current_settings = settings.snapshot();
+            match database.cleanup_startup_files() {
+                Ok(removed) if removed > 0 => {
+                    let _ = store.append(
+                        logging::LogLevel::Info,
+                        "storage",
+                        &format!("removed {removed} orphaned capture files"),
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = store.append(
+                        logging::LogLevel::Warn,
+                        "storage",
+                        &format!("startup file cleanup failed: {error}"),
+                    );
+                }
+            }
+            let maintenance_database = database.clone();
+            let maintenance_store = store.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                match maintenance_database.backfill_missing_previews(500) {
+                    Ok(generated) if generated > 0 => {
+                        let _ = maintenance_store.append(
+                            logging::LogLevel::Info,
+                            "storage",
+                            &format!("generated {generated} missing preview images"),
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        let _ = maintenance_store.append(
+                            logging::LogLevel::Warn,
+                            "storage",
+                            &format!("preview backfill failed: {error}"),
+                        );
+                    }
+                }
+            });
             if let Err(error) = settings::install_shortcuts(app.handle(), &current_settings) {
                 let _ = store.append(logging::LogLevel::Warn, "permission", &error);
             } else {
@@ -72,13 +110,14 @@ pub fn run() {
             commands::delete_activity,
             commands::copy_activity,
             commands::get_capture_image,
-            commands::save_capture_annotation,
-            commands::copy_capture_data,
-            commands::save_capture_copy,
+            commands::store_editor_snapshot,
+            commands::save_capture_annotation_from_file,
+            commands::copy_capture_file,
+            commands::save_capture_copy_from_file,
             commands::open_capture_editor,
             commands::get_editor_session,
             commands::pin_capture,
-            commands::pin_capture_snapshot,
+            commands::pin_capture_snapshot_from_file,
             commands::set_clipboard_paused,
             commands::clear_logs,
             commands::open_logs_folder,

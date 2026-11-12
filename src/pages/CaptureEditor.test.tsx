@@ -35,13 +35,14 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("../lib/tauri", () => ({
   chooseCaptureSavePath: vi.fn(),
-  copyCaptureData: vi.fn(),
+  copyCaptureFile: vi.fn(),
   getCaptureImage: vi.fn(),
   getEditorSession: editorApi.getEditorSession,
   ocrRecognizeCapture: vi.fn(),
-  pinCaptureSnapshot: vi.fn(),
-  saveCaptureAnnotation: vi.fn(),
-  saveCaptureCopy: vi.fn(),
+  pinCaptureSnapshotFromFile: vi.fn(),
+  saveCaptureAnnotationFromFile: vi.fn(),
+  saveCaptureCopyFromFile: vi.fn(),
+  storeEditorSnapshot: vi.fn(),
   writeDiagnosticLog: vi.fn(),
 }));
 

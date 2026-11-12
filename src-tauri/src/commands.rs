@@ -2,12 +2,14 @@ use crate::capture::{self, CaptureMode, CaptureRecord};
 use crate::logging::{LogEntry, LogLevel, LogStore};
 use crate::storage::{ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, Database};
 use arboard::Clipboard;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::process::Command;
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{
+    ipc::{InvokeBody, Request},
+    AppHandle, Emitter, Manager, State,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,46 +154,58 @@ pub fn latest_capture(app: AppHandle) -> Result<Option<CaptureRecord>, String> {
 }
 
 #[tauri::command]
-pub fn list_activities(
+pub async fn list_activities(
     store: State<'_, LogStore>,
     database: State<'_, Database>,
     query: ActivityQuery,
 ) -> Result<Vec<ActivityRecord>, String> {
-    let started = Instant::now();
-    let result = database.list_activities(query);
-    let elapsed_ms = started.elapsed().as_millis();
-    if elapsed_ms >= 50 {
-        let count = result.as_ref().map(Vec::len).unwrap_or_default();
-        let _ = store.append(
-            LogLevel::Info,
-            "activity",
-            &format!("list activities count={count} elapsed_ms={elapsed_ms}"),
-        );
-    }
-    result
+    let store = store.inner().clone();
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let result = database.list_activities(query);
+        let elapsed_ms = started.elapsed().as_millis();
+        if elapsed_ms >= 50 {
+            let count = result.as_ref().map(Vec::len).unwrap_or_default();
+            let _ = store.append(
+                LogLevel::Info,
+                "activity",
+                &format!("list activities count={count} elapsed_ms={elapsed_ms}"),
+            );
+        }
+        result
+    })
+    .await
+    .map_err(|error| format!("历史查询任务异常：{error}"))?
 }
 
 #[tauri::command]
-pub fn list_activity_page(
+pub async fn list_activity_page(
     store: State<'_, LogStore>,
     database: State<'_, Database>,
     query: ActivityQuery,
 ) -> Result<ActivityPage, String> {
-    let started = Instant::now();
-    let result = database.activity_page(query);
-    let elapsed_ms = started.elapsed().as_millis();
-    if elapsed_ms >= 50 {
-        let (count, total) = result
-            .as_ref()
-            .map(|page| (page.items.len(), page.total))
-            .unwrap_or_default();
-        let _ = store.append(
-            LogLevel::Info,
-            "activity",
-            &format!("list activity page count={count} total={total} elapsed_ms={elapsed_ms}"),
-        );
-    }
-    result
+    let store = store.inner().clone();
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let result = database.activity_page(query);
+        let elapsed_ms = started.elapsed().as_millis();
+        if elapsed_ms >= 50 {
+            let (count, total) = result
+                .as_ref()
+                .map(|page| (page.items.len(), page.total))
+                .unwrap_or_default();
+            let _ = store.append(
+                LogLevel::Info,
+                "activity",
+                &format!("list activity page count={count} total={total} elapsed_ms={elapsed_ms}"),
+            );
+        }
+        result
+    })
+    .await
+    .map_err(|error| format!("历史查询任务异常：{error}"))?
 }
 
 #[tauri::command]
@@ -233,17 +247,48 @@ pub fn get_capture_image(
 }
 
 #[tauri::command]
-pub fn save_capture_annotation(
-    database: State<'_, Database>,
-    id: String,
-    data_url: String,
-) -> Result<CaptureImage, String> {
-    database.save_annotation(&id, &data_url)
+pub fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("编辑器快照格式无效".to_string());
+    };
+    let capture_id = request
+        .headers()
+        .get("x-capture-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "缺少截图 ID".to_string())?;
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("editor")
+        .join("snapshots");
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let path = directory.join(format!("{}.png", safe_component(capture_id)));
+    fs::write(&path, bytes).map_err(|error| format!("无法写入编辑器快照：{error}"))?;
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]
-pub fn copy_capture_data(app: AppHandle, data_url: String) -> Result<(), String> {
-    let (_, _, image) = decode_png_data(&data_url)?;
+pub fn save_capture_annotation_from_file(
+    database: State<'_, Database>,
+    id: String,
+    source_path: String,
+) -> Result<(), String> {
+    let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
+    database.save_annotation_bytes(&id, &bytes)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn copy_capture_file(app: AppHandle, source_path: String) -> Result<(), String> {
+    let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
+    let image =
+        image::load_from_memory(&bytes).map_err(|error| format!("图片格式无效：{error}"))?;
+    copy_image_to_clipboard(&app, image)
+}
+
+fn copy_image_to_clipboard(app: &AppHandle, image: image::DynamicImage) -> Result<(), String> {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
     let raw = rgba.into_raw();
@@ -263,32 +308,31 @@ pub fn copy_capture_data(app: AppHandle, data_url: String) -> Result<(), String>
 }
 
 #[tauri::command]
-pub fn save_capture_copy(data_url: String, path: String) -> Result<String, String> {
-    let (_, _, _) = decode_png_data(&data_url)?;
+pub fn save_capture_copy_from_file(source_path: String, path: String) -> Result<String, String> {
     let mut path = std::path::PathBuf::from(path);
     if path.extension().is_none() {
         path.set_extension("png");
     }
-    let bytes = STANDARD
-        .decode(
-            data_url
-                .strip_prefix("data:image/png;base64,")
-                .ok_or_else(|| "图片格式无效".to_string())?,
-        )
-        .map_err(|error| error.to_string())?;
-    fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    fs::copy(source_path, &path).map_err(|error| format!("另存截图失败：{error}"))?;
     Ok(path.display().to_string())
 }
 
-fn decode_png_data(data_url: &str) -> Result<(u32, u32, image::DynamicImage), String> {
-    let encoded = data_url
-        .strip_prefix("data:image/png;base64,")
-        .ok_or_else(|| "图片格式无效".to_string())?;
-    let bytes = STANDARD
-        .decode(encoded)
-        .map_err(|error| error.to_string())?;
-    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
-    Ok((image.width(), image.height(), image))
+fn safe_component(value: &str) -> String {
+    let value = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    if value.is_empty() {
+        "snapshot".to_string()
+    } else {
+        value
+    }
 }
 
 #[tauri::command]
@@ -327,19 +371,23 @@ pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn pin_capture_snapshot(
+pub fn pin_capture_snapshot_from_file(
     app: AppHandle,
-    data_url: String,
+    source_path: String,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
+    pin_capture_snapshot_bytes(&app, &bytes, width, height)
+}
+
+fn pin_capture_snapshot_bytes(
+    app: &AppHandle,
+    bytes: &[u8],
     width: u32,
     height: u32,
 ) -> Result<(), String> {
     let store = app.state::<LogStore>().inner().clone();
-    let encoded = data_url
-        .strip_prefix("data:image/png;base64,")
-        .ok_or_else(|| "贴图图片格式无效".to_string())?;
-    let bytes = STANDARD
-        .decode(encoded)
-        .map_err(|error| error.to_string())?;
     let pins_dir = app
         .path()
         .app_data_dir()
@@ -350,7 +398,7 @@ pub fn pin_capture_snapshot(
     let path = pins_dir.join(format!("{id}.png"));
     fs::write(&path, bytes).map_err(|error| error.to_string())?;
     if let Err(error) =
-        crate::windows::show_pinned_capture(&app, &id, &path.display().to_string(), width, height)
+        crate::windows::show_pinned_capture(app, &id, &path.display().to_string(), width, height)
     {
         let _ = store.append(LogLevel::Error, "capture", &error);
         return Err(error);

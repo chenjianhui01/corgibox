@@ -370,15 +370,8 @@ fn finalize_capture(
     }
 
     let preview_started = Instant::now();
-    let preview = image.thumbnail(520, 360);
-    let mut preview_bytes = Cursor::new(Vec::new());
-    preview
-        .write_to(&mut preview_bytes, image::ImageFormat::Png)
-        .map_err(|error| format!("无法生成预览：{error}"))?;
-    record.preview_data_url = format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(preview_bytes.into_inner())
-    );
+    database.save_capture_preview(&record.id, &image)?;
+    record.preview_data_url.clear();
     let preview_ms = preview_started.elapsed().as_millis();
     let _ = store.append(
         LogLevel::Info,

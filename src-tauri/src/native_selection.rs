@@ -208,7 +208,6 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
         database,
         record,
     ))?;
-    let _ = app.emit("capture-completed", &finalized);
     Ok(finalized)
 }
 

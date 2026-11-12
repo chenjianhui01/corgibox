@@ -6,7 +6,10 @@ cd "$(dirname "$0")/.."
 IDENTITY="CorgiBox Local Signing"
 KEYCHAIN="$HOME/Library/Keychains/corgibox-signing.keychain-db"
 PASSWORD_FILE="$HOME/Library/Application Support/com.chenjianhui01.corgibox/signing-keychain-password"
-APP="src-tauri/target/debug/bundle/macos/CorgiBox.app"
+APP="${1:-src-tauri/target/debug/bundle/macos/CorgiBox.app}"
+if [[ "$APP" != /* ]]; then
+  APP="$PWD/$APP"
+fi
 
 if [[ ! -f "$KEYCHAIN" || ! -f "$PASSWORD_FILE" ]]; then
   echo "Run scripts/setup_local_signing.sh first." >&2
@@ -14,7 +17,7 @@ if [[ ! -f "$KEYCHAIN" || ! -f "$PASSWORD_FILE" ]]; then
 fi
 
 if [[ ! -d "$APP" ]]; then
-  echo "Build the app first with pnpm tauri build --debug --bundles app." >&2
+  echo "Build the app first, then pass its .app path to this script." >&2
   exit 1
 fi
 

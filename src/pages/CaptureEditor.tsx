@@ -22,13 +22,14 @@ import {
 } from "react";
 import {
   chooseCaptureSavePath,
-  copyCaptureData,
+  copyCaptureFile,
   getEditorSession,
   getCaptureImage,
   ocrRecognizeCapture,
-  pinCaptureSnapshot,
-  saveCaptureAnnotation,
-  saveCaptureCopy,
+  pinCaptureSnapshotFromFile,
+  saveCaptureAnnotationFromFile,
+  saveCaptureCopyFromFile,
+  storeEditorSnapshot,
   writeDiagnosticLog,
 } from "../lib/tauri";
 import type { CaptureImage } from "../types";
@@ -63,6 +64,21 @@ const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 96;
 const DEFAULT_FONT_SIZE = 32;
+
+function canvasPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        reject(new Error("无法生成当前图片"));
+        return;
+      }
+      void blob
+        .arrayBuffer()
+        .then((buffer) => resolve(new Uint8Array(buffer)))
+        .catch(reject);
+    }, "image/png");
+  });
+}
 
 function toolStatus(tool: Tool) {
   if (tool === "move") {
@@ -561,15 +577,16 @@ export function CaptureEditor() {
     setShapes((current) => [...current, completed]);
   };
 
-  const currentCanvasData = () => {
+  const currentCanvasSnapshot = async (): Promise<string | null> => {
     try {
       const canvas = canvasRef.current;
-      if (!canvas) {
+      if (!canvas || !capture) {
         setStatus("截图画布尚未准备完成");
         return null;
       }
       redraw();
-      return canvas.toDataURL("image/png");
+      const bytes = await canvasPngBytes(canvas);
+      return await storeEditorSnapshot(capture.id, bytes);
     } catch (error) {
       setStatus(`生成当前图片失败：${String(error)}`);
       return null;
@@ -577,12 +594,12 @@ export function CaptureEditor() {
   };
 
   const handleCopy = async () => {
-    const image = currentCanvasData();
-    if (!image) {
+    const sourcePath = await currentCanvasSnapshot();
+    if (!sourcePath) {
       return;
     }
     try {
-      await copyCaptureData(image);
+      await copyCaptureFile(sourcePath);
       setStatus("当前编辑结果已复制到剪贴板");
     } catch (error) {
       setStatus(`复制失败：${String(error)}`);
@@ -590,8 +607,8 @@ export function CaptureEditor() {
   };
 
   const handleSaveAs = async () => {
-    const image = currentCanvasData();
-    if (!image || !capture) {
+    const sourcePath = await currentCanvasSnapshot();
+    if (!sourcePath || !capture) {
       return;
     }
     try {
@@ -601,7 +618,7 @@ export function CaptureEditor() {
       if (!path) {
         return;
       }
-      const savedPath = await saveCaptureCopy(image, path);
+      const savedPath = await saveCaptureCopyFromFile(sourcePath, path);
       setStatus(`已另存为：${savedPath}`);
     } catch (error) {
       setStatus(`另存失败：${String(error)}`);
@@ -609,12 +626,16 @@ export function CaptureEditor() {
   };
 
   const handlePin = async () => {
-    const image = currentCanvasData();
-    if (!image || !capture) {
+    const sourcePath = await currentCanvasSnapshot();
+    if (!sourcePath || !capture) {
       return;
     }
     try {
-      await pinCaptureSnapshot(image, capture.width, capture.height);
+      await pinCaptureSnapshotFromFile(
+        sourcePath,
+        capture.width,
+        capture.height,
+      );
       setStatus("当前截图已固定到桌面");
       await getCurrentWindow().hide();
     } catch (error) {
@@ -623,15 +644,15 @@ export function CaptureEditor() {
   };
 
   const handleOcr = async () => {
-    const image = currentCanvasData();
-    if (!image || !capture) {
+    const sourcePath = await currentCanvasSnapshot();
+    if (!sourcePath || !capture) {
       return;
     }
     setStatus("正在识别文字…");
     try {
       await ocrRecognizeCapture({
         captureId: capture.id,
-        imageDataUrl: image,
+        imagePath: sourcePath,
         force: true,
         options: { mode: "paragraph" },
       });
@@ -643,10 +664,10 @@ export function CaptureEditor() {
 
   const handleClose = async () => {
     if (capture && shapes.length > 0) {
-      const image = currentCanvasData();
-      if (image) {
+      const sourcePath = await currentCanvasSnapshot();
+      if (sourcePath) {
         try {
-          await saveCaptureAnnotation(capture.id, image);
+          await saveCaptureAnnotationFromFile(capture.id, sourcePath);
         } catch {
           // Closing must not be blocked by a failed annotation save.
         }

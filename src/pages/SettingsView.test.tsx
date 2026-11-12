@@ -18,12 +18,14 @@ const api = vi.hoisted(() => {
   };
   return {
     defaultSettings,
+    appInfo: vi.fn(),
     getAppSettings: vi.fn(),
     updateAppSettings: vi.fn(),
   };
 });
 
 vi.mock("../lib/tauri", () => ({
+  appInfo: api.appInfo,
   defaultAppSettings: api.defaultSettings,
   getAppSettings: api.getAppSettings,
   updateAppSettings: api.updateAppSettings,
@@ -31,6 +33,12 @@ vi.mock("../lib/tauri", () => ({
 
 describe("设置页", () => {
   beforeEach(() => {
+    api.appInfo.mockResolvedValue({
+      name: "柯基盒",
+      version: "0.1.0",
+      platform: "macos",
+      logPath: "/tmp/corgibox.log",
+    });
     api.getAppSettings.mockResolvedValue(api.defaultSettings);
     api.updateAppSettings.mockImplementation(async (settings) => settings);
   });
@@ -77,5 +85,11 @@ describe("设置页", () => {
         }),
       );
     });
+  });
+
+  it("显示当前应用版本", async () => {
+    render(<SettingsView />);
+
+    expect(await screen.findByText("v0.1.0")).toBeInTheDocument();
   });
 });

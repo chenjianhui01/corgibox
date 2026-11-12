@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { BrandLogo } from "./components/BrandLogo";
+import { appInfo } from "./lib/tauri";
 import { ActivityView } from "./pages/ActivityView";
 import { LogsView } from "./pages/LogsView";
 import { SettingsView } from "./pages/SettingsView";
@@ -43,6 +44,23 @@ const titles: Record<View, string> = {
 
 export default function App() {
   const [view, setView] = useState<View>("activity");
+  const [version, setVersion] = useState("");
+
+  useEffect(() => {
+    let disposed = false;
+    void appInfo()
+      .then((info) => {
+        if (!disposed) {
+          setVersion(info.version);
+        }
+      })
+      .catch(() => {
+        // Browser preview does not expose the native version command.
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -102,7 +120,7 @@ export default function App() {
         <div className="sidebar-footer">
           <span className="status-dot" />
           <span>本机运行</span>
-          <small>v0.1.0</small>
+          {version && <small>v{version}</small>}
         </div>
       </aside>
 

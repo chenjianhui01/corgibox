@@ -25,6 +25,13 @@ struct DisplayCapture {
     let logicalSize: CGSize
 }
 
+struct DisplayCapturePlan {
+    let displayId: CGDirectDisplayID
+    let filter: SCContentFilter
+    let configuration: SCStreamConfiguration
+    let logicalSize: CGSize
+}
+
 enum CaptureFailure: LocalizedError {
     case screen(String)
     case image(String)
@@ -88,7 +95,12 @@ func captureDisplays(request: CaptureRequest) async throws -> [DisplayCapture] {
     let excluded = content.applications.filter {
         $0.bundleIdentifier == request.excludeBundleId
     }
-    var result: [DisplayCapture] = []
+    let displayOrder = Dictionary(
+        uniqueKeysWithValues: content.displays.enumerated().map {
+            ($0.element.displayID, $0.offset)
+        }
+    )
+    var plans: [DisplayCapturePlan] = []
     for display in content.displays {
         guard let screen = matchingScreen(for: display.displayID) else {
             continue
@@ -106,27 +118,49 @@ func captureDisplays(request: CaptureRequest) async throws -> [DisplayCapture] {
         configuration.capturesAudio = false
         configuration.scalesToFit = false
         configuration.captureResolution = .best
+        plans.append(
+            DisplayCapturePlan(
+                displayId: display.displayID,
+                filter: filter,
+                configuration: configuration,
+                logicalSize: screen.frame.size
+            )
+        )
+    }
 
-        do {
-            let image = try await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: configuration
-            )
-            result.append(
-                DisplayCapture(
-                    displayId: display.displayID,
-                    image: image,
-                    logicalSize: screen.frame.size
-                )
-            )
-        } catch {
-            throw CaptureFailure.screen(error.localizedDescription)
+    // Keep multi-display startup close to the slowest display instead of the sum.
+    let captures = try await withThrowingTaskGroup(of: DisplayCapture.self) { group in
+        for plan in plans {
+            group.addTask {
+                do {
+                    let image = try await SCScreenshotManager.captureImage(
+                        contentFilter: plan.filter,
+                        configuration: plan.configuration
+                    )
+                    return DisplayCapture(
+                        displayId: plan.displayId,
+                        image: image,
+                        logicalSize: plan.logicalSize
+                    )
+                } catch {
+                    throw CaptureFailure.screen(error.localizedDescription)
+                }
+            }
+        }
+
+        var result: [DisplayCapture] = []
+        for try await capture in group {
+            result.append(capture)
+        }
+        return result.sorted {
+            (displayOrder[$0.displayId] ?? Int.max) <
+                (displayOrder[$1.displayId] ?? Int.max)
         }
     }
-    guard !result.isEmpty else {
+    guard !captures.isEmpty else {
         throw CaptureFailure.screen("没有找到可截图的显示器")
     }
-    return result
+    return captures
 }
 
 final class SelectionWindow: NSPanel {

@@ -1170,6 +1170,28 @@ select:focus-visible {
   font-size: 10px;
 }
 
+.version-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.version-current {
+  display: grid;
+  gap: 3px;
+}
+
+.version-current span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.version-current strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
 .settings-actions {
   display: flex;
   align-items: center;
@@ -1336,7 +1358,8 @@ html.quick-window body {
   border-bottom: 0;
 }
 
-.quick-history-item:hover {
+.quick-history-item:hover,
+.quick-history-item.keyboard-active {
   background: var(--surface-muted);
 }
 

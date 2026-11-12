@@ -39,6 +39,7 @@ export interface ActivityRecord {
   height: number | null;
   text: string | null;
   path: string | null;
+  previewPath: string | null;
   previewDataUrl: string | null;
   sourceAppName: string | null;
   sourceAppBundleId: string | null;

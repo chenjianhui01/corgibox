@@ -518,12 +518,13 @@ pub async fn ocr_recognize_capture(
     database: State<'_, Database>,
     service: State<'_, OcrService>,
     capture_id: String,
+    image_path: Option<String>,
     image_data_url: Option<String>,
     options: Option<OcrOptions>,
     force: Option<bool>,
 ) -> Result<OcrResultPayload, String> {
     let capture = database.get_capture_image(&capture_id)?;
-    if !force.unwrap_or(false) && image_data_url.is_none() {
+    if !force.unwrap_or(false) && image_path.is_none() && image_data_url.is_none() {
         if let Some(document) = database.latest_ocr_document_for_capture(&capture_id)? {
             let payload = build_payload(
                 &document,
@@ -536,7 +537,9 @@ pub async fn ocr_recognize_capture(
         }
     }
 
-    let input_path = if let Some(data_url) = image_data_url {
+    let input_path = if let Some(path) = image_path {
+        PathBuf::from(path)
+    } else if let Some(data_url) = image_data_url {
         save_canvas_input(&app, &capture_id, &data_url)?
     } else {
         PathBuf::from(&capture.path)

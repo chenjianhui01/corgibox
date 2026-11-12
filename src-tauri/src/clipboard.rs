@@ -76,11 +76,20 @@ pub fn start_monitor(
                 }
             };
             let mut last_hash = String::new();
+            let mut last_change_count: Option<i64> = None;
 
             loop {
                 if paused.load(Ordering::Relaxed) {
                     sleep_for_interval(&interval);
                     continue;
+                }
+
+                if let Some(change_count) = clipboard_change_count() {
+                    if last_change_count == Some(change_count) {
+                        sleep_for_interval(&interval);
+                        continue;
+                    }
+                    last_change_count = Some(change_count);
                 }
 
                 if let Ok(text) = clipboard.get_text() {
@@ -161,10 +170,11 @@ pub fn start_monitor(
                         };
                         let dynamic = image::DynamicImage::ImageRgba8(buffer);
                         match database.save_clipboard_image(&id, &dynamic) {
-                            Ok(path) => {
+                            Ok(saved) => {
                                 let item = database.insert_clipboard_image(NewClipboardImage {
                                     id,
-                                    path,
+                                    path: saved.path,
+                                    preview_path: Some(saved.preview_path),
                                     width: image.width as u32,
                                     height: image.height as u32,
                                     content_hash: hash,
@@ -208,6 +218,18 @@ pub fn start_monitor(
 fn sleep_for_interval(interval_ms: &AtomicU64) {
     let millis = interval_ms.load(Ordering::Relaxed).clamp(500, 1_000);
     thread::sleep(Duration::from_millis(millis));
+}
+
+#[cfg(target_os = "macos")]
+fn clipboard_change_count() -> Option<i64> {
+    use objc2_app_kit::NSPasteboard;
+
+    Some(NSPasteboard::generalPasteboard().changeCount() as i64)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_change_count() -> Option<i64> {
+    None
 }
 
 fn consume_suppressed(suppressed: &Mutex<Option<String>>, current_hash: &str) -> bool {

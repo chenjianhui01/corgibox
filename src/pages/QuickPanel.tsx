@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { BrandLogo } from "../components/BrandLogo";
 import { Toast, type ToastTone } from "../components/Toast";
@@ -48,6 +48,9 @@ const captureActions: Array<{
 function previewSource(item: ActivityRecord): string {
   if (item.previewDataUrl) {
     return item.previewDataUrl;
+  }
+  if (item.previewPath && isTauri()) {
+    return convertFileSrc(item.previewPath);
   }
   if (item.path && isTauri()) {
     return convertFileSrc(item.path);
@@ -86,32 +89,75 @@ export function QuickPanel() {
   const [busy, setBusy] = useState(false);
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [clipboardPaused, setClipboardPausedState] = useState(false);
   const [permissionDenied, setPermissionDenied] = useState(false);
+  const queryRef = useRef("");
+  const requestSequence = useRef(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const loadActivities = async () => {
-    if (!isTauri()) {
+  const loadActivities = useCallback(async (requestedQuery = queryRef.current) => {
+    if (!isTauri() || document.hidden) {
+      setLoading(false);
       return;
     }
+    const requestId = ++requestSequence.current;
     try {
-      setActivities(await listActivities({ query: query.trim() || undefined, limit: 8 }));
+      const items = await listActivities({
+        query: requestedQuery.trim() || undefined,
+        limit: 8,
+      });
+      if (requestId === requestSequence.current) {
+        setActivities(items);
+      }
     } catch (error) {
-      setStatus(`读取历史失败：${String(error)}`);
+      if (requestId === requestSequence.current) {
+        setStatus(`读取历史失败：${String(error)}`);
+      }
+    } finally {
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadActivities();
-  }, [query]);
+    queryRef.current = query;
+    const timeout = window.setTimeout(() => {
+      void loadActivities(query);
+    }, 180);
+    return () => window.clearTimeout(timeout);
+  }, [loadActivities, query]);
+
+  useEffect(() => {
+    setActiveIndex(activities.length > 0 ? 0 : -1);
+  }, [activities]);
+
+  useEffect(() => {
+    const focusSearch = () => {
+      if (!document.hidden) {
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+      }
+    };
+    focusSearch();
+    window.addEventListener("focus", focusSearch);
+    return () => window.removeEventListener("focus", focusSearch);
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) {
       return;
     }
     let unlisten: Array<() => void> = [];
+    let disposed = false;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const refresh = () => void loadActivities();
-      unlisten = await Promise.all([
+      const refresh = () => {
+        if (!document.hidden) {
+          void loadActivities();
+        }
+      };
+      const listeners = await Promise.all([
         listen("capture-completed", refresh),
         listen("clipboard-updated", refresh),
         listen<string>("capture-failed", (event) => {
@@ -119,9 +165,26 @@ export function QuickPanel() {
           setStatus(`截图失败：${event.payload}`);
         }),
       ]);
+      if (disposed) {
+        listeners.forEach((dispose) => dispose());
+      } else {
+        unlisten = listeners;
+      }
     });
-    return () => unlisten.forEach((dispose) => dispose());
-  }, []);
+    const refreshWhenVisible = () => {
+      if (!document.hidden) {
+        void loadActivities();
+      }
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("focus", refreshWhenVisible);
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.removeEventListener("focus", refreshWhenVisible);
+      unlisten.forEach((dispose) => dispose());
+    };
+  }, [loadActivities]);
 
   useEffect(() => {
     if (!status) {
@@ -157,7 +220,6 @@ export function QuickPanel() {
             ? "截图已保存，但复制失败"
             : "截图已保存",
       );
-      await loadActivities();
     } catch (error) {
       const message = String(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
@@ -208,6 +270,14 @@ export function QuickPanel() {
     }
   };
 
+  const activateActivity = (item: ActivityRecord) => {
+    if (item.kind === "capture") {
+      void openCaptureEditor(item.id);
+    } else {
+      void copyActivity(item.id);
+    }
+  };
+
   return (
     <main className="quick-panel">
       <header className="quick-header" data-tauri-drag-region>
@@ -253,27 +323,62 @@ export function QuickPanel() {
         <Search size={16} />
         <span className="sr-only">搜索历史</span>
         <input
+          ref={searchInputRef}
           type="search"
+          autoFocus
           aria-label="搜索历史"
           placeholder="搜索标题、来源或文字"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            queryRef.current = event.target.value;
+            setQuery(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              void closePanel();
+              return;
+            }
+            if (event.key === "ArrowDown" && activities.length > 0) {
+              event.preventDefault();
+              setActiveIndex((current) =>
+                current < 0 ? 0 : Math.min(activities.length - 1, current + 1),
+              );
+              return;
+            }
+            if (event.key === "ArrowUp" && activities.length > 0) {
+              event.preventDefault();
+              setActiveIndex((current) =>
+                current <= 0 ? activities.length - 1 : current - 1,
+              );
+              return;
+            }
+            if (event.key === "Enter" && activeIndex >= 0) {
+              const item = activities[activeIndex];
+              if (item) {
+                event.preventDefault();
+                activateActivity(item);
+              }
+            }
+          }}
         />
       </label>
 
-      {activities.length > 0 ? (
+      {loading ? (
+        <section className="quick-empty" aria-live="polite">
+          <strong>正在读取历史</strong>
+          <span>马上就好。</span>
+        </section>
+      ) : activities.length > 0 ? (
         <section className="quick-history" aria-label="最近历史">
           {activities.map((item) => (
             <button
               key={item.id}
-              className="quick-history-item"
-              onClick={() => {
-                if (item.kind === "capture") {
-                  void openCaptureEditor(item.id);
-                } else {
-                  void copyActivity(item.id);
-                }
-              }}
+              className={`quick-history-item ${
+                activities[activeIndex]?.id === item.id ? "keyboard-active" : ""
+              }`}
+              onClick={() => activateActivity(item)}
+              onMouseEnter={() => setActiveIndex(activities.indexOf(item))}
             >
               <span
                 className="quick-history-source"

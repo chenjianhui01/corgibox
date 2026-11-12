@@ -1,4 +1,5 @@
 import {
+  BadgeCheck,
   Check,
   Clipboard,
   Keyboard,
@@ -9,6 +10,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Toast } from "../components/Toast";
 import {
+  appInfo,
   defaultAppSettings,
   getAppSettings,
   updateAppSettings,
@@ -142,6 +144,7 @@ export function SettingsView() {
   const [persisted, setPersisted] = useState<AppSettings | null>(null);
   const [recording, setRecording] = useState<ShortcutKey | null>(null);
   const [saving, setSaving] = useState(false);
+  const [currentVersion, setCurrentVersion] = useState("");
   const [status, setStatus] = useState<{
     message: string;
     error: boolean;
@@ -151,6 +154,24 @@ export function SettingsView() {
     () => settings !== null && !sameSettings(settings, persisted),
     [persisted, settings],
   );
+
+  useEffect(() => {
+    let disposed = false;
+    void appInfo()
+      .then((info) => {
+        if (!disposed) {
+          setCurrentVersion(info.version);
+        }
+      })
+      .catch(() => {
+        if (!disposed) {
+          setCurrentVersion("未知");
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -401,6 +422,29 @@ export function SettingsView() {
               普通按键必须搭配 Control、Alt、Shift 或 Command；F1-F24
               可以单独使用。
             </p>
+          </section>
+
+          <section
+            className="settings-section"
+            aria-labelledby="version-settings"
+          >
+            <div className="settings-section-heading">
+              <span className="settings-section-icon">
+                <BadgeCheck size={18} />
+              </span>
+              <div>
+                <h2 id="version-settings">应用版本</h2>
+                <p>当前运行的 CorgiBox 构建版本。</p>
+              </div>
+            </div>
+            <div className="version-summary">
+              <div className="version-current">
+                <span>当前版本</span>
+                <strong>
+                  {currentVersion ? `v${currentVersion}` : "正在读取…"}
+                </strong>
+              </div>
+            </div>
           </section>
 
           <footer className="settings-actions">

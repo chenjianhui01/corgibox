@@ -19,9 +19,9 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { Toast } from "../components/Toast";
@@ -154,6 +154,9 @@ function previewSource(item: ActivityRecord): string {
   if (item.previewDataUrl) {
     return item.previewDataUrl;
   }
+  if (item.previewPath && isTauri()) {
+    return convertFileSrc(item.previewPath);
+  }
   if (item.path && isTauri()) {
     return convertFileSrc(item.path);
   }
@@ -195,12 +198,19 @@ export function ActivityView({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [total, setTotal] = useState(0);
-  const deferredQuery = useDeferredValue(query);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const requestSequence = useRef(0);
   const dateRange = useMemo(
     () => buildDateRange(timeRange, customStart, customEnd),
     [customEnd, customStart, timeRange],
   );
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedQuery(query), 180);
+    return () => window.clearTimeout(timeout);
+  }, [query]);
 
   useEffect(() => {
     if (!status) {
@@ -221,22 +231,28 @@ export function ActivityView({
   const effectiveFavorites = favoritesOnly || quickFilter === "favorites";
 
   const loadActivities = useCallback(async () => {
+    const requestId = ++requestSequence.current;
     if (dateRange.invalid) {
       setActivities([]);
       setTotal(0);
+      setLoading(false);
       setStatus("开始日期不能晚于结束日期");
       return;
     }
+    setLoading(true);
     try {
       const result = await listActivityPage({
         kind: effectiveKind,
         favoriteOnly: effectiveFavorites,
-        query: deferredQuery.trim() || undefined,
+        query: debouncedQuery.trim() || undefined,
         limit: pageSize,
         offset: (page - 1) * pageSize,
         startAt: dateRange.startAt,
         endAt: dateRange.endAt,
       });
+      if (requestId !== requestSequence.current) {
+        return;
+      }
       setTotal(result.total);
       if (result.items.length === 0 && page > 1) {
         if (result.total === 0) {
@@ -248,13 +264,19 @@ export function ActivityView({
       }
       setActivities(result.items);
     } catch (error) {
-      setStatus(`读取历史失败：${String(error)}`);
+      if (requestId === requestSequence.current) {
+        setStatus(`读取历史失败：${String(error)}`);
+      }
+    } finally {
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+      }
     }
   }, [
+    debouncedQuery,
     dateRange.endAt,
     dateRange.invalid,
     dateRange.startAt,
-    deferredQuery,
     effectiveFavorites,
     effectiveKind,
     page,
@@ -332,9 +354,6 @@ export function ActivityView({
             ? "截图已保存，但复制到剪贴板失败"
             : "截图已保存",
       );
-      if (!document.hidden) {
-        await loadActivities();
-      }
     } catch (error) {
       const message = String(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
@@ -567,9 +586,15 @@ export function ActivityView({
           <span>
             共 {total} 条
             {activities.length > 0 && ` · 当前显示 ${activities.length} 条`}
+            {loading && " · 正在更新"}
           </span>
         </div>
-        {activities.length === 0 ? (
+        {loading && activities.length === 0 ? (
+          <div className="empty-state compact" aria-live="polite">
+            <h2>正在读取历史</h2>
+            <p>请稍候。</p>
+          </div>
+        ) : activities.length === 0 ? (
           <div className="empty-state compact">
             <div className="empty-illustration">
               <Crop size={28} />

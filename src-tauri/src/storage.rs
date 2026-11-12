@@ -1,13 +1,19 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const PREVIEW_MAX_WIDTH: u32 = 320;
+const PREVIEW_MAX_HEIGHT: u32 = 240;
 
 #[derive(Clone)]
 pub struct Database {
     connection: Arc<Mutex<Connection>>,
+    read_connection: Arc<Mutex<Connection>>,
     assets_dir: PathBuf,
 }
 
@@ -53,6 +59,7 @@ pub struct NewClipboardText {
 pub struct NewClipboardImage {
     pub id: String,
     pub path: String,
+    pub preview_path: Option<String>,
     pub width: u32,
     pub height: u32,
     pub content_hash: String,
@@ -76,6 +83,7 @@ pub struct ActivityRecord {
     pub height: Option<u32>,
     pub text: Option<String>,
     pub path: Option<String>,
+    pub preview_path: Option<String>,
     pub preview_data_url: Option<String>,
     pub source_app_name: Option<String>,
     pub source_app_bundle_id: Option<String>,
@@ -97,6 +105,12 @@ pub struct CaptureImage {
     pub width: u32,
     pub height: u32,
     pub data_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedClipboardImage {
+    pub path: String,
+    pub preview_path: String,
 }
 
 #[derive(Debug, Clone)]
@@ -141,23 +155,41 @@ impl OcrDocument {
 impl Database {
     pub fn open(app_data_dir: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
-        let connection =
-            Connection::open(app_data_dir.join("history.db")).map_err(|error| error.to_string())?;
-        let db = Self {
-            connection: Arc::new(Mutex::new(connection)),
+        let database_path = app_data_dir.join("history.db");
+        let connection = Connection::open(&database_path).map_err(|error| error.to_string())?;
+        let connection = Arc::new(Mutex::new(connection));
+        let initializer = Self {
+            connection: connection.clone(),
+            read_connection: connection.clone(),
             assets_dir: app_data_dir.join("assets"),
         };
-        db.initialize()?;
-        Ok(db)
+        initializer.initialize()?;
+
+        let read_connection = Connection::open_with_flags(
+            database_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|error| error.to_string())?;
+        read_connection
+            .busy_timeout(Duration::from_secs(2))
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            connection,
+            read_connection: Arc::new(Mutex::new(read_connection)),
+            assets_dir: app_data_dir.join("assets"),
+        })
     }
 
     #[cfg(test)]
     pub fn open_in_memory(assets_dir: PathBuf) -> Result<Self, String> {
+        let assets_dir = assets_dir.join("assets");
         fs::create_dir_all(&assets_dir).map_err(|error| error.to_string())?;
+        let connection = Arc::new(Mutex::new(
+            Connection::open_in_memory().map_err(|error| error.to_string())?,
+        ));
         let db = Self {
-            connection: Arc::new(Mutex::new(
-                Connection::open_in_memory().map_err(|error| error.to_string())?,
-            )),
+            connection: connection.clone(),
+            read_connection: connection,
             assets_dir,
         };
         db.initialize()?;
@@ -171,6 +203,7 @@ impl Database {
                 "
                 PRAGMA foreign_keys = ON;
                 PRAGMA journal_mode = WAL;
+                PRAGMA busy_timeout = 2000;
                 CREATE TABLE IF NOT EXISTS activities (
                     id TEXT PRIMARY KEY,
                     kind TEXT NOT NULL,
@@ -187,6 +220,7 @@ impl Database {
                     activity_id TEXT PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
                     path TEXT NOT NULL,
                     annotated_path TEXT,
+                    preview_path TEXT,
                     mode TEXT NOT NULL,
                     width INTEGER NOT NULL,
                     height INTEGER NOT NULL,
@@ -197,6 +231,7 @@ impl Database {
                     content_type TEXT NOT NULL,
                     text_content TEXT,
                     path TEXT,
+                    preview_path TEXT,
                     width INTEGER,
                     height INTEGER,
                     content_hash TEXT NOT NULL UNIQUE
@@ -220,14 +255,58 @@ impl Database {
                     ON activities(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_activities_kind
                     ON activities(kind);
+                CREATE INDEX IF NOT EXISTS idx_activities_pinned_created
+                    ON activities(pinned DESC, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_activities_kind_pinned_created
+                    ON activities(kind, pinned DESC, created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_ocr_documents_capture
                     ON ocr_documents(capture_id, created_at DESC);
+                CREATE VIRTUAL TABLE IF NOT EXISTS activities_fts USING fts5(
+                    title,
+                    search_text,
+                    content='activities',
+                    content_rowid='rowid',
+                    tokenize='unicode61'
+                );
+                CREATE TRIGGER IF NOT EXISTS activities_fts_insert
+                AFTER INSERT ON activities BEGIN
+                    INSERT INTO activities_fts(rowid, title, search_text)
+                    VALUES (new.rowid, new.title, new.search_text);
+                END;
+                CREATE TRIGGER IF NOT EXISTS activities_fts_delete
+                AFTER DELETE ON activities BEGIN
+                    INSERT INTO activities_fts(activities_fts, rowid, title, search_text)
+                    VALUES ('delete', old.rowid, old.title, old.search_text);
+                END;
+                CREATE TRIGGER IF NOT EXISTS activities_fts_update
+                AFTER UPDATE OF title, search_text ON activities BEGIN
+                    INSERT INTO activities_fts(activities_fts, rowid, title, search_text)
+                    VALUES ('delete', old.rowid, old.title, old.search_text);
+                    INSERT INTO activities_fts(rowid, title, search_text)
+                    VALUES (new.rowid, new.title, new.search_text);
+                END;
                 ",
             )
             .map_err(|error| error.to_string())?;
         ensure_column(&connection, "activities", "source_app_name", "TEXT")?;
         ensure_column(&connection, "activities", "source_app_bundle_id", "TEXT")?;
         ensure_column(&connection, "activities", "source_app_icon_path", "TEXT")?;
+        ensure_column(&connection, "capture_details", "preview_path", "TEXT")?;
+        ensure_column(&connection, "clipboard_details", "preview_path", "TEXT")?;
+        let schema_version = connection
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+            .map_err(|error| error.to_string())?;
+        if schema_version < 1 {
+            connection
+                .execute(
+                    "INSERT INTO activities_fts(activities_fts) VALUES('rebuild')",
+                    [],
+                )
+                .map_err(|error| error.to_string())?;
+            connection
+                .execute_batch("PRAGMA user_version = 1;")
+                .map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 
@@ -381,11 +460,12 @@ impl Database {
             transaction
                 .execute(
                     "INSERT INTO clipboard_details
-                     (activity_id, content_type, path, width, height, content_hash)
-                     VALUES (?1, 'image', ?2, ?3, ?4, ?5)",
+                     (activity_id, content_type, path, preview_path, width, height, content_hash)
+                     VALUES (?1, 'image', ?2, ?3, ?4, ?5, ?6)",
                     params![
                         item.id,
                         item.path,
+                        item.preview_path,
                         item.width,
                         item.height,
                         item.content_hash
@@ -398,7 +478,7 @@ impl Database {
     }
 
     pub fn list_activities(&self, query: ActivityQuery) -> Result<Vec<ActivityRecord>, String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.read_connection.lock().unwrap();
         let mut statement = connection
             .prepare(
                 "
@@ -410,6 +490,7 @@ impl Database {
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
                         ELSE COALESCE(c.path, b.path)
                     END,
+                    COALESCE(c.preview_path, b.preview_path),
                     a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
                 FROM activities a
                 LEFT JOIN capture_details c ON c.activity_id = a.id
@@ -418,8 +499,11 @@ impl Database {
                   AND (?2 = 0 OR a.favorite = 1)
                   AND (
                     ?3 = ''
-                    OR a.title LIKE '%' || ?3 || '%'
-                    OR a.search_text LIKE '%' || ?3 || '%'
+                    OR a.rowid IN (
+                        SELECT rowid
+                        FROM activities_fts
+                        WHERE activities_fts MATCH ?8
+                    )
                   )
                   AND (?5 IS NULL OR a.created_at >= ?5)
                   AND (?6 IS NULL OR a.created_at < ?6)
@@ -439,6 +523,7 @@ impl Database {
             end_at,
         } = query;
         let keyword = query.unwrap_or_default();
+        let fts_query = build_fts_query(&keyword);
         let limit = limit.unwrap_or(100).clamp(1, 500) as i64;
         let offset = offset.unwrap_or_default() as i64;
         let rows = statement
@@ -450,7 +535,8 @@ impl Database {
                     limit,
                     start_at,
                     end_at,
-                    offset
+                    offset,
+                    fts_query
                 ],
                 activity_from_row,
             )
@@ -467,7 +553,7 @@ impl Database {
     }
 
     fn count_activities(&self, query: ActivityQuery) -> Result<usize, String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.read_connection.lock().unwrap();
         let ActivityQuery {
             kind,
             favorite_only,
@@ -477,6 +563,7 @@ impl Database {
             ..
         } = query;
         let keyword = query.unwrap_or_default();
+        let fts_query = build_fts_query(&keyword);
         connection
             .query_row(
                 "
@@ -486,13 +573,23 @@ impl Database {
                   AND (?2 = 0 OR a.favorite = 1)
                   AND (
                     ?3 = ''
-                    OR a.title LIKE '%' || ?3 || '%'
-                    OR a.search_text LIKE '%' || ?3 || '%'
+                    OR a.rowid IN (
+                        SELECT rowid
+                        FROM activities_fts
+                        WHERE activities_fts MATCH ?6
+                    )
                   )
                   AND (?4 IS NULL OR a.created_at >= ?4)
                   AND (?5 IS NULL OR a.created_at < ?5)
                 ",
-                params![kind, favorite_only as i64, keyword, start_at, end_at],
+                params![
+                    kind,
+                    favorite_only as i64,
+                    keyword,
+                    start_at,
+                    end_at,
+                    fts_query
+                ],
                 |row| row.get::<_, i64>(0),
             )
             .map(|count| count.max(0) as usize)
@@ -500,7 +597,7 @@ impl Database {
     }
 
     pub fn get_activity(&self, id: &str) -> Result<ActivityRecord, String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.read_connection.lock().unwrap();
         connection
             .query_row(
                 "
@@ -512,6 +609,7 @@ impl Database {
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
                         ELSE COALESCE(c.path, b.path)
                     END,
+                    COALESCE(c.preview_path, b.preview_path),
                     a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
                 FROM activities a
                 LEFT JOIN capture_details c ON c.activity_id = a.id
@@ -527,7 +625,7 @@ impl Database {
     }
 
     pub fn get_capture_image(&self, id: &str) -> Result<CaptureImage, String> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.read_connection.lock().unwrap();
         let row = connection
             .query_row(
                 "
@@ -561,6 +659,37 @@ impl Database {
             height: row.3,
             data_url: format!("data:image/png;base64,{}", STANDARD.encode(bytes)),
         })
+    }
+
+    pub fn save_capture_preview(
+        &self,
+        id: &str,
+        image: &image::DynamicImage,
+    ) -> Result<String, String> {
+        let preview_path = self.save_preview_image(id, image)?;
+        let connection = self.connection.lock().unwrap();
+        let updated = connection
+            .execute(
+                "UPDATE capture_details SET preview_path = ?1 WHERE activity_id = ?2",
+                params![preview_path, id],
+            )
+            .map_err(|error| error.to_string())?;
+        if updated == 0 {
+            let _ = fs::remove_file(&preview_path);
+            return Err(format!("截图记录不存在：{id}"));
+        }
+        Ok(preview_path)
+    }
+
+    fn save_preview_image(&self, id: &str, image: &image::DynamicImage) -> Result<String, String> {
+        let directory = self.assets_dir.join("previews");
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        let path = directory.join(format!("{}.png", safe_file_stem(id)));
+        image
+            .thumbnail(PREVIEW_MAX_WIDTH, PREVIEW_MAX_HEIGHT)
+            .save(&path)
+            .map_err(|error| format!("无法生成缩略图：{error}"))?;
+        Ok(path.display().to_string())
     }
 
     pub fn insert_ocr_document(&self, document: NewOcrDocument) -> Result<OcrDocument, String> {
@@ -662,21 +791,20 @@ impl Database {
         &self,
         id: &str,
         image: &image::DynamicImage,
-    ) -> Result<String, String> {
+    ) -> Result<SavedClipboardImage, String> {
         let directory = self.assets_dir.join("clipboard");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let path = directory.join(format!("{id}.png"));
         image.save(&path).map_err(|error| error.to_string())?;
-        Ok(path.display().to_string())
+        let preview_path = self.save_preview_image(id, image)?;
+        Ok(SavedClipboardImage {
+            path: path.display().to_string(),
+            preview_path,
+        })
     }
 
-    pub fn save_annotation(&self, id: &str, data_url: &str) -> Result<CaptureImage, String> {
-        let encoded = data_url
-            .strip_prefix("data:image/png;base64,")
-            .ok_or_else(|| "标注图片格式无效".to_string())?;
-        let bytes = STANDARD
-            .decode(encoded)
-            .map_err(|error| format!("无法解析标注图片：{error}"))?;
+    pub fn save_annotation_bytes(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+        let preview_image = image::load_from_memory(bytes).ok();
         let annotations_dir = self.assets_dir.join("annotations");
         fs::create_dir_all(&annotations_dir).map_err(|error| error.to_string())?;
         let path = annotations_dir.join(format!("{id}-annotated.png"));
@@ -690,7 +818,10 @@ impl Database {
             )
             .map_err(|error| error.to_string())?;
         drop(connection);
-        self.get_capture_image(id)
+        if let Some(preview_image) = preview_image {
+            let _ = self.save_capture_preview(id, &preview_image);
+        }
+        Ok(())
     }
 
     pub fn toggle_favorite(&self, id: &str) -> Result<bool, String> {
@@ -723,11 +854,184 @@ impl Database {
     }
 
     pub fn delete_activity(&self, id: &str) -> Result<(), String> {
-        let connection = self.connection.lock().unwrap();
-        connection
-            .execute("DELETE FROM activities WHERE id = ?1", params![id])
-            .map_err(|error| error.to_string())?;
+        let files = {
+            let connection = self.connection.lock().unwrap();
+            let mut files = Vec::new();
+            let mut statement = connection
+                .prepare(
+                    "SELECT path, annotated_path, preview_path
+                     FROM capture_details
+                     WHERE activity_id = ?1",
+                )
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map(params![id], |row| {
+                    Ok((
+                        Some(row.get::<_, String>(0)?),
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (path, annotated_path, preview_path) =
+                    row.map_err(|error| error.to_string())?;
+                files.extend(path.into_iter().chain(annotated_path).chain(preview_path));
+            }
+            drop(statement);
+
+            let mut statement = connection
+                .prepare(
+                    "SELECT path, preview_path
+                     FROM clipboard_details
+                     WHERE activity_id = ?1",
+                )
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map(params![id], |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
+                })
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (path, preview_path) = row.map_err(|error| error.to_string())?;
+                files.extend(path.into_iter().chain(preview_path));
+            }
+            drop(statement);
+
+            let deleted = connection
+                .execute("DELETE FROM activities WHERE id = ?1", params![id])
+                .map_err(|error| error.to_string())?;
+            if deleted == 0 {
+                return Err(format!("活动不存在：{id}"));
+            }
+            files
+        };
+
+        for path in files {
+            remove_file_if_exists(Path::new(&path));
+        }
         Ok(())
+    }
+
+    pub fn backfill_missing_previews(&self, limit: usize) -> Result<usize, String> {
+        let records = {
+            let connection = self.connection.lock().unwrap();
+            let mut statement = connection
+                .prepare(
+                    "SELECT
+                        a.id,
+                        a.kind,
+                        CASE
+                            WHEN a.kind = 'capture' AND c.annotated_path IS NOT NULL
+                                THEN c.annotated_path
+                            ELSE COALESCE(c.path, b.path)
+                        END AS source_path
+                     FROM activities a
+                     LEFT JOIN capture_details c ON c.activity_id = a.id
+                     LEFT JOIN clipboard_details b ON b.activity_id = a.id
+                     WHERE COALESCE(c.path, b.path) IS NOT NULL
+                       AND (
+                         (a.kind = 'capture' AND c.preview_path IS NULL)
+                         OR
+                         (a.kind = 'clipboard' AND b.preview_path IS NULL)
+                       )
+                     ORDER BY a.created_at DESC
+                     LIMIT ?1",
+                )
+                .map_err(|error| error.to_string())?;
+            let rows = statement
+                .query_map(params![limit.max(1) as i64], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(|error| error.to_string())?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|error| error.to_string())?
+        };
+
+        let mut generated = 0;
+        for (id, kind, source_path) in records {
+            let Ok(image) = image::open(&source_path) else {
+                continue;
+            };
+            let Ok(preview_path) = self.save_preview_image(&id, &image) else {
+                continue;
+            };
+            let table = if kind == "capture" {
+                "capture_details"
+            } else {
+                "clipboard_details"
+            };
+            let connection = self.connection.lock().unwrap();
+            let updated = connection
+                .execute(
+                    &format!("UPDATE {table} SET preview_path = ?1 WHERE activity_id = ?2"),
+                    params![preview_path, id],
+                )
+                .map_err(|error| error.to_string())?;
+            if updated > 0 {
+                generated += 1;
+            }
+        }
+        Ok(generated)
+    }
+
+    pub fn cleanup_startup_files(&self) -> Result<usize, String> {
+        let referenced = self.referenced_files()?;
+        let app_data_dir = self
+            .assets_dir
+            .parent()
+            .ok_or_else(|| "应用数据目录无效".to_string())?;
+        let mut removed = 0;
+        for directory in [
+            app_data_dir.join("captures"),
+            self.assets_dir.join("clipboard"),
+            self.assets_dir.join("annotations"),
+            self.assets_dir.join("previews"),
+            app_data_dir.join("ocr").join("inputs"),
+            app_data_dir.join("editor").join("snapshots"),
+            app_data_dir.join("pins"),
+        ] {
+            removed += remove_orphaned_files(&directory, &referenced);
+        }
+        removed += remove_directory_contents(&app_data_dir.join("frozen"));
+        Ok(removed)
+    }
+
+    fn referenced_files(&self) -> Result<HashSet<PathBuf>, String> {
+        let connection = self.connection.lock().unwrap();
+        let mut referenced = HashSet::new();
+        let mut statement = connection
+            .prepare(
+                "SELECT path, annotated_path, preview_path
+                 FROM capture_details
+                 UNION ALL
+                 SELECT path, NULL, preview_path
+                 FROM clipboard_details",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?;
+        for row in rows {
+            let (path, annotated_path, preview_path) = row.map_err(|error| error.to_string())?;
+            for path in [path, annotated_path, preview_path].into_iter().flatten() {
+                referenced.insert(PathBuf::from(path));
+            }
+        }
+        Ok(referenced)
     }
 
     pub fn copy_content_to_clipboard(&self, id: &str) -> Result<Option<String>, String> {
@@ -771,6 +1075,72 @@ impl Database {
     }
 }
 
+fn build_fts_query(input: &str) -> String {
+    input
+        .split_whitespace()
+        .filter(|term| !term.is_empty())
+        .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+fn safe_file_stem(value: &str) -> String {
+    let stem = value
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    if stem.is_empty() {
+        "preview".to_string()
+    } else {
+        stem
+    }
+}
+
+fn remove_file_if_exists(path: &Path) {
+    if path.is_file() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn remove_orphaned_files(directory: &Path, referenced: &HashSet<PathBuf>) -> usize {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && !referenced.contains(&path) && fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+fn remove_directory_contents(directory: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let result = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if result.is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
     Ok(ActivityRecord {
         id: row.get(0)?,
@@ -784,10 +1154,11 @@ fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
         height: row.get(8)?,
         text: row.get(9)?,
         path: row.get(10)?,
+        preview_path: row.get(11)?,
         preview_data_url: None,
-        source_app_name: row.get(11)?,
-        source_app_bundle_id: row.get(12)?,
-        source_app_icon_path: row.get(13)?,
+        source_app_name: row.get(12)?,
+        source_app_bundle_id: row.get(13)?,
+        source_app_icon_path: row.get(14)?,
     })
 }
 
@@ -866,7 +1237,7 @@ mod tests {
 
         db.insert_capture(NewCapture {
             id: "capture-1".into(),
-            path,
+            path: path.clone(),
             mode: "region".into(),
             width: 4,
             height: 3,
@@ -891,6 +1262,137 @@ mod tests {
         let activity = db.get_activity("capture-1").unwrap();
         assert_eq!(activity.id, "capture-1");
         assert!(activity.preview_data_url.is_none());
+
+        let image = image::open(&path).unwrap();
+        let preview_path = db.save_capture_preview("capture-1", &image).unwrap();
+        assert!(Path::new(&preview_path).is_file());
+        let activity = db.get_activity("capture-1").unwrap();
+        assert_eq!(
+            activity.preview_path.as_deref(),
+            Some(preview_path.as_str())
+        );
+    }
+
+    #[test]
+    fn deletes_capture_files_with_the_activity() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png(dir.path());
+        db.insert_capture(NewCapture {
+            id: "capture-delete".into(),
+            path: path.clone(),
+            mode: "region".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: "2026-11-11T04:00:00Z".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+        let image = image::open(&path).unwrap();
+        let preview_path = db.save_capture_preview("capture-delete", &image).unwrap();
+
+        db.delete_activity("capture-delete").unwrap();
+
+        assert!(!Path::new(&path).exists());
+        assert!(!Path::new(&preview_path).exists());
+        assert!(db.get_activity("capture-delete").is_err());
+    }
+
+    #[test]
+    fn cleans_orphaned_and_temporary_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let captures_dir = dir.path().join("captures");
+        fs::create_dir_all(&captures_dir).unwrap();
+        let referenced_path = captures_dir.join("referenced.png");
+        let orphan_path = captures_dir.join("orphan.png");
+        image::RgbaImage::from_pixel(4, 3, image::Rgba([220, 120, 60, 255]))
+            .save(&referenced_path)
+            .unwrap();
+        fs::write(&orphan_path, b"orphan").unwrap();
+        db.insert_capture(NewCapture {
+            id: "capture-referenced".into(),
+            path: referenced_path.display().to_string(),
+            mode: "region".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: "2026-11-11T04:00:00Z".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        db.cleanup_startup_files().unwrap();
+
+        assert!(referenced_path.exists());
+        assert!(!orphan_path.exists());
+    }
+
+    #[test]
+    fn keeps_clipboard_preview_and_deletes_it_with_the_activity() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            640,
+            480,
+            image::Rgba([220, 120, 60, 255]),
+        ));
+        let saved = db.save_clipboard_image("clip-image", &image).unwrap();
+        db.insert_clipboard_image(NewClipboardImage {
+            id: "clip-image".into(),
+            path: saved.path.clone(),
+            preview_path: Some(saved.preview_path.clone()),
+            width: 640,
+            height: 480,
+            content_hash: "clip-image-hash".into(),
+            created_at: "2026-11-11T04:00:00Z".into(),
+            source_app_name: Some("Safari".into()),
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        let activity = db.get_activity("clip-image").unwrap();
+        assert_eq!(
+            activity.preview_path.as_deref(),
+            Some(saved.preview_path.as_str())
+        );
+
+        db.delete_activity("clip-image").unwrap();
+        assert!(!Path::new(&saved.path).exists());
+        assert!(!Path::new(&saved.preview_path).exists());
+    }
+
+    #[test]
+    fn backfills_missing_previews_for_existing_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png(dir.path());
+        db.insert_capture(NewCapture {
+            id: "capture-backfill".into(),
+            path,
+            mode: "region".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: "2026-11-11T04:00:00Z".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        assert_eq!(db.backfill_missing_previews(10).unwrap(), 1);
+        let activity = db.get_activity("capture-backfill").unwrap();
+        assert!(activity
+            .preview_path
+            .as_deref()
+            .is_some_and(|path| Path::new(path).is_file()));
     }
 
     #[test]

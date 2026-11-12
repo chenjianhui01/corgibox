@@ -30,6 +30,7 @@ const activity = {
   height: 360,
   text: null,
   path: "/tmp/capture-1.png",
+  previewPath: null,
   previewDataUrl:
     "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
   sourceAppName: "Safari",
