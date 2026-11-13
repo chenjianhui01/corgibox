@@ -93,21 +93,25 @@ pub fn show_ocr_result(
     let window = app
         .get_webview_window("ocr-result")
         .ok_or_else(|| "ocr result window not found".to_string())?;
-    if window.is_visible().unwrap_or(false) {
-        window.hide().map_err(|error| error.to_string())?;
+    let was_visible = window.is_visible().unwrap_or(false);
+
+    *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
+    app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
+        .map_err(|error| error.to_string())?;
+
+    if was_visible {
+        return Ok(payload);
     }
+
     window
         .set_size(LogicalSize::new(760.0, 520.0))
         .map_err(|error| error.to_string())?;
     center_on_cursor_monitor(app, &window, 760.0, 520.0)?;
-    *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
     window
         .set_always_on_top(true)
         .map_err(|error| error.to_string())?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
-    app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
-        .map_err(|error| error.to_string())?;
     Ok(payload)
 }
 

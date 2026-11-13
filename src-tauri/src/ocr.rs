@@ -93,7 +93,7 @@ impl OcrService {
         let code_mode = options.mode.as_deref() == Some("code");
         let level = options.level.as_deref().unwrap_or("accurate").to_string();
         let language_correction = options.language_correction.unwrap_or(!code_mode);
-        let mode = options.mode.as_deref().unwrap_or("paragraph").to_string();
+        let mode = options.mode.as_deref().unwrap_or("raw").to_string();
         let request = SidecarRequest {
             id: &id,
             image_path: &image_path.to_string_lossy(),

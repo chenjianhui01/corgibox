@@ -654,7 +654,7 @@ export function CaptureEditor() {
         captureId: capture.id,
         imagePath: sourcePath,
         force: true,
-        options: { mode: "paragraph" },
+        options: { mode: "raw" },
       });
       setStatus("OCR 结果已打开");
     } catch (error) {

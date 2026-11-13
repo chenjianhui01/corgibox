@@ -428,7 +428,7 @@ export function ActivityView({
       await ocrRecognizeCapture({
         captureId: item.id,
         force: false,
-        options: { mode: "paragraph" },
+        options: { mode: "raw" },
       });
       setStatus("OCR 结果已打开");
     } catch (error) {

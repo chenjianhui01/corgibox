@@ -19,11 +19,12 @@ const modeLabels: Array<{ id: OcrMode; label: string }> = [
 export function OcrResult() {
   const [payload, setPayload] = useState<OcrResultPayload | null>(null);
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<OcrMode>("paragraph");
+  const [mode, setMode] = useState<OcrMode>("raw");
   const [status, setStatus] = useState("正在读取 OCR 结果…");
   const [busy, setBusy] = useState(false);
   const [pinned, setPinned] = useState(false);
   const dirty = useRef(false);
+  const retryInFlight = useRef(false);
 
   const applyPayload = (next: OcrResultPayload) => {
     setPayload(next);
@@ -119,9 +120,10 @@ export function OcrResult() {
   };
 
   const handleRetry = async () => {
-    if (!payload || busy) {
+    if (!payload || retryInFlight.current) {
       return;
     }
+    retryInFlight.current = true;
     setBusy(true);
     setStatus("正在重新识别…");
     try {
@@ -135,6 +137,8 @@ export function OcrResult() {
     } catch (error) {
       setBusy(false);
       setStatus(`识别失败：${String(error)}`);
+    } finally {
+      retryInFlight.current = false;
     }
   };
 
