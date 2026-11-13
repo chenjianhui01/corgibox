@@ -9,6 +9,9 @@ const EDITOR_TOOLBAR_WRAP_HEIGHT: f64 = 104.0;
 const EDITOR_MAX_WIDTH: f64 = 960.0;
 const EDITOR_MAX_HEIGHT: f64 = 700.0;
 const EDITOR_MIN_WIDTH: f64 = 360.0;
+const PIN_MIN_WIDTH: f64 = 180.0;
+const PIN_MIN_HEIGHT: f64 = 120.0;
+const PIN_MAX_SCREEN_RATIO: f64 = 0.8;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,15 +138,29 @@ pub fn show_pinned_capture(
         width,
         height
     );
-    let scale = (520.0 / width.max(1) as f64)
-        .min(360.0 / height.max(1) as f64)
-        .min(1.0);
-    let pin_width = (width.max(1) as f64 * scale).max(180.0);
-    let pin_height = (height.max(1) as f64 * scale).max(120.0);
+    let monitor = app
+        .cursor_position()
+        .ok()
+        .and_then(|cursor| app.monitor_from_point(cursor.x, cursor.y).ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let scale_factor = monitor
+        .as_ref()
+        .map(|value| value.scale_factor())
+        .unwrap_or(1.0);
+    let monitor_width = monitor
+        .as_ref()
+        .map(|value| value.size().width)
+        .unwrap_or(800);
+    let monitor_height = monitor
+        .as_ref()
+        .map(|value| value.size().height)
+        .unwrap_or(600);
+    let (pin_width, pin_height) =
+        pinned_window_size(width, height, monitor_width, monitor_height, scale_factor);
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("柯基盒贴图")
         .inner_size(pin_width, pin_height)
-        .min_inner_size(180.0, 120.0)
+        .min_inner_size(PIN_MIN_WIDTH, PIN_MIN_HEIGHT)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -154,6 +171,27 @@ pub fn show_pinned_capture(
         .map_err(|error| format!("创建贴图窗口失败：{error}"))?;
     window.center().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
+}
+
+fn pinned_window_size(
+    width: u32,
+    height: u32,
+    monitor_width: u32,
+    monitor_height: u32,
+    scale_factor: f64,
+) -> (f64, f64) {
+    let scale_factor = scale_factor.max(0.1);
+    let logical_width = width.max(1) as f64 / scale_factor;
+    let logical_height = height.max(1) as f64 / scale_factor;
+    let max_width = monitor_width.max(1) as f64 / scale_factor * PIN_MAX_SCREEN_RATIO;
+    let max_height = monitor_height.max(1) as f64 / scale_factor * PIN_MAX_SCREEN_RATIO;
+    let fit_scale = (max_width / logical_width)
+        .min(max_height / logical_height)
+        .min(1.0);
+    (
+        (logical_width * fit_scale).max(PIN_MIN_WIDTH),
+        (logical_height * fit_scale).max(PIN_MIN_HEIGHT),
+    )
 }
 
 fn sanitize_label(value: &str) -> String {
@@ -231,7 +269,7 @@ fn centered_position(
 
 #[cfg(test)]
 mod tests {
-    use super::centered_position;
+    use super::{centered_position, pinned_window_size};
 
     #[test]
     fn centers_editor_on_monitor() {
@@ -247,5 +285,20 @@ mod tests {
             centered_position(-1200, 0, 1200, 800, 1400.0, 900.0),
             (-1200, 0)
         );
+    }
+
+    #[test]
+    fn preserves_retina_capture_logical_size() {
+        assert_eq!(
+            pinned_window_size(1200, 800, 3456, 2234, 2.0),
+            (600.0, 400.0)
+        );
+    }
+
+    #[test]
+    fn fits_large_capture_inside_eighty_percent_of_monitor() {
+        let (width, height) = pinned_window_size(6000, 4000, 2560, 1440, 1.0);
+        assert!((width - 1728.0).abs() < 0.01);
+        assert!((height - 1152.0).abs() < 0.01);
     }
 }
