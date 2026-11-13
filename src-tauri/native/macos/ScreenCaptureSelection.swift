@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 struct CaptureRequest: Decodable {
     let id: String
     let outputPath: String
-    let excludeBundleId: String
 }
 
 struct CaptureResponse: Encodable {
@@ -104,7 +103,7 @@ final class ScreenCaptureSession {
     private let plans: [CGDirectDisplayID: DisplayCapturePlan]
     private let displayOrder: [CGDirectDisplayID: Int]
 
-    init(request: CaptureRequest, screens: [DisplayScreenInfo]) async throws {
+    init(screens: [DisplayScreenInfo]) async throws {
         let contentStarted = ProcessInfo.processInfo.systemUptime
         let content: SCShareableContent
         do {
@@ -117,9 +116,6 @@ final class ScreenCaptureSession {
         }
         traceTiming("shareable-content-ready", since: contentStarted)
 
-        let excluded = content.applications.filter {
-            $0.bundleIdentifier == request.excludeBundleId
-        }
         displayOrder = Dictionary(
             uniqueKeysWithValues: content.displays.enumerated().map {
                 ($0.element.displayID, $0.offset)
@@ -132,7 +128,7 @@ final class ScreenCaptureSession {
             }
             let filter = SCContentFilter(
                 display: display,
-                excludingApplications: excluded,
+                excludingApplications: [],
                 exceptingWindows: []
             )
             let configuration = SCStreamConfiguration()
@@ -610,13 +606,9 @@ final class SelectionCoordinator {
         preferredDisplayId: CGDirectDisplayID?
     ) {
         trace("capture task scheduled")
-        let request = request
         captureTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let session = try await ScreenCaptureSession(
-                    request: request,
-                    screens: screens
-                )
+                let session = try await ScreenCaptureSession(screens: screens)
                 performOnMain { [weak self] in
                     guard let self, !self.finished else { return }
                     traceTiming("capture-session-ready", since: startedAt)

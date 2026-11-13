@@ -34,7 +34,6 @@ struct SelectionRequest {
     id: String,
     output_dir: String,
     output_path: String,
-    exclude_bundle_id: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,7 +129,6 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
         id: id.clone(),
         output_dir: frozen_dir.display().to_string(),
         output_path: output_path.display().to_string(),
-        exclude_bundle_id: "com.chenjianhui01.corgibox".to_string(),
     };
     let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
     let helper_started = Instant::now();
