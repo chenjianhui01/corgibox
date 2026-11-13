@@ -1,6 +1,5 @@
 use crate::capture::{self, CaptureMode, CaptureRecord};
 use crate::logging::{LogLevel, LogStore};
-use crate::source_app::SourceApp;
 use crate::storage::{Database, NewCapture};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Default)]
@@ -95,6 +95,7 @@ pub fn start_background(app: AppHandle, mode: CaptureMode) {
 }
 
 fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, String> {
+    let trigger_started = Instant::now();
     if !capture::screen_capture_allowed() {
         return Err(
             "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒".to_string(),
@@ -121,8 +122,10 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
     fs::create_dir_all(&frozen_dir).map_err(|error| error.to_string())?;
     let output_path = captures_dir.join(format!("Screenshot-{mode_slug}-{id}.png"));
 
-    let source_app: SourceApp =
-        crate::source_app::current_source_app(&data_dir.join("assets").join("source-icons"));
+    let icon_dir = data_dir.join("assets").join("source-icons");
+    let source_app_task =
+        std::thread::spawn(move || crate::source_app::current_source_app(&icon_dir));
+    let request_ready_ms = trigger_started.elapsed().as_millis();
     let request = SelectionRequest {
         id: id.clone(),
         output_dir: frozen_dir.display().to_string(),
@@ -130,10 +133,12 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
         exclude_bundle_id: "com.chenjianhui01.corgibox".to_string(),
     };
     let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
+    let helper_started = Instant::now();
     let output = Command::new(&helper)
         .arg(payload)
         .output()
         .map_err(|error| format!("无法启动原生截图选区：{error}"))?;
+    let helper_lifetime_ms = helper_started.elapsed().as_millis();
     if !output.status.success() {
         return Err(format!(
             "原生截图选区退出异常：{}",
@@ -146,6 +151,17 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
             let _ = store.append(LogLevel::Info, "capture", line);
         }
     }
+    let source_app = source_app_task.join().unwrap_or_default();
+    let _ = store.append(
+        LogLevel::Info,
+        "capture",
+        &format!(
+            "native selection helper finished request_ready_ms={} helper_lifetime_ms={} source_app={}",
+            request_ready_ms,
+            helper_lifetime_ms,
+            source_app.name.as_deref().unwrap_or("unknown")
+        ),
+    );
     let response: SelectionResponse = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("原生截图选区响应无效：{error}"))?;
     if response.id != id {

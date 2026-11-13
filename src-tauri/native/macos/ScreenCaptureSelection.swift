@@ -32,6 +32,12 @@ struct DisplayCapturePlan {
     let logicalSize: CGSize
 }
 
+struct DisplayScreenInfo {
+    let displayId: CGDirectDisplayID
+    let logicalSize: CGSize
+    let scale: CGFloat
+}
+
 enum CaptureFailure: LocalizedError {
     case screen(String)
     case image(String)
@@ -49,6 +55,20 @@ enum CaptureFailure: LocalizedError {
 func trace(_ message: String) {
     let timestamp = ISO8601DateFormatter().string(from: Date())
     FileHandle.standardError.write(Data("[\(timestamp)] \(message)\n".utf8))
+}
+
+func traceTiming(_ event: String, since start: TimeInterval) {
+    let elapsedMs = (ProcessInfo.processInfo.systemUptime - start) * 1000
+    trace(String(format: "%@ elapsed_ms=%.1f", event, elapsedMs))
+}
+
+func performOnMain(_ block: @escaping () -> Void) {
+    CFRunLoopPerformBlock(
+        CFRunLoopGetMain(),
+        CFRunLoopMode.commonModes.rawValue,
+        block
+    )
+    CFRunLoopWakeUp(CFRunLoopGetMain())
 }
 
 func screenNumber(_ screen: NSScreen) -> CGDirectDisplayID? {
@@ -80,87 +100,89 @@ func writePNG(_ image: CGImage, to url: URL) throws {
     }
 }
 
-@MainActor
-func captureDisplays(request: CaptureRequest) async throws -> [DisplayCapture] {
-    let content: SCShareableContent
-    do {
-        content = try await SCShareableContent.excludingDesktopWindows(
-            false,
-            onScreenWindowsOnly: true
-        )
-    } catch {
-        throw CaptureFailure.screen(error.localizedDescription)
-    }
+final class ScreenCaptureSession {
+    private let plans: [CGDirectDisplayID: DisplayCapturePlan]
+    private let displayOrder: [CGDirectDisplayID: Int]
 
-    let excluded = content.applications.filter {
-        $0.bundleIdentifier == request.excludeBundleId
-    }
-    let displayOrder = Dictionary(
-        uniqueKeysWithValues: content.displays.enumerated().map {
-            ($0.element.displayID, $0.offset)
+    init(request: CaptureRequest, screens: [DisplayScreenInfo]) async throws {
+        let contentStarted = ProcessInfo.processInfo.systemUptime
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: true
+            )
+        } catch {
+            throw CaptureFailure.screen(error.localizedDescription)
         }
-    )
-    var plans: [DisplayCapturePlan] = []
-    for display in content.displays {
-        guard let screen = matchingScreen(for: display.displayID) else {
-            continue
+        traceTiming("shareable-content-ready", since: contentStarted)
+
+        let excluded = content.applications.filter {
+            $0.bundleIdentifier == request.excludeBundleId
         }
-        let filter = SCContentFilter(
-            display: display,
-            excludingApplications: excluded,
-            exceptingWindows: []
+        displayOrder = Dictionary(
+            uniqueKeysWithValues: content.displays.enumerated().map {
+                ($0.element.displayID, $0.offset)
+            }
         )
-        let scale = screen.backingScaleFactor
-        let configuration = SCStreamConfiguration()
-        configuration.width = Int((screen.frame.width * scale).rounded())
-        configuration.height = Int((screen.frame.height * scale).rounded())
-        configuration.showsCursor = false
-        configuration.capturesAudio = false
-        configuration.scalesToFit = false
-        configuration.captureResolution = .best
-        plans.append(
-            DisplayCapturePlan(
+        var nextPlans: [CGDirectDisplayID: DisplayCapturePlan] = [:]
+        for display in content.displays {
+            guard let screen = screens.first(where: { $0.displayId == display.displayID }) else {
+                continue
+            }
+            let filter = SCContentFilter(
+                display: display,
+                excludingApplications: excluded,
+                exceptingWindows: []
+            )
+            let configuration = SCStreamConfiguration()
+            configuration.width = Int((screen.logicalSize.width * screen.scale).rounded())
+            configuration.height = Int((screen.logicalSize.height * screen.scale).rounded())
+            configuration.showsCursor = false
+            configuration.capturesAudio = false
+            configuration.scalesToFit = false
+            configuration.captureResolution = .best
+            nextPlans[display.displayID] = DisplayCapturePlan(
                 displayId: display.displayID,
                 filter: filter,
                 configuration: configuration,
-                logicalSize: screen.frame.size
+                logicalSize: screen.logicalSize
             )
-        )
+        }
+        guard !nextPlans.isEmpty else {
+            throw CaptureFailure.screen("没有找到可截图的显示器")
+        }
+        plans = nextPlans
     }
 
-    // Keep multi-display startup close to the slowest display instead of the sum.
-    let captures = try await withThrowingTaskGroup(of: DisplayCapture.self) { group in
-        for plan in plans {
-            group.addTask {
-                do {
-                    let image = try await SCScreenshotManager.captureImage(
-                        contentFilter: plan.filter,
-                        configuration: plan.configuration
-                    )
-                    return DisplayCapture(
-                        displayId: plan.displayId,
-                        image: image,
-                        logicalSize: plan.logicalSize
-                    )
-                } catch {
-                    throw CaptureFailure.screen(error.localizedDescription)
-                }
-            }
+    func orderedDisplayIds(preferring preferredId: CGDirectDisplayID?) -> [CGDirectDisplayID] {
+        plans.keys.sorted { lhs, rhs in
+            if lhs == preferredId { return true }
+            if rhs == preferredId { return false }
+            return (displayOrder[lhs] ?? Int.max) < (displayOrder[rhs] ?? Int.max)
         }
+    }
 
-        var result: [DisplayCapture] = []
-        for try await capture in group {
-            result.append(capture)
+    func capture(displayId: CGDirectDisplayID) async throws -> DisplayCapture {
+        guard let plan = plans[displayId] else {
+            throw CaptureFailure.screen("显示器已断开")
         }
-        return result.sorted {
-            (displayOrder[$0.displayId] ?? Int.max) <
-                (displayOrder[$1.displayId] ?? Int.max)
+        let captureStarted = ProcessInfo.processInfo.systemUptime
+        do {
+            let image = try await SCScreenshotManager.captureImage(
+                contentFilter: plan.filter,
+                configuration: plan.configuration
+            )
+            traceTiming("display-capture-ready display=\(displayId)", since: captureStarted)
+            return DisplayCapture(
+                displayId: plan.displayId,
+                image: image,
+                logicalSize: plan.logicalSize
+            )
+        } catch {
+            throw CaptureFailure.screen(error.localizedDescription)
         }
     }
-    guard !captures.isEmpty else {
-        throw CaptureFailure.screen("没有找到可截图的显示器")
-    }
-    return captures
 }
 
 final class SelectionWindow: NSPanel {
@@ -185,6 +207,7 @@ final class SelectionView: NSView {
     private let onCancel: () -> Void
     private var interaction: Interaction?
     private(set) var selection: NSRect?
+    private var pendingCompletion = false
     private let minimumSelectionSize: CGFloat = 4
     private let handleRadius: CGFloat = 4
 
@@ -214,6 +237,12 @@ final class SelectionView: NSView {
         self.capture = capture
         image = NSImage(cgImage: capture.image, size: bounds.size)
         needsDisplay = true
+        if pendingCompletion {
+            pendingCompletion = false
+            DispatchQueue.main.async { [weak self] in
+                self?.completeSelection()
+            }
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -232,18 +261,20 @@ final class SelectionView: NSView {
         NSColor(calibratedWhite: 0, alpha: 0.5).setFill()
         NSBezierPath(rect: bounds).fill()
 
-        if image != nil, let selection, selection.width > 0, selection.height > 0 {
-            NSGraphicsContext.saveGraphicsState()
-            NSBezierPath(rect: selection).addClip()
-            image?.draw(
-                in: bounds,
-                from: .zero,
-                operation: .copy,
-                fraction: 1,
-                respectFlipped: true,
-                hints: nil
-            )
-            NSGraphicsContext.restoreGraphicsState()
+        if let selection, selection.width > 0, selection.height > 0 {
+            if image != nil {
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(rect: selection).addClip()
+                image?.draw(
+                    in: bounds,
+                    from: .zero,
+                    operation: .copy,
+                    fraction: 1,
+                    respectFlipped: true,
+                    hints: nil
+                )
+                NSGraphicsContext.restoreGraphicsState()
+            }
 
             NSColor(calibratedRed: 0.94, green: 0.64, blue: 0.36, alpha: 1).setStroke()
             let border = NSBezierPath(rect: selection)
@@ -265,19 +296,20 @@ final class SelectionView: NSView {
                 path.stroke()
             }
 
-            drawSizeLabel(for: selection)
+            if capture != nil {
+                drawSizeLabel(for: selection)
+            }
         }
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let capture else { return }
         window?.makeKey()
         window?.makeFirstResponder(self)
         let point = clamped(convert(event.locationInWindow, from: nil))
 
         if let selection {
             if event.clickCount >= 2, selection.contains(point) {
-                onComplete(capture, selection)
+                completeSelection()
                 return
             }
             if let handle = handle(at: point, in: selection) {
@@ -291,12 +323,13 @@ final class SelectionView: NSView {
         }
 
         interaction = .drawing(anchor: point)
+        pendingCompletion = false
         selection = NSRect(origin: point, size: .zero)
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard capture != nil, let interaction else { return }
+        guard let interaction else { return }
         let point = clamped(convert(event.locationInWindow, from: nil))
         switch interaction {
         case .drawing(let anchor):
@@ -340,9 +373,13 @@ final class SelectionView: NSView {
     }
 
     private func completeSelection() {
-        guard let capture, let selection,
+        guard let selection,
               selection.width >= minimumSelectionSize,
               selection.height >= minimumSelectionSize else {
+            return
+        }
+        guard let capture else {
+            pendingCompletion = true
             return
         }
         onComplete(capture, selection)
@@ -456,32 +493,37 @@ final class SelectionView: NSView {
     }
 }
 
-@MainActor
 final class SelectionCoordinator {
     private let request: CaptureRequest
-    private let captures: [DisplayCapture]
-    private var windows: [SelectionWindow] = []
-    private var views: [SelectionView] = []
+    private var windowsByDisplay: [CGDirectDisplayID: SelectionWindow] = [:]
+    private var viewsByDisplay: [CGDirectDisplayID: SelectionView] = [:]
+    private var captureTask: Task<Void, Never>?
     private var completedPath: String?
     private var completedWidth: Int?
     private var completedHeight: Int?
-    private var cancelled = false
     private var errorMessage: String?
     private var finished = false
 
-    init(request: CaptureRequest, captures: [DisplayCapture]) {
+    init(request: CaptureRequest) {
         self.request = request
-        self.captures = captures
     }
 
-    func run() -> CaptureResponse {
+    func run(startedAt: TimeInterval) -> CaptureResponse {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         application.finishLaunching()
-        for capture in captures {
-            guard let screen = matchingScreen(for: capture.displayId) else {
+        var screenInfos: [DisplayScreenInfo] = []
+        for screen in NSScreen.screens {
+            guard let displayId = screenNumber(screen) else {
                 continue
             }
+            screenInfos.append(
+                DisplayScreenInfo(
+                    displayId: displayId,
+                    logicalSize: screen.frame.size,
+                    scale: screen.backingScaleFactor
+                )
+            )
             let window = SelectionWindow(
                 contentRect: screen.frame,
                 styleMask: [.borderless],
@@ -515,31 +557,133 @@ final class SelectionCoordinator {
                 }
             )
             view.frame = NSRect(origin: .zero, size: screen.frame.size)
-            view.install(capture)
             window.contentView = view
             window.makeFirstResponder(view)
-            windows.append(window)
-            views.append(view)
+            windowsByDisplay[displayId] = window
+            viewsByDisplay[displayId] = view
+        }
+        guard !windowsByDisplay.isEmpty else {
+            errorMessage = "没有找到可截图的显示器"
+            return response()
         }
 
         application.activate(ignoringOtherApps: true)
-        for window in windows {
+        for window in windowsByDisplay.values {
             window.orderFrontRegardless()
         }
-        trace("dim overlays shown")
+        traceTiming("dim overlays shown displays=\(windowsByDisplay.count)", since: startedAt)
         let cursor = NSEvent.mouseLocation
-        (windows.first { $0.frame.contains(cursor) } ?? windows.first)?
+        let preferredDisplayId = NSScreen.screens.first {
+            NSMouseInRect(cursor, $0.frame, false)
+        }.flatMap(screenNumber)
+        (preferredDisplayId.flatMap { windowsByDisplay[$0] } ?? windowsByDisplay.values.first)?
             .makeKeyAndOrderFront(nil as Any?)
-        trace("frozen overlays shown displays=\(windows.count)")
+        scheduleCapture(
+            startedAt: startedAt,
+            screens: screenInfos,
+            preferredDisplayId: preferredDisplayId
+        )
 
         application.run()
-        return CaptureResponse(
-            id: request.id,
-            selectionPath: completedPath,
-            width: completedWidth,
-            height: completedHeight,
-            error: errorMessage
-        )
+        captureTask?.cancel()
+        return response()
+    }
+
+    private func scheduleCapture(
+        startedAt: TimeInterval,
+        screens: [DisplayScreenInfo],
+        preferredDisplayId: CGDirectDisplayID?
+    ) {
+        let timer = Timer(timeInterval: 0.01, repeats: false) { [weak self] _ in
+            self?.startCapture(
+                startedAt: startedAt,
+                screens: screens,
+                preferredDisplayId: preferredDisplayId
+            )
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func startCapture(
+        startedAt: TimeInterval,
+        screens: [DisplayScreenInfo],
+        preferredDisplayId: CGDirectDisplayID?
+    ) {
+        trace("capture task scheduled")
+        let request = request
+        captureTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let session = try await ScreenCaptureSession(
+                    request: request,
+                    screens: screens
+                )
+                performOnMain { [weak self] in
+                    guard let self, !self.finished else { return }
+                    traceTiming("capture-session-ready", since: startedAt)
+                }
+
+                let displayIds = session.orderedDisplayIds(preferring: preferredDisplayId)
+                guard let activeDisplayId = displayIds.first else {
+                    performOnMain { [weak self] in
+                        self?.fail("没有找到可截图的显示器")
+                    }
+                    return
+                }
+
+                do {
+                    let capture = try await session.capture(displayId: activeDisplayId)
+                    if Task.isCancelled { return }
+                    performOnMain { [weak self] in
+                        guard let self, !self.finished else { return }
+                        self.install(capture)
+                        traceTiming(
+                            "active-display-visible display=\(activeDisplayId)",
+                            since: startedAt
+                        )
+                    }
+                } catch {
+                    if Task.isCancelled { return }
+                    performOnMain { [weak self] in
+                        self?.fail(error.localizedDescription)
+                    }
+                    return
+                }
+
+                for displayId in displayIds.dropFirst() {
+                    if Task.isCancelled { return }
+                    do {
+                        let capture = try await session.capture(displayId: displayId)
+                        if Task.isCancelled { return }
+                        performOnMain { [weak self] in
+                            guard let self, !self.finished else { return }
+                            self.install(capture)
+                            traceTiming(
+                                "secondary-display-visible display=\(displayId)",
+                                since: startedAt
+                            )
+                        }
+                    } catch {
+                        trace("secondary display capture failed display=\(displayId): \(error)")
+                    }
+                }
+            } catch {
+                if Task.isCancelled { return }
+                performOnMain { [weak self] in
+                    self?.fail(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func install(_ capture: DisplayCapture) {
+        viewsByDisplay[capture.displayId]?.install(capture)
+    }
+
+    private func fail(_ message: String) {
+        guard !finished else { return }
+        trace("capture failed: \(message)")
+        errorMessage = message
+        finish()
     }
 
     private func complete(capture: DisplayCapture, selection: NSRect) {
@@ -585,14 +729,25 @@ final class SelectionCoordinator {
     private func finish() {
         guard !finished else { return }
         finished = true
-        for window in windows {
+        captureTask?.cancel()
+        for window in windowsByDisplay.values {
             window.orderOut(nil)
             window.contentView = nil
             window.close()
         }
-        windows.removeAll()
-        views.removeAll()
+        windowsByDisplay.removeAll()
+        viewsByDisplay.removeAll()
         NSApplication.shared.stop(nil)
+    }
+
+    private func response() -> CaptureResponse {
+        CaptureResponse(
+            id: request.id,
+            selectionPath: completedPath,
+            width: completedWidth,
+            height: completedHeight,
+            error: errorMessage
+        )
     }
 }
 
@@ -613,18 +768,12 @@ struct ScreenCaptureSelectionCLI {
             emitError(id: "unknown", message: error.localizedDescription)
             return
         }
-        do {
-            trace("capture start")
-            let captures = try await captureDisplays(request: request)
-            trace("capture complete displays=\(captures.count)")
-            let response = await MainActor.run {
-                SelectionCoordinator(request: request, captures: captures).run()
-            }
-            emit(response)
-        } catch {
-            trace("capture failed: \(error.localizedDescription)")
-            emitError(id: request.id, message: error.localizedDescription)
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        trace("capture start")
+        let response = await MainActor.run {
+            SelectionCoordinator(request: request).run(startedAt: startedAt)
         }
+        emit(response)
     }
 
     static func emitError(id: String, message: String) {
