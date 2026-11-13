@@ -66,13 +66,34 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
 
     let cursor = app.cursor_position().map_err(|error| error.to_string())?;
     let monitor = app
-        .monitor_from_point(cursor.x, cursor.y)
-        .map_err(|error| error.to_string())?
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|monitor| {
+            let position = monitor.position();
+            let size = monitor.size();
+            point_in_monitor_bounds(
+                cursor.x,
+                cursor.y,
+                position.x,
+                position.y,
+                size.width,
+                size.height,
+            )
+        })
+        .or_else(|| app.monitor_from_point(cursor.x, cursor.y).ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten())
         .ok_or_else(|| "无法识别当前显示器".to_string())?;
     let position = monitor.position();
     let size = monitor.size();
     let scale = monitor.scale_factor();
+    log(
+        app,
+        &format!(
+            "window picker cursor=({:.1},{:.1}) monitor=({}, {}) {}x{} scale={:.1}",
+            cursor.x, cursor.y, position.x, position.y, size.width, size.height, scale
+        ),
+    );
     let monitor_x = position.x as f64 / scale;
     let monitor_y = position.y as f64 / scale;
     let logical_width = size.width as f64 / scale;
@@ -109,8 +130,6 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
     };
 
     let origin = PickerOrigin::capture(app);
-    hide_origin_windows(app);
-    std::thread::sleep(std::time::Duration::from_millis(60));
     {
         let session = app.state::<WindowPickerSession>();
         let mut state = session.0.lock().unwrap();
@@ -201,16 +220,6 @@ pub fn cancel(app: &AppHandle) {
     log(app, "window picker cancelled");
 }
 
-fn hide_origin_windows(app: &AppHandle) {
-    for label in ["main", "quick"] {
-        if let Some(window) = app.get_webview_window(label) {
-            if window.is_visible().unwrap_or(false) {
-                let _ = window.hide();
-            }
-        }
-    }
-}
-
 fn restore_origin(app: &AppHandle, origin: &PickerOrigin) {
     if origin.main_visible {
         if let Some(window) = app.get_webview_window("main") {
@@ -281,7 +290,6 @@ fn log(app: &AppHandle, message: &str) {
 fn is_selectable_window(
     owner_name: &str,
     pid: i32,
-    own_pid: i32,
     layer: i32,
     width: f64,
     height: f64,
@@ -290,7 +298,6 @@ fn is_selectable_window(
     let owner_name = owner_name.trim();
     !owner_name.is_empty()
         && pid > 0
-        && pid != own_pid
         && layer == 0
         && alpha > 0.01
         && width >= MIN_WINDOW_WIDTH
@@ -336,7 +343,6 @@ fn enumerate_windows(
     let key_y = CFString::from_static_string("Y");
     let key_width = CFString::from_static_string("Width");
     let key_height = CFString::from_static_string("Height");
-    let own_pid = std::process::id() as i32;
     let mut result = Vec::new();
 
     for entry in windows.iter() {
@@ -365,7 +371,7 @@ fn enumerate_windows(
             .and_then(|value| value.downcast::<CFBoolean>())
             .map(bool::from)
             .unwrap_or(true);
-        if !on_screen || pid <= 0 || pid == own_pid || owner_name.is_empty() {
+        if !on_screen || pid <= 0 || owner_name.is_empty() {
             continue;
         }
 
@@ -393,15 +399,7 @@ fn enumerate_windows(
             .find(&key_height)
             .and_then(|value| value.to_f64())
             .unwrap_or_default();
-        if !is_selectable_window(
-            &owner_name,
-            pid,
-            own_pid,
-            layer,
-            window_width,
-            window_height,
-            alpha,
-        ) {
+        if !is_selectable_window(&owner_name, pid, layer, window_width, window_height, alpha) {
             continue;
         }
 
@@ -442,6 +440,21 @@ fn enumerate_windows(
     Ok(result)
 }
 
+fn point_in_monitor_bounds(
+    point_x: f64,
+    point_y: f64,
+    monitor_x: i32,
+    monitor_y: i32,
+    monitor_width: u32,
+    monitor_height: u32,
+) -> bool {
+    let left = monitor_x as f64;
+    let top = monitor_y as f64;
+    let right = left + monitor_width as f64;
+    let bottom = top + monitor_height as f64;
+    point_x >= left && point_x < right && point_y >= top && point_y < bottom
+}
+
 #[cfg(not(target_os = "macos"))]
 fn enumerate_windows(
     _monitor_x: f64,
@@ -454,14 +467,13 @@ fn enumerate_windows(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_selectable_window, SYSTEM_WINDOW_OWNERS};
+    use super::{is_selectable_window, point_in_monitor_bounds, SYSTEM_WINDOW_OWNERS};
 
     #[test]
     fn accepts_regular_app_windows() {
         assert!(is_selectable_window(
             "Google Chrome",
             120,
-            99,
             0,
             1280.0,
             720.0,
@@ -470,23 +482,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_own_and_system_windows() {
+    fn rejects_system_windows_and_accepts_corgibox() {
         for owner in SYSTEM_WINDOW_OWNERS {
-            assert!(!is_selectable_window(owner, 120, 99, 0, 500.0, 400.0, 1.0));
+            assert!(!is_selectable_window(owner, 120, 0, 500.0, 400.0, 1.0));
         }
-        assert!(!is_selectable_window(
-            "CorgiBox", 99, 99, 0, 900.0, 700.0, 1.0
-        ));
+        assert!(is_selectable_window("CorgiBox", 99, 0, 900.0, 700.0, 1.0));
     }
 
     #[test]
     fn rejects_tiny_or_invisible_windows() {
-        assert!(!is_selectable_window("Finder", 120, 99, 0, 64.0, 64.0, 1.0));
-        assert!(!is_selectable_window(
-            "Finder", 120, 99, 0, 500.0, 400.0, 0.0
-        ));
-        assert!(!is_selectable_window(
-            "Finder", 120, 99, 25, 500.0, 400.0, 1.0
-        ));
+        assert!(!is_selectable_window("Finder", 120, 0, 64.0, 64.0, 1.0));
+        assert!(!is_selectable_window("Finder", 120, 0, 500.0, 400.0, 0.0));
+        assert!(!is_selectable_window("Finder", 120, 25, 500.0, 400.0, 1.0));
+    }
+
+    #[test]
+    fn matches_cursor_to_monitor_bounds() {
+        assert!(point_in_monitor_bounds(120.0, 80.0, 0, 0, 1920, 1080));
+        assert!(point_in_monitor_bounds(-1200.0, 40.0, -1200, 0, 1200, 800));
+        assert!(!point_in_monitor_bounds(-1300.0, 40.0, -1200, 0, 1200, 800));
+        assert!(!point_in_monitor_bounds(120.0, 1080.0, 0, 0, 1920, 1080));
     }
 }
