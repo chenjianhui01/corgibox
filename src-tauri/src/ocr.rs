@@ -496,6 +496,7 @@ fn run_screenshot_ocr(
         width,
         height,
         copied,
+        false,
     );
     crate::windows::show_ocr_result(app, payload).map(|_| ())
 }
@@ -522,6 +523,7 @@ pub async fn ocr_recognize_capture(
     image_data_url: Option<String>,
     options: Option<OcrOptions>,
     force: Option<bool>,
+    auto_translate: Option<bool>,
 ) -> Result<OcrResultPayload, String> {
     let capture = database.get_capture_image(&capture_id)?;
     if !force.unwrap_or(false) && image_path.is_none() && image_data_url.is_none() {
@@ -531,6 +533,7 @@ pub async fn ocr_recognize_capture(
                 &capture.path,
                 capture.width,
                 capture.height,
+                false,
                 false,
             );
             return crate::windows::show_ocr_result(&app, payload);
@@ -595,6 +598,7 @@ pub async fn ocr_recognize_capture(
         capture.width,
         capture.height,
         copied,
+        auto_translate.unwrap_or(false),
     );
     crate::windows::show_ocr_result(&app, payload)
 }
@@ -626,6 +630,7 @@ fn build_payload(
     width: u32,
     height: u32,
     copied_to_clipboard: bool,
+    auto_translate: bool,
 ) -> OcrResultPayload {
     OcrResultPayload {
         document_id: document.id.clone(),
@@ -642,6 +647,8 @@ fn build_payload(
         capture_width: width,
         capture_height: height,
         copied_to_clipboard,
+        auto_translate,
+        translation: None,
     }
 }
 

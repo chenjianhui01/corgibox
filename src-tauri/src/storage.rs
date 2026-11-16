@@ -146,6 +146,28 @@ pub struct OcrDocument {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslationModelConfig {
+    pub base_url: String,
+    pub model: String,
+    pub target_language: String,
+    pub api_key: String,
+    pub updated_at: String,
+}
+
+impl Default for TranslationModelConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.deepseek.com/anthropic".to_string(),
+            model: "deepseek-flash".to_string(),
+            target_language: "auto".to_string(),
+            api_key: String::new(),
+            updated_at: String::new(),
+        }
+    }
+}
+
 impl OcrDocument {
     pub fn display_text(&self) -> &str {
         self.edited_text.as_deref().unwrap_or(&self.text)
@@ -164,6 +186,12 @@ impl Database {
             assets_dir: app_data_dir.join("assets"),
         };
         initializer.initialize()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&database_path, fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("无法限制数据库权限：{error}"))?;
+        }
 
         let read_connection = Connection::open_with_flags(
             database_path,
@@ -249,6 +277,15 @@ impl Database {
                     blocks_json TEXT NOT NULL DEFAULT '[]',
                     duration_ms INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                DROP TABLE IF EXISTS ocr_translations;
+                CREATE TABLE IF NOT EXISTS translation_model_config (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    base_url TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    target_language TEXT NOT NULL,
+                    api_key TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_activities_created_at
@@ -785,6 +822,58 @@ impl Database {
         }
         drop(connection);
         self.get_ocr_document(id)
+    }
+
+    pub fn get_translation_model_config(&self) -> Result<TranslationModelConfig, String> {
+        let connection = self.read_connection.lock().unwrap();
+        connection
+            .query_row(
+                "SELECT base_url, model, target_language, api_key, updated_at
+                 FROM translation_model_config
+                 WHERE id = 1",
+                [],
+                |row| {
+                    Ok(TranslationModelConfig {
+                        base_url: row.get(0)?,
+                        model: row.get(1)?,
+                        target_language: row.get(2)?,
+                        api_key: row.get(3)?,
+                        updated_at: row.get(4)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|error| error.to_string())
+            .map(|config| config.unwrap_or_default())
+    }
+
+    pub fn save_translation_model_config(
+        &self,
+        config: TranslationModelConfig,
+    ) -> Result<TranslationModelConfig, String> {
+        let connection = self.connection.lock().unwrap();
+        connection
+            .execute(
+                "INSERT INTO translation_model_config
+                 (id, base_url, model, target_language, api_key, updated_at)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET
+                    base_url = excluded.base_url,
+                    model = excluded.model,
+                    target_language = excluded.target_language,
+                    api_key = excluded.api_key,
+                    updated_at = excluded.updated_at",
+                params![
+                    &config.base_url,
+                    &config.model,
+                    &config.target_language,
+                    &config.api_key,
+                    &config.updated_at
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        drop(connection);
+        self.get_translation_model_config()
     }
 
     pub fn save_clipboard_image(
@@ -1663,6 +1752,26 @@ mod tests {
                 .unwrap()
                 .id,
             "ocr-1"
+        );
+    }
+
+    #[test]
+    fn stores_translation_model_config_in_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let saved = db
+            .save_translation_model_config(TranslationModelConfig {
+                base_url: "https://api.deepseek.com/anthropic".into(),
+                model: "deepseek-flash".into(),
+                target_language: "auto".into(),
+                api_key: "test-key".into(),
+                updated_at: "2026-11-16T09:00:00Z".into(),
+            })
+            .unwrap();
+        assert_eq!(saved.model, "deepseek-flash");
+        assert_eq!(
+            db.get_translation_model_config().unwrap().api_key,
+            "test-key"
         );
     }
 

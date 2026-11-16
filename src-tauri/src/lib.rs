@@ -8,6 +8,7 @@ mod ocr;
 mod settings;
 mod source_app;
 mod storage;
+mod translation;
 mod window_picker;
 mod windows;
 
@@ -88,6 +89,7 @@ pub fn run() {
             app.manage(windows::OcrResultSession::default());
             app.manage(window_picker::WindowPickerSession::default());
             app.manage(ocr::OcrService::default());
+            app.manage(translation::TranslationService);
             app.manage(native_selection::NativeSelectionState::default());
             app.manage(settings);
             app.manage(database);
@@ -134,6 +136,11 @@ pub fn run() {
             ocr::ocr_update_text,
             ocr::ocr_copy_text,
             ocr::start_screenshot_ocr,
+            translation::translation_get_config,
+            translation::translation_update_config,
+            translation::translation_translate_document,
+            translation::translation_test_connection,
+            translation::translation_copy_text,
             settings::get_app_settings,
             settings::update_app_settings,
         ])

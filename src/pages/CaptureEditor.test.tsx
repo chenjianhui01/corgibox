@@ -278,6 +278,22 @@ describe("截图编辑器窗口拖动", () => {
     expect(windowApi.hide).toHaveBeenCalledTimes(1);
   });
 
+  it("翻译按钮要求 OCR 完成后自动翻译", async () => {
+    await renderLoadedEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: "翻译截图" }));
+
+    await waitFor(() =>
+      expect(editorApi.ocrRecognizeCapture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          autoTranslate: true,
+          imagePath: "/tmp/editor-snapshot.png",
+        }),
+      ),
+    );
+    expect(windowApi.hide).toHaveBeenCalledTimes(1);
+  });
+
   it("另存为成功后关闭编辑器", async () => {
     await renderLoadedEditor();
     editorApi.chooseCaptureSavePath.mockResolvedValue("/tmp/saved.png");

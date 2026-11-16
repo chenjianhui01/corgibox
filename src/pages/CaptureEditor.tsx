@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Hand,
+  Languages,
   Pencil,
   Pin,
   ScanText,
@@ -259,6 +260,7 @@ export function CaptureEditor() {
   const [lineWidth, setLineWidth] = useState(4);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const [status, setStatus] = useState("正在载入截图…");
+  const [ocrBusy, setOcrBusy] = useState(false);
   const [textDraft, setTextDraft] = useState<{
     point: Point;
     left: number;
@@ -647,10 +649,14 @@ export function CaptureEditor() {
   };
 
   const handleOcr = async () => {
+    if (ocrBusy) {
+      return;
+    }
     const sourcePath = await currentCanvasSnapshot();
     if (!sourcePath || !capture) {
       return;
     }
+    setOcrBusy(true);
     setStatus("正在识别文字…");
     try {
       await ocrRecognizeCapture({
@@ -663,6 +669,35 @@ export function CaptureEditor() {
       await getCurrentWindow().hide();
     } catch (error) {
       setStatus(`文字识别失败：${String(error)}`);
+    } finally {
+      setOcrBusy(false);
+    }
+  };
+
+  const handleTranslate = async () => {
+    if (ocrBusy) {
+      return;
+    }
+    const sourcePath = await currentCanvasSnapshot();
+    if (!sourcePath || !capture) {
+      return;
+    }
+    setOcrBusy(true);
+    setStatus("正在识别并翻译…");
+    try {
+      await ocrRecognizeCapture({
+        captureId: capture.id,
+        imagePath: sourcePath,
+        force: true,
+        options: { mode: "raw" },
+        autoTranslate: true,
+      });
+      setStatus("翻译结果已打开");
+      await getCurrentWindow().hide();
+    } catch (error) {
+      setStatus(`截图翻译失败：${String(error)}`);
+    } finally {
+      setOcrBusy(false);
     }
   };
 
@@ -808,9 +843,20 @@ export function CaptureEditor() {
             aria-label="识别文字"
             title="识别文字"
             data-tooltip="OCR 识别文字"
+            disabled={ocrBusy}
             onClick={() => void handleOcr()}
           >
             <ScanText size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="翻译截图"
+            title="翻译截图"
+            data-tooltip="识别并翻译文字"
+            disabled={ocrBusy}
+            onClick={() => void handleTranslate()}
+          >
+            <Languages size={17} />
           </button>
           <button
             className="icon-button"

@@ -77,6 +77,8 @@
         "resizable": true,
         "decorations": false,
         "alwaysOnTop": true,
+        "transparent": true,
+        "shadow": false,
         "skipTaskbar": true,
         "acceptFirstMouse": true,
         "visible": false

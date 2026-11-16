@@ -14,6 +14,9 @@ import type {
   LogLevel,
   OcrOptions,
   OcrResultPayload,
+  OcrTranslationPayload,
+  TranslationDirection,
+  TranslationModelConfig,
   WindowPickerPayload,
 } from "../types";
 
@@ -29,6 +32,13 @@ export const defaultAppSettings: AppSettings = {
     screenshotOcr: "Control+Alt+O",
     silentScreenshotOcr: "Control+Alt+Shift+O",
   },
+};
+
+export const defaultTranslationModelConfig: TranslationModelConfig = {
+  baseUrl: "https://api.deepseek.com/anthropic",
+  model: "deepseek-flash",
+  targetLanguage: "auto",
+  apiKeyConfigured: false,
 };
 
 export function isTauri(): boolean {
@@ -98,8 +108,46 @@ export async function ocrRecognizeCapture(options: {
   imagePath?: string;
   force?: boolean;
   options?: OcrOptions;
+  autoTranslate?: boolean;
 }): Promise<OcrResultPayload> {
   return invoke<OcrResultPayload>("ocr_recognize_capture", options);
+}
+
+export async function translateOcrDocument(
+  documentId: string,
+  direction: TranslationDirection = "auto",
+): Promise<OcrTranslationPayload> {
+  return invoke<OcrTranslationPayload>("translation_translate_document", {
+    documentId,
+    direction,
+  });
+}
+
+export async function translateTestConnection(): Promise<string> {
+  return invoke<string>("translation_test_connection");
+}
+
+export async function getTranslationModelConfig(): Promise<TranslationModelConfig> {
+  if (!isTauri()) {
+    return defaultTranslationModelConfig;
+  }
+  return invoke<TranslationModelConfig>("translation_get_config");
+}
+
+export async function updateTranslationModelConfig(
+  config: Omit<TranslationModelConfig, "apiKeyConfigured">,
+  apiKey?: string,
+): Promise<TranslationModelConfig> {
+  return invoke<TranslationModelConfig>("translation_update_config", {
+    baseUrl: config.baseUrl,
+    model: config.model,
+    targetLanguage: config.targetLanguage,
+    apiKey: apiKey?.trim() || null,
+  });
+}
+
+export async function copyTranslationText(documentId: string): Promise<void> {
+  await invoke("translation_copy_text", { documentId });
 }
 
 export async function getOcrResultSession(): Promise<OcrResultPayload | null> {

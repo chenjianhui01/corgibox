@@ -42,6 +42,22 @@ pub struct OcrResultPayload {
     pub capture_width: u32,
     pub capture_height: u32,
     pub copied_to_clipboard: bool,
+    pub auto_translate: bool,
+    pub translation: Option<OcrTranslationPayload>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrTranslationPayload {
+    pub ocr_document_id: String,
+    pub translated_text: String,
+    pub target_language: String,
+    pub provider: String,
+    pub model: String,
+    pub translated_at: String,
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub duration_ms: u64,
 }
 
 #[derive(Default)]

@@ -111,6 +111,20 @@ export interface OcrResultPayload {
   captureWidth: number;
   captureHeight: number;
   copiedToClipboard: boolean;
+  autoTranslate: boolean;
+  translation: OcrTranslationPayload | null;
+}
+
+export interface OcrTranslationPayload {
+  ocrDocumentId: string;
+  translatedText: string;
+  targetLanguage: string;
+  provider: string;
+  model: string;
+  translatedAt: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  durationMs: number;
 }
 
 export type ClipboardIntervalMs = 500 | 1000;
@@ -124,6 +138,16 @@ export interface ShortcutSettings {
   fullscreenCapture: string;
   screenshotOcr: string;
   silentScreenshotOcr: string;
+}
+
+export type TranslationTargetLanguage = "auto" | "zh-Hans" | "en";
+export type TranslationDirection = "auto" | "zh-en" | "en-zh";
+
+export interface TranslationModelConfig {
+  baseUrl: string;
+  model: string;
+  targetLanguage: TranslationTargetLanguage;
+  apiKeyConfigured: boolean;
 }
 
 export interface AppSettings {
