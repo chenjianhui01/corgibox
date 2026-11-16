@@ -10,9 +10,19 @@ import { CaptureEditor } from "./CaptureEditor";
 
 const windowApi = vi.hoisted(() => ({
   startDragging: vi.fn(),
+  hide: vi.fn(),
 }));
 const editorApi = vi.hoisted(() => ({
+  chooseCaptureSavePath: vi.fn(),
+  copyCaptureFile: vi.fn(),
   getEditorSession: vi.fn(),
+  getCaptureImage: vi.fn(),
+  ocrRecognizeCapture: vi.fn(),
+  pinCaptureSnapshotFromFile: vi.fn(),
+  saveCaptureAnnotationFromFile: vi.fn(),
+  saveCaptureCopyFromFile: vi.fn(),
+  storeEditorSnapshot: vi.fn(),
+  writeDiagnosticLog: vi.fn(),
 }));
 const eventApi = vi.hoisted(() => ({
   listen: vi.fn(),
@@ -21,7 +31,7 @@ const eventApi = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     startDragging: windowApi.startDragging,
-    hide: vi.fn(),
+    hide: windowApi.hide,
   }),
 }));
 
@@ -34,16 +44,16 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
-  chooseCaptureSavePath: vi.fn(),
-  copyCaptureFile: vi.fn(),
-  getCaptureImage: vi.fn(),
+  chooseCaptureSavePath: editorApi.chooseCaptureSavePath,
+  copyCaptureFile: editorApi.copyCaptureFile,
+  getCaptureImage: editorApi.getCaptureImage,
   getEditorSession: editorApi.getEditorSession,
-  ocrRecognizeCapture: vi.fn(),
-  pinCaptureSnapshotFromFile: vi.fn(),
-  saveCaptureAnnotationFromFile: vi.fn(),
-  saveCaptureCopyFromFile: vi.fn(),
-  storeEditorSnapshot: vi.fn(),
-  writeDiagnosticLog: vi.fn(),
+  ocrRecognizeCapture: editorApi.ocrRecognizeCapture,
+  pinCaptureSnapshotFromFile: editorApi.pinCaptureSnapshotFromFile,
+  saveCaptureAnnotationFromFile: editorApi.saveCaptureAnnotationFromFile,
+  saveCaptureCopyFromFile: editorApi.saveCaptureCopyFromFile,
+  storeEditorSnapshot: editorApi.storeEditorSnapshot,
+  writeDiagnosticLog: editorApi.writeDiagnosticLog,
 }));
 
 let editorPrepareListener:
@@ -65,8 +75,48 @@ describe("截图编辑器窗口拖动", () => {
     });
     windowApi.startDragging.mockReset();
     windowApi.startDragging.mockResolvedValue(undefined);
+    windowApi.hide.mockReset();
+    windowApi.hide.mockResolvedValue(undefined);
     editorApi.getEditorSession.mockReset();
     editorApi.getEditorSession.mockResolvedValue(null);
+    editorApi.chooseCaptureSavePath.mockReset();
+    editorApi.copyCaptureFile.mockReset();
+    editorApi.copyCaptureFile.mockResolvedValue(undefined);
+    editorApi.ocrRecognizeCapture.mockReset();
+    editorApi.ocrRecognizeCapture.mockResolvedValue({
+      text: "recognized",
+    });
+    editorApi.saveCaptureCopyFromFile.mockReset();
+    editorApi.storeEditorSnapshot.mockReset();
+    editorApi.storeEditorSnapshot.mockResolvedValue("/tmp/editor-snapshot.png");
+    const context = {
+      arc: vi.fn(),
+      beginPath: vi.fn(),
+      clearRect: vi.fn(),
+      createPattern: vi.fn(() => ({})),
+      drawImage: vi.fn(),
+      fill: vi.fn(),
+      fillText: vi.fn(),
+      lineTo: vi.fn(),
+      moveTo: vi.fn(),
+      restore: vi.fn(),
+      save: vi.fn(),
+      stroke: vi.fn(),
+      strokeRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+      configurable: true,
+      value: vi.fn(() => context),
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", {
+      configurable: true,
+      value: (callback: BlobCallback) => {
+        callback({
+          arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer),
+          type: "image/png",
+        } as Blob);
+      },
+    });
     eventApi.listen.mockReset();
     eventApi.listen.mockImplementation(
       async (
@@ -85,11 +135,50 @@ describe("截图编辑器窗口拖动", () => {
       },
     );
     editorPrepareListener = undefined;
+    vi.stubGlobal(
+      "Image",
+      class MockImage {
+        crossOrigin = "";
+        decoding = "";
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        private source = "";
+
+        get src() {
+          return this.source;
+        }
+
+        set src(value: string) {
+          this.source = value;
+          queueMicrotask(() => this.onload?.());
+        }
+
+        decode() {
+          return Promise.resolve();
+        }
+      },
+    );
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   });
+
+  async function renderLoadedEditor() {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      value: {},
+    });
+    editorApi.getEditorSession.mockResolvedValue({
+      id: "capture-actions",
+      path: "/tmp/capture-actions.png",
+      width: 800,
+      height: 600,
+    });
+    render(<CaptureEditor />);
+    await screen.findByText("拖动画布可移动截图");
+  }
 
   it("点击非交互背景时可以移动窗口", async () => {
     render(<CaptureEditor />);
@@ -141,7 +230,7 @@ describe("截图编辑器窗口拖动", () => {
     );
 
     await waitFor(() => expect(editorPrepareListener).toBeTypeOf("function"));
-    act(() => {
+    await act(async () => {
       editorPrepareListener?.({
         payload: {
           id: "next-capture",
@@ -150,6 +239,7 @@ describe("截图编辑器窗口拖动", () => {
           height: 600,
         },
       });
+      await Promise.resolve();
     });
 
     expect(screen.getByRole("button", { name: "移动截图" })).toHaveClass(
@@ -158,5 +248,58 @@ describe("截图编辑器窗口拖动", () => {
     expect(document.querySelector(".editor-stage canvas")).toHaveClass(
       "move-cursor",
     );
+  });
+
+  it("复制成功后关闭编辑器", async () => {
+    await renderLoadedEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: "复制当前图片" }));
+
+    await waitFor(() =>
+      expect(editorApi.copyCaptureFile).toHaveBeenCalledWith(
+        "/tmp/editor-snapshot.png",
+      ),
+    );
+    expect(windowApi.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("OCR 成功打开结果后关闭编辑器", async () => {
+    await renderLoadedEditor();
+
+    fireEvent.click(screen.getByRole("button", { name: "识别文字" }));
+
+    await waitFor(() =>
+      expect(editorApi.ocrRecognizeCapture).toHaveBeenCalled(),
+    );
+    expect(windowApi.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("另存为成功后关闭编辑器", async () => {
+    await renderLoadedEditor();
+    editorApi.chooseCaptureSavePath.mockResolvedValue("/tmp/saved.png");
+    editorApi.saveCaptureCopyFromFile.mockResolvedValue("/tmp/saved.png");
+
+    fireEvent.click(screen.getByRole("button", { name: "另存为" }));
+
+    await waitFor(() =>
+      expect(editorApi.saveCaptureCopyFromFile).toHaveBeenCalledWith(
+        "/tmp/editor-snapshot.png",
+        "/tmp/saved.png",
+      ),
+    );
+    expect(windowApi.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("取消另存为时保持编辑器打开", async () => {
+    await renderLoadedEditor();
+    editorApi.chooseCaptureSavePath.mockResolvedValue(null);
+
+    fireEvent.click(screen.getByRole("button", { name: "另存为" }));
+
+    await waitFor(() =>
+      expect(editorApi.chooseCaptureSavePath).toHaveBeenCalled(),
+    );
+    expect(editorApi.saveCaptureCopyFromFile).not.toHaveBeenCalled();
+    expect(windowApi.hide).not.toHaveBeenCalled();
   });
 });

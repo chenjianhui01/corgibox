@@ -601,6 +601,7 @@ export function CaptureEditor() {
     try {
       await copyCaptureFile(sourcePath);
       setStatus("当前编辑结果已复制到剪贴板");
+      await getCurrentWindow().hide();
     } catch (error) {
       setStatus(`复制失败：${String(error)}`);
     }
@@ -620,6 +621,7 @@ export function CaptureEditor() {
       }
       const savedPath = await saveCaptureCopyFromFile(sourcePath, path);
       setStatus(`已另存为：${savedPath}`);
+      await getCurrentWindow().hide();
     } catch (error) {
       setStatus(`另存失败：${String(error)}`);
     }
@@ -657,6 +659,7 @@ export function CaptureEditor() {
         options: { mode: "raw" },
       });
       setStatus("OCR 结果已打开");
+      await getCurrentWindow().hide();
     } catch (error) {
       setStatus(`文字识别失败：${String(error)}`);
     }
