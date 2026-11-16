@@ -663,7 +663,7 @@ export function CaptureEditor() {
         captureId: capture.id,
         imagePath: sourcePath,
         force: true,
-        options: { mode: "raw" },
+        options: { mode: "translate" },
       });
       setStatus("OCR 结果已打开");
       await getCurrentWindow().hide();

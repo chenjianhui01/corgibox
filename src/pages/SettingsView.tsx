@@ -1,6 +1,7 @@
 import {
   BadgeCheck,
   Check,
+  ChevronDown,
   Clipboard,
   KeyRound,
   Keyboard,
@@ -314,7 +315,10 @@ export function SettingsView() {
 
   const updateTranslationConfig = (
     patch: Partial<
-      Pick<TranslationModelConfig, "baseUrl" | "model" | "targetLanguage">
+      Pick<
+        TranslationModelConfig,
+        "baseUrl" | "model" | "targetLanguage" | "glossary"
+      >
     >,
   ) => {
     setTranslationConfig((current) =>
@@ -344,6 +348,7 @@ export function SettingsView() {
                 baseUrl: translationConfig.baseUrl,
                 model: translationConfig.model,
                 targetLanguage: translationConfig.targetLanguage,
+                glossary: translationConfig.glossary,
               },
               apiKey,
             )
@@ -503,19 +508,33 @@ export function SettingsView() {
               </label>
               <label>
                 <span>目标语言</span>
-                <select
-                  value={translationConfig.targetLanguage}
+                <div className="settings-select">
+                  <select
+                    value={translationConfig.targetLanguage}
+                    onChange={(event) =>
+                      updateTranslationConfig({
+                        targetLanguage: event.target
+                          .value as TranslationModelConfig["targetLanguage"],
+                      })
+                    }
+                  >
+                    <option value="auto">自动中英互译</option>
+                    <option value="zh-Hans">简体中文</option>
+                    <option value="en">English</option>
+                  </select>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </div>
+              </label>
+              <label className="translation-glossary">
+                <span>术语表</span>
+                <textarea
+                  rows={4}
+                  value={translationConfig.glossary}
+                  placeholder={"每行一个映射，例如：\nCorgiBox=柯基盒\nOCR=文字识别"}
                   onChange={(event) =>
-                    updateTranslationConfig({
-                      targetLanguage: event.target
-                        .value as TranslationModelConfig["targetLanguage"],
-                    })
+                    updateTranslationConfig({ glossary: event.target.value })
                   }
-                >
-                  <option value="auto">自动中英互译</option>
-                  <option value="zh-Hans">简体中文</option>
-                  <option value="en">English</option>
-                </select>
+                />
               </label>
               <label className="translation-api-key">
                 <span>

@@ -20,6 +20,7 @@ const api = vi.hoisted(() => {
     baseUrl: "https://api.deepseek.com/anthropic",
     model: "deepseek-flash",
     targetLanguage: "auto",
+    glossary: "",
     apiKeyConfigured: false,
   };
   return {
@@ -126,6 +127,7 @@ describe("设置页", () => {
           baseUrl: "https://api.deepseek.com/anthropic",
           model: "deepseek-flash",
           targetLanguage: "auto",
+          glossary: "",
         },
         "test-key",
       );

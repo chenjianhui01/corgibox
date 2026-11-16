@@ -90,6 +90,7 @@ pub fn run() {
             app.manage(window_picker::WindowPickerSession::default());
             app.manage(ocr::OcrService::default());
             app.manage(translation::TranslationService);
+            app.manage(translation::TranslationTaskState::default());
             app.manage(native_selection::NativeSelectionState::default());
             app.manage(settings);
             app.manage(database);
@@ -139,6 +140,7 @@ pub fn run() {
             translation::translation_get_config,
             translation::translation_update_config,
             translation::translation_translate_document,
+            translation::translation_cancel,
             translation::translation_test_connection,
             translation::translation_copy_text,
             settings::get_app_settings,

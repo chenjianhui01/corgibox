@@ -30,6 +30,7 @@ pub struct EditorSession(pub Mutex<Option<EditorPayload>>);
 pub struct OcrResultPayload {
     pub document_id: String,
     pub capture_id: String,
+    pub result_mode: String,
     pub path: String,
     pub text: String,
     pub original_text: String,
@@ -113,24 +114,30 @@ pub fn show_ocr_result(
         .get_webview_window("ocr-result")
         .ok_or_else(|| "ocr result window not found".to_string())?;
     let was_visible = window.is_visible().unwrap_or(false);
+    let translation_mode = payload.result_mode == "translation";
+    let (display_width, display_height, title) = if translation_mode {
+        (1040.0, 700.0, "截图翻译")
+    } else {
+        (820.0, 620.0, "OCR 结果")
+    };
 
     *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
     app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
         .map_err(|error| error.to_string())?;
-
-    if was_visible {
-        return Ok(payload);
-    }
-
+    window.set_title(title).map_err(|error| error.to_string())?;
     window
-        .set_size(LogicalSize::new(760.0, 520.0))
+        .set_size(LogicalSize::new(display_width, display_height))
         .map_err(|error| error.to_string())?;
-    center_on_cursor_monitor(app, &window, 760.0, 520.0)?;
+    if !was_visible {
+        center_on_cursor_monitor(app, &window, display_width, display_height)?;
+    }
     window
         .set_always_on_top(true)
         .map_err(|error| error.to_string())?;
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
+    if !was_visible {
+        window.show().map_err(|error| error.to_string())?;
+        window.set_focus().map_err(|error| error.to_string())?;
+    }
     Ok(payload)
 }
 

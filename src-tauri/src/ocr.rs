@@ -141,9 +141,17 @@ impl OcrService {
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        let text = match mode.as_str() {
-            "raw" | "code" => raw_text.clone(),
-            _ => smart_paragraph(&lines),
+        let (text, mode) = match mode.as_str() {
+            "raw" => (raw_text.clone(), "raw".to_string()),
+            "code" => (raw_text.clone(), "code".to_string()),
+            "translate" => {
+                if looks_like_code_or_terminal(&lines) {
+                    (raw_text.clone(), "code".to_string())
+                } else {
+                    (smart_paragraph(&lines), "paragraph".to_string())
+                }
+            }
+            _ => (smart_paragraph(&lines), "paragraph".to_string()),
         };
         let confidence = if lines.is_empty() {
             None
@@ -299,6 +307,56 @@ fn smart_paragraph(lines: &[OcrLine]) -> String {
         paragraphs.push(current.trim().to_string());
     }
     paragraphs.join("\n\n")
+}
+
+fn looks_like_code_or_terminal(lines: &[OcrLine]) -> bool {
+    let mut score = 0_u32;
+    let mut meaningful_lines = 0_u32;
+    for line in lines {
+        let text = line.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        meaningful_lines += 1;
+        let raw = line.text.as_str();
+        let trimmed = raw.trim_start();
+        if raw.len() > trimmed.len() + 1 || raw.starts_with('\t') {
+            score += 2;
+        }
+        if trimmed.starts_with("$ ")
+            || trimmed.starts_with("> ")
+            || trimmed.starts_with("PS ")
+            || trimmed.starts_with(">>> ")
+            || trimmed.starts_with("npm ")
+            || trimmed.starts_with("pnpm ")
+            || trimmed.starts_with("cargo ")
+            || trimmed.starts_with("git ")
+        {
+            score += 2;
+        }
+        for marker in [
+            "=>",
+            "::",
+            "();",
+            "{}",
+            "</",
+            "#include",
+            "Exception",
+            "Traceback",
+            "error:",
+            "warning:",
+            "panic:",
+        ] {
+            if text.contains(marker) {
+                score += 2;
+                break;
+            }
+        }
+        if text.ends_with(';') || text.ends_with('{') || text.ends_with('}') {
+            score += 1;
+        }
+    }
+    meaningful_lines > 0 && score >= 2 && score * 3 >= meaningful_lines
 }
 
 fn should_break(previous: &OcrLine, current: &OcrLine) -> bool {
@@ -635,6 +693,11 @@ fn build_payload(
     OcrResultPayload {
         document_id: document.id.clone(),
         capture_id: document.capture_id.clone(),
+        result_mode: if auto_translate {
+            "translation".to_string()
+        } else {
+            "ocr".to_string()
+        },
         path: path.to_string(),
         text: document.display_text().to_string(),
         original_text: document.text.clone(),
@@ -683,7 +746,7 @@ fn save_canvas_input(app: &AppHandle, capture_id: &str, data_url: &str) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::{is_cjk, needs_space, smart_paragraph, OcrLine};
+    use super::{is_cjk, looks_like_code_or_terminal, needs_space, smart_paragraph, OcrLine};
 
     fn line(text: &str, x: f64, y: f64, width: f64, height: f64) -> OcrLine {
         OcrLine {
@@ -729,5 +792,26 @@ mod tests {
         assert!(!needs_space('中', '文'));
         assert!(needs_space('a', 'b'));
         assert!(is_cjk('中'));
+    }
+
+    #[test]
+    fn detects_code_and_terminal_layouts() {
+        assert!(looks_like_code_or_terminal(&[
+            line("fn main() {", 0.1, 0.1, 0.3, 0.04),
+            line("    println!(\"hello\");", 0.1, 0.15, 0.4, 0.04),
+            line("}", 0.1, 0.2, 0.05, 0.04),
+        ]));
+        assert!(looks_like_code_or_terminal(&[
+            line("$ pnpm test", 0.1, 0.1, 0.3, 0.04),
+            line("error: test failed", 0.1, 0.15, 0.4, 0.04),
+        ]));
+    }
+
+    #[test]
+    fn keeps_natural_language_in_paragraph_mode() {
+        assert!(!looks_like_code_or_terminal(&[
+            line("This is a normal paragraph.", 0.1, 0.1, 0.5, 0.04),
+            line("It contains ordinary prose.", 0.1, 0.15, 0.5, 0.04),
+        ]));
     }
 }

@@ -17,6 +17,7 @@ import type {
   OcrTranslationPayload,
   TranslationDirection,
   TranslationModelConfig,
+  TranslationStyle,
   WindowPickerPayload,
 } from "../types";
 
@@ -38,6 +39,7 @@ export const defaultTranslationModelConfig: TranslationModelConfig = {
   baseUrl: "https://api.deepseek.com/anthropic",
   model: "deepseek-flash",
   targetLanguage: "auto",
+  glossary: "",
   apiKeyConfigured: false,
 };
 
@@ -116,11 +118,19 @@ export async function ocrRecognizeCapture(options: {
 export async function translateOcrDocument(
   documentId: string,
   direction: TranslationDirection = "auto",
+  translationStyle: TranslationStyle = "general",
+  requestId: string,
 ): Promise<OcrTranslationPayload> {
   return invoke<OcrTranslationPayload>("translation_translate_document", {
     documentId,
     direction,
+    translationStyle,
+    requestId,
   });
+}
+
+export async function cancelTranslation(requestId: string): Promise<boolean> {
+  return invoke<boolean>("translation_cancel", { requestId });
 }
 
 export async function translateTestConnection(): Promise<string> {
@@ -142,6 +152,7 @@ export async function updateTranslationModelConfig(
     baseUrl: config.baseUrl,
     model: config.model,
     targetLanguage: config.targetLanguage,
+    glossary: config.glossary,
     apiKey: apiKey?.trim() || null,
   });
 }

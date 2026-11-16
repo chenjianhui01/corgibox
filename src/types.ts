@@ -87,7 +87,8 @@ export interface WindowPickerPayload {
   initialWindowId: number | null;
 }
 
-export type OcrMode = "paragraph" | "raw" | "code";
+export type OcrMode = "paragraph" | "raw" | "code" | "translate";
+export type ResultMode = "ocr" | "translation";
 
 export interface OcrOptions {
   languages?: string[];
@@ -99,6 +100,7 @@ export interface OcrOptions {
 export interface OcrResultPayload {
   documentId: string;
   captureId: string;
+  resultMode: ResultMode;
   path: string;
   text: string;
   originalText: string;
@@ -127,6 +129,12 @@ export interface OcrTranslationPayload {
   durationMs: number;
 }
 
+export interface TranslationDeltaEvent {
+  requestId: string;
+  documentId: string;
+  delta: string;
+}
+
 export type ClipboardIntervalMs = 500 | 1000;
 
 export interface ShortcutSettings {
@@ -142,11 +150,18 @@ export interface ShortcutSettings {
 
 export type TranslationTargetLanguage = "auto" | "zh-Hans" | "en";
 export type TranslationDirection = "auto" | "zh-en" | "en-zh";
+export type TranslationStyle =
+  | "general"
+  | "technical"
+  | "code"
+  | "academic"
+  | "ui";
 
 export interface TranslationModelConfig {
   baseUrl: string;
   model: string;
   targetLanguage: TranslationTargetLanguage;
+  glossary: string;
   apiKeyConfigured: boolean;
 }
 

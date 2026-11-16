@@ -152,6 +152,7 @@ pub struct TranslationModelConfig {
     pub base_url: String,
     pub model: String,
     pub target_language: String,
+    pub glossary: String,
     pub api_key: String,
     pub updated_at: String,
 }
@@ -162,6 +163,7 @@ impl Default for TranslationModelConfig {
             base_url: "https://api.deepseek.com/anthropic".to_string(),
             model: "deepseek-flash".to_string(),
             target_language: "auto".to_string(),
+            glossary: String::new(),
             api_key: String::new(),
             updated_at: String::new(),
         }
@@ -285,6 +287,7 @@ impl Database {
                     base_url TEXT NOT NULL,
                     model TEXT NOT NULL,
                     target_language TEXT NOT NULL,
+                    glossary TEXT NOT NULL DEFAULT '',
                     api_key TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -330,6 +333,12 @@ impl Database {
         ensure_column(&connection, "activities", "source_app_icon_path", "TEXT")?;
         ensure_column(&connection, "capture_details", "preview_path", "TEXT")?;
         ensure_column(&connection, "clipboard_details", "preview_path", "TEXT")?;
+        ensure_column(
+            &connection,
+            "translation_model_config",
+            "glossary",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
         let schema_version = connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .map_err(|error| error.to_string())?;
@@ -828,7 +837,7 @@ impl Database {
         let connection = self.read_connection.lock().unwrap();
         connection
             .query_row(
-                "SELECT base_url, model, target_language, api_key, updated_at
+                "SELECT base_url, model, target_language, glossary, api_key, updated_at
                  FROM translation_model_config
                  WHERE id = 1",
                 [],
@@ -837,8 +846,9 @@ impl Database {
                         base_url: row.get(0)?,
                         model: row.get(1)?,
                         target_language: row.get(2)?,
-                        api_key: row.get(3)?,
-                        updated_at: row.get(4)?,
+                        glossary: row.get(3)?,
+                        api_key: row.get(4)?,
+                        updated_at: row.get(5)?,
                     })
                 },
             )
@@ -855,18 +865,20 @@ impl Database {
         connection
             .execute(
                 "INSERT INTO translation_model_config
-                 (id, base_url, model, target_language, api_key, updated_at)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5)
+                 (id, base_url, model, target_language, glossary, api_key, updated_at)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(id) DO UPDATE SET
                     base_url = excluded.base_url,
                     model = excluded.model,
                     target_language = excluded.target_language,
+                    glossary = excluded.glossary,
                     api_key = excluded.api_key,
                     updated_at = excluded.updated_at",
                 params![
                     &config.base_url,
                     &config.model,
                     &config.target_language,
+                    &config.glossary,
                     &config.api_key,
                     &config.updated_at
                 ],
@@ -1764,11 +1776,13 @@ mod tests {
                 base_url: "https://api.deepseek.com/anthropic".into(),
                 model: "deepseek-flash".into(),
                 target_language: "auto".into(),
+                glossary: "CorgiBox=柯基盒".into(),
                 api_key: "test-key".into(),
                 updated_at: "2026-11-16T09:00:00Z".into(),
             })
             .unwrap();
         assert_eq!(saved.model, "deepseek-flash");
+        assert_eq!(saved.glossary, "CorgiBox=柯基盒");
         assert_eq!(
             db.get_translation_model_config().unwrap().api_key,
             "test-key"
