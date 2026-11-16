@@ -22,6 +22,7 @@ import {
 } from "react";
 import {
   chooseCaptureSavePath,
+  captureSaveFileName,
   copyCaptureFile,
   getEditorSession,
   getCaptureImage,
@@ -614,7 +615,7 @@ export function CaptureEditor() {
     }
     try {
       const path = await chooseCaptureSavePath(
-        `柯基盒-${new Date().toISOString().slice(0, 10)}.png`,
+        captureSaveFileName(),
       );
       if (!path) {
         return;

@@ -13,6 +13,7 @@ const windowApi = vi.hoisted(() => ({
   hide: vi.fn(),
 }));
 const editorApi = vi.hoisted(() => ({
+  captureSaveFileName: vi.fn(),
   chooseCaptureSavePath: vi.fn(),
   copyCaptureFile: vi.fn(),
   getEditorSession: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
+  captureSaveFileName: editorApi.captureSaveFileName,
   chooseCaptureSavePath: editorApi.chooseCaptureSavePath,
   copyCaptureFile: editorApi.copyCaptureFile,
   getCaptureImage: editorApi.getCaptureImage,
@@ -80,6 +82,8 @@ describe("截图编辑器窗口拖动", () => {
     editorApi.getEditorSession.mockReset();
     editorApi.getEditorSession.mockResolvedValue(null);
     editorApi.chooseCaptureSavePath.mockReset();
+    editorApi.captureSaveFileName.mockReset();
+    editorApi.captureSaveFileName.mockReturnValue("20261116155640.png");
     editorApi.copyCaptureFile.mockReset();
     editorApi.copyCaptureFile.mockResolvedValue(undefined);
     editorApi.ocrRecognizeCapture.mockReset();
@@ -281,6 +285,11 @@ describe("截图编辑器窗口拖动", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "另存为" }));
 
+    await waitFor(() =>
+      expect(editorApi.chooseCaptureSavePath).toHaveBeenCalledWith(
+        "20261116155640.png",
+      ),
+    );
     await waitFor(() =>
       expect(editorApi.saveCaptureCopyFromFile).toHaveBeenCalledWith(
         "/tmp/editor-snapshot.png",

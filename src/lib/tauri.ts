@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { downloadDir, join } from "@tauri-apps/api/path";
 import { confirm, message, save } from "@tauri-apps/plugin-dialog";
 import type {
   AppInfo,
@@ -256,15 +257,29 @@ export async function saveCaptureCopyFromFile(
 }
 
 export async function chooseCaptureSavePath(
-  defaultPath: string,
+  defaultFileName: string,
 ): Promise<string | null> {
   if (!isTauri()) {
     return null;
   }
+  const directory = await downloadDir();
+  const defaultPath = await join(directory, defaultFileName);
   return save({
     defaultPath,
     filters: [{ name: "PNG 图片", extensions: ["png"] }],
   });
+}
+
+export function captureSaveFileName(date = new Date()): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join("").concat(".png");
 }
 
 export async function openCaptureEditor(id: string): Promise<void> {
