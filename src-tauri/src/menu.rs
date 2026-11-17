@@ -1,17 +1,11 @@
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager,
+    Emitter,
 };
 
 fn show_window(app: &tauri::AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.show();
-        if label == "quick" {
-            let _ = window.center();
-        }
-        let _ = window.set_focus();
-    }
+    let _ = crate::windows::show_application_window(app, label);
 }
 
 pub fn setup(app: &tauri::AppHandle) -> tauri::Result<()> {

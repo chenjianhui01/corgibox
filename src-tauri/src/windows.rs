@@ -64,6 +64,30 @@ pub struct OcrTranslationPayload {
 #[derive(Default)]
 pub struct OcrResultSession(pub Mutex<Option<OcrResultPayload>>);
 
+pub fn show_application_window(app: &AppHandle, label: &str) -> Result<(), String> {
+    let window = if let Some(window) = app.get_webview_window(label) {
+        window
+    } else if label == "main" {
+        WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            .title("柯基盒")
+            .inner_size(1120.0, 760.0)
+            .min_inner_size(880.0, 600.0)
+            .center()
+            .build()
+            .map_err(|error| format!("无法重新创建管理窗口：{error}"))?
+    } else {
+        return Err(format!("窗口不存在：{label}"));
+    };
+    #[cfg(target_os = "macos")]
+    app.show().map_err(|error| error.to_string())?;
+    let _ = window.unminimize();
+    window.show().map_err(|error| error.to_string())?;
+    if label == "quick" {
+        window.center().map_err(|error| error.to_string())?;
+    }
+    window.set_focus().map_err(|error| error.to_string())
+}
+
 pub fn show_capture_editor(
     app: &AppHandle,
     id: &str,

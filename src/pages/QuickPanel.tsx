@@ -251,6 +251,15 @@ export function QuickPanel() {
     }
   };
 
+  const openManagement = async () => {
+    try {
+      await showWindow("main");
+      await getCurrentWindow().hide();
+    } catch (error) {
+      setStatus(`打开管理窗口失败：${String(error)}`);
+    }
+  };
+
   const toggleClipboard = async () => {
     try {
       const paused = await setClipboardPaused(!clipboardPaused);
@@ -424,7 +433,7 @@ export function QuickPanel() {
 
       <footer className="quick-footer">
         <div className="empty-actions">
-          <button className="text-button" onClick={() => void showWindow("main")}>
+          <button className="text-button" onClick={() => void openManagement()}>
             打开管理窗口
           </button>
           <button

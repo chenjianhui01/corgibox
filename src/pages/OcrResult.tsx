@@ -380,19 +380,19 @@ export function OcrResult() {
       </div>
     </>
   );
-  const translationControls = (
+  const translationControls = translationBusy ? (
     <div className="ocr-panel-tools">
-      {translationBusy && (
-        <span className="ocr-translation-state">
-          <span className="editor-spinner" />
-          流式翻译中
-        </span>
-      )}
+      <span className="ocr-translation-state">
+        <span className="editor-spinner" />
+        流式翻译中
+      </span>
+    </div>
+  ) : (
+    <div className="ocr-panel-tools">
       <label className="ocr-select">
         <select
           aria-label="翻译场景"
           value={translationStyle}
-          disabled={translationBusy}
           onChange={(event) => {
             const style = event.target.value as TranslationStyle;
             setTranslationStyle(style);
@@ -421,7 +421,6 @@ export function OcrResult() {
         <select
           aria-label="翻译方向"
           value={translationDirection}
-          disabled={translationBusy}
           onChange={(event) => {
             const direction = event.target.value as TranslationDirection;
             setTranslationDirection(direction);

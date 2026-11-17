@@ -501,14 +501,7 @@ pub fn show_window(app: AppHandle, label: String) -> Result<(), String> {
         "logs" | "settings" => "main",
         other => other,
     };
-    let window = app
-        .get_webview_window(target_label)
-        .ok_or_else(|| format!("窗口不存在：{label}"))?;
-    window.show().map_err(|error| error.to_string())?;
-    if target_label == "quick" {
-        window.center().map_err(|error| error.to_string())?;
-    }
-    window.set_focus().map_err(|error| error.to_string())?;
+    crate::windows::show_application_window(&app, target_label)?;
     if matches!(label.as_str(), "logs" | "settings") {
         app.emit("navigate", label)
             .map_err(|error| error.to_string())?;

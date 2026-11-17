@@ -150,6 +150,9 @@ describe("OCR 翻译结果", () => {
     await waitFor(() =>
       expect(api.translateOcrDocument).toHaveBeenCalledTimes(1),
     );
+    expect(screen.queryByLabelText("翻译场景")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("翻译方向")).not.toBeInTheDocument();
+    expect(screen.getByText("流式翻译中")).toBeInTheDocument();
     const requestId = api.translateOcrDocument.mock.calls[0][3] as string;
     await waitFor(() =>
       expect(eventApi.handlers.has("translation-delta")).toBe(true),

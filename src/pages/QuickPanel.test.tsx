@@ -5,6 +5,8 @@ import { QuickPanel } from "./QuickPanel";
 const api = vi.hoisted(() => ({
   tauri: false,
   listActivities: vi.fn(),
+  showWindow: vi.fn(),
+  hide: vi.fn(),
   listeners: new Map<string, (event: unknown) => void>(),
 }));
 
@@ -14,8 +16,15 @@ vi.mock("../lib/tauri", async (importOriginal) => {
     ...actual,
     isTauri: () => api.tauri,
     listActivities: api.listActivities,
+    showWindow: api.showWindow,
   };
 });
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    hide: api.hide,
+  }),
+}));
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(
@@ -32,6 +41,10 @@ describe("快速面板", () => {
     api.listeners.clear();
     api.listActivities.mockReset();
     api.listActivities.mockResolvedValue([]);
+    api.showWindow.mockReset();
+    api.showWindow.mockResolvedValue(undefined);
+    api.hide.mockReset();
+    api.hide.mockResolvedValue(undefined);
     Object.defineProperty(document, "hidden", {
       configurable: true,
       value: false,
@@ -95,5 +108,15 @@ describe("快速面板", () => {
     api.listeners.get("clipboard-updated")?.({});
     await Promise.resolve();
     expect(api.listActivities).toHaveBeenCalledTimes(callsBeforeHide);
+  });
+
+  it("打开管理窗口后隐藏快速面板", async () => {
+    api.tauri = true;
+    render(<QuickPanel />);
+
+    fireEvent.click(screen.getByRole("button", { name: "打开管理窗口" }));
+
+    await waitFor(() => expect(api.showWindow).toHaveBeenCalledWith("main"));
+    expect(api.hide).toHaveBeenCalledTimes(1);
   });
 });
