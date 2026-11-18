@@ -17,13 +17,13 @@ pub struct NativeSelectionState {
 }
 
 impl NativeSelectionState {
-    fn try_begin(&self) -> bool {
+    pub(crate) fn try_begin(&self) -> bool {
         self.running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
     }
 
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         self.running.store(false, Ordering::Release);
     }
 }
@@ -225,7 +225,7 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
     Ok(finalized)
 }
 
-fn find_helper() -> Option<PathBuf> {
+pub(crate) fn find_helper() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("CORGIBOX_SCREEN_CAPTURE_SELECTION_HELPER") {
         let path = PathBuf::from(path);
         if path.is_file() {

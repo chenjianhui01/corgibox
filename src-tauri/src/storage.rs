@@ -1326,6 +1326,7 @@ fn capture_title(mode: &str) -> &'static str {
     match mode {
         "window" => "窗口截图",
         "fullscreen" => "全屏截图",
+        "long" => "长截图",
         "repeat" => "重复上次区域",
         _ => "区域截图",
     }
@@ -1406,6 +1407,32 @@ mod tests {
             activity.preview_path.as_deref(),
             Some(preview_path.as_str())
         );
+    }
+
+    #[test]
+    fn labels_new_long_capture_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png_named(dir.path(), "long.png");
+
+        db.insert_capture(NewCapture {
+            id: "capture-long".into(),
+            path,
+            mode: "long".into(),
+            width: 8,
+            height: 6,
+            copied_to_clipboard: true,
+            created_at: "2026-11-18T00:00:00Z".into(),
+            source_app_name: Some("Safari".into()),
+            source_app_bundle_id: Some("com.apple.Safari".into()),
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        let items = db.list_activities(ActivityQuery::default()).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].mode.as_deref(), Some("long"));
+        assert_eq!(items[0].title, "长截图");
     }
 
     #[test]

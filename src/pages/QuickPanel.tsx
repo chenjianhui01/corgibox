@@ -9,6 +9,7 @@ import {
   Search,
   Settings,
   Square,
+  StretchVertical,
   X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -28,6 +29,7 @@ import {
   showScreenCapturePermissionDialog,
   setClipboardPaused,
   showWindow,
+  startLongCapture,
   startNativeSelection,
   startScreenshotOcr,
   writeDiagnosticLog,
@@ -279,6 +281,27 @@ export function QuickPanel() {
     }
   };
 
+  const handleLongCapture = async () => {
+    setBusy(true);
+    setPermissionDenied(false);
+    setStatus("请选择要拼接的滚动区域，确认后向下滚动…");
+    try {
+      await writeDiagnosticLog("capture", "quick action requested: 长截图");
+      await startLongCapture();
+    } catch (error) {
+      const message = String(error);
+      if (message.includes("SCREEN_CAPTURE_DENIED")) {
+        setPermissionDenied(true);
+        setStatus("需要屏幕录制权限，授权后请重新打开柯基盒。");
+        await showScreenCapturePermissionDialog();
+      } else {
+        setStatus(`长截图失败：${message}`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const activateActivity = (item: ActivityRecord) => {
     if (item.kind === "capture") {
       void openCaptureEditor(item.id);
@@ -325,6 +348,16 @@ export function QuickPanel() {
           <ScanText size={20} />
           <span>截图 OCR</span>
           <kbd>⌃⌥O</kbd>
+        </button>
+        <button
+          className="capture-action"
+          aria-label="长截图"
+          disabled={busy}
+          onClick={() => void handleLongCapture()}
+        >
+          <StretchVertical size={20} />
+          <span>长截图</span>
+          <kbd>⌃⌥L</kbd>
         </button>
       </section>
 

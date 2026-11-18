@@ -30,6 +30,7 @@ export const defaultAppSettings: AppSettings = {
     windowCapture: "F2",
     windowCaptureAlt: "Control+Alt+W",
     fullscreenCapture: "Control+Alt+F",
+    longCapture: "Control+Alt+L",
     screenshotOcr: "Control+Alt+O",
     silentScreenshotOcr: "Control+Alt+Shift+O",
   },
@@ -83,6 +84,13 @@ export async function startNativeSelection(
     throw new Error("请在柯基盒桌面应用中使用截图功能");
   }
   await invoke("start_native_selection", { mode });
+}
+
+export async function startLongCapture(): Promise<void> {
+  if (!isTauri()) {
+    throw new Error("请在柯基盒桌面应用中使用长截图功能");
+  }
+  await invoke("start_long_capture");
 }
 
 export async function openWindowPicker(): Promise<void> {

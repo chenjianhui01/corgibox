@@ -2,6 +2,7 @@ mod capture;
 mod clipboard;
 mod commands;
 mod logging;
+mod long_capture;
 mod menu;
 mod native_selection;
 mod ocr;
@@ -140,6 +141,7 @@ pub fn run() {
             commands::capture_selected_window,
             commands::cancel_window_picker,
             native_selection::start_native_selection,
+            long_capture::start_long_capture,
             ocr::ocr_recognize_capture,
             ocr::ocr_get_session,
             ocr::ocr_update_text,

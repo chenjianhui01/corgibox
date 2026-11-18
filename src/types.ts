@@ -14,7 +14,7 @@ export interface AppInfo {
   logPath: string;
 }
 
-export type CaptureMode = "region" | "window" | "fullscreen";
+export type CaptureMode = "region" | "window" | "fullscreen" | "long";
 
 export interface CaptureRecord {
   id: string;
@@ -144,6 +144,7 @@ export interface ShortcutSettings {
   windowCapture: string;
   windowCaptureAlt: string;
   fullscreenCapture: string;
+  longCapture: string;
   screenshotOcr: string;
   silentScreenshotOcr: string;
 }

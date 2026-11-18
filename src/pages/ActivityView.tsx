@@ -14,6 +14,7 @@ import {
   Search,
   Sparkles,
   Square,
+  StretchVertical,
   Trash2,
   X,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import {
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
   showWindow,
+  startLongCapture,
   startNativeSelection,
   startScreenshotOcr,
   toggleActivityFavorite,
@@ -140,6 +142,7 @@ const captureModeLabels: Record<CaptureMode | "repeat", string> = {
   region: "区域截图",
   window: "窗口截图",
   fullscreen: "全屏截图",
+  long: "长截图",
   repeat: "重复上次区域",
 };
 
@@ -386,6 +389,26 @@ export function ActivityView({
     }
   };
 
+  const handleLongCapture = async () => {
+    setBusyMode("long");
+    setPermissionDenied(false);
+    setStatus("请选择滚动区域，确认后向下滚动拼接…");
+    try {
+      await startLongCapture();
+    } catch (error) {
+      const message = String(error);
+      if (message.includes("SCREEN_CAPTURE_DENIED")) {
+        setPermissionDenied(true);
+        setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
+        await showScreenCapturePermissionDialog();
+      } else {
+        setStatus(`长截图失败：${message}`);
+      }
+    } finally {
+      setBusyMode(null);
+    }
+  };
+
   const handleFavorite = async (item: ActivityRecord) => {
     try {
       await toggleActivityFavorite(item.id);
@@ -573,6 +596,14 @@ export function ActivityView({
           >
             <ScanText size={16} />
             截图 OCR
+          </button>
+          <button
+            className="secondary-button"
+            disabled={busyMode !== null}
+            onClick={() => void handleLongCapture()}
+          >
+            <StretchVertical size={16} />
+            长截图
           </button>
           <button
             className="primary-button"

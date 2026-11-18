@@ -6,6 +6,7 @@ const api = vi.hoisted(() => ({
   tauri: false,
   listActivities: vi.fn(),
   showWindow: vi.fn(),
+  startLongCapture: vi.fn(),
   hide: vi.fn(),
   listeners: new Map<string, (event: unknown) => void>(),
 }));
@@ -17,6 +18,7 @@ vi.mock("../lib/tauri", async (importOriginal) => {
     isTauri: () => api.tauri,
     listActivities: api.listActivities,
     showWindow: api.showWindow,
+    startLongCapture: api.startLongCapture,
   };
 });
 
@@ -43,6 +45,8 @@ describe("快速面板", () => {
     api.listActivities.mockResolvedValue([]);
     api.showWindow.mockReset();
     api.showWindow.mockResolvedValue(undefined);
+    api.startLongCapture.mockReset();
+    api.startLongCapture.mockResolvedValue(undefined);
     api.hide.mockReset();
     api.hide.mockResolvedValue(undefined);
     Object.defineProperty(document, "hidden", {
@@ -57,10 +61,22 @@ describe("快速面板", () => {
     expect(
       screen.getByRole("button", { name: "区域截图" }),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "长截图" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "搜索历史" })).toBeInTheDocument();
     expect(
       screen.getByPlaceholderText("搜索标题、来源或文字"),
     ).toBeInTheDocument();
+  });
+
+  it("长截图入口调用原生拼接命令", async () => {
+    api.tauri = true;
+    render(<QuickPanel />);
+
+    fireEvent.click(screen.getByRole("button", { name: "长截图" }));
+
+    await waitFor(() =>
+      expect(api.startLongCapture).toHaveBeenCalledTimes(1),
+    );
   });
 
   it("截图失败时使用右下角提示", async () => {

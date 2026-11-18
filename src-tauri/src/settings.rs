@@ -24,6 +24,7 @@ pub struct ShortcutSettings {
     pub window_capture: String,
     pub window_capture_alt: String,
     pub fullscreen_capture: String,
+    pub long_capture: String,
     pub screenshot_ocr: String,
     pub silent_screenshot_ocr: String,
 }
@@ -37,6 +38,7 @@ impl Default for ShortcutSettings {
             window_capture: "F2".to_string(),
             window_capture_alt: "Control+Alt+W".to_string(),
             fullscreen_capture: "Control+Alt+F".to_string(),
+            long_capture: "Control+Alt+L".to_string(),
             screenshot_ocr: "Control+Alt+O".to_string(),
             silent_screenshot_ocr: "Control+Alt+Shift+O".to_string(),
         }
@@ -52,6 +54,7 @@ impl ShortcutSettings {
         normalized.window_capture = normalized.window_capture.trim().to_string();
         normalized.window_capture_alt = normalized.window_capture_alt.trim().to_string();
         normalized.fullscreen_capture = normalized.fullscreen_capture.trim().to_string();
+        normalized.long_capture = normalized.long_capture.trim().to_string();
         normalized.screenshot_ocr = normalized.screenshot_ocr.trim().to_string();
         normalized.silent_screenshot_ocr = normalized.silent_screenshot_ocr.trim().to_string();
         normalized.validate()?;
@@ -108,6 +111,7 @@ impl ShortcutSettings {
                 "全屏截图",
                 &self.fullscreen_capture,
             ),
+            (ShortcutAction::LongCapture, "长截图", &self.long_capture),
             (
                 ShortcutAction::ScreenshotOcr,
                 "截图 OCR",
@@ -225,6 +229,7 @@ enum ShortcutAction {
     RegionCapture,
     WindowCapture,
     FullscreenCapture,
+    LongCapture,
     ScreenshotOcr,
     SilentScreenshotOcr,
 }
@@ -303,6 +308,7 @@ fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
         ShortcutAction::FullscreenCapture => {
             capture::start_background_capture(app.clone(), CaptureMode::Fullscreen)
         }
+        ShortcutAction::LongCapture => crate::long_capture::start_background(app.clone()),
         ShortcutAction::ScreenshotOcr => ocr::start_background_screenshot_ocr(app.clone(), false),
         ShortcutAction::SilentScreenshotOcr => {
             ocr::start_background_screenshot_ocr(app.clone(), true)
@@ -369,6 +375,7 @@ mod tests {
         assert_eq!(settings.clipboard_interval_ms, 1_000);
         assert_eq!(settings.shortcuts.region_capture, "F1");
         assert_eq!(settings.shortcuts.window_capture, "F2");
+        assert_eq!(settings.shortcuts.long_capture, "Control+Alt+L");
         assert_eq!(settings.shortcuts.quick_panel, "Control+Alt+Space");
     }
 

@@ -12,6 +12,7 @@ const api = vi.hoisted(() => {
       windowCapture: "F2",
       windowCaptureAlt: "Control+Alt+W",
       fullscreenCapture: "Control+Alt+F",
+      longCapture: "Control+Alt+L",
       screenshotOcr: "Control+Alt+O",
       silentScreenshotOcr: "Control+Alt+Shift+O",
     },

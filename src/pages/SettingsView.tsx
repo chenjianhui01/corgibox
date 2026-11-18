@@ -67,6 +67,11 @@ const shortcutRows: Array<{
     detail: "截取当前主显示器",
   },
   {
+    key: "longCapture",
+    label: "长截图",
+    detail: "选择区域后向下滚动，拼接为一张长图",
+  },
+  {
     key: "screenshotOcr",
     label: "截图 OCR",
     detail: "截图识别后打开结果窗口",

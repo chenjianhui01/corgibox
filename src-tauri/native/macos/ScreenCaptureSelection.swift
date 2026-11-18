@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
 import ScreenCaptureKit
@@ -8,6 +9,7 @@ import UniformTypeIdentifiers
 struct CaptureRequest: Decodable {
     let id: String
     let outputPath: String
+    let mode: String?
 }
 
 struct CaptureResponse: Encodable {
@@ -103,7 +105,7 @@ final class ScreenCaptureSession {
     private let plans: [CGDirectDisplayID: DisplayCapturePlan]
     private let displayOrder: [CGDirectDisplayID: Int]
 
-    init(screens: [DisplayScreenInfo]) async throws {
+    init(screens: [DisplayScreenInfo], excludingCurrentApplication: Bool = false) async throws {
         let contentStarted = ProcessInfo.processInfo.systemUptime
         let content: SCShareableContent
         do {
@@ -122,13 +124,18 @@ final class ScreenCaptureSession {
             }
         )
         var nextPlans: [CGDirectDisplayID: DisplayCapturePlan] = [:]
+        let excludedApplications = excludingCurrentApplication
+            ? content.applications.filter {
+                $0.processID == ProcessInfo.processInfo.processIdentifier
+            }
+            : []
         for display in content.displays {
             guard let screen = screens.first(where: { $0.displayId == display.displayID }) else {
                 continue
             }
             let filter = SCContentFilter(
                 display: display,
-                excludingApplications: [],
+                excludingApplications: excludedApplications,
                 exceptingWindows: []
             )
             let configuration = SCStreamConfiguration()
@@ -494,6 +501,9 @@ final class SelectionCoordinator {
     private var windowsByDisplay: [CGDirectDisplayID: SelectionWindow] = [:]
     private var viewsByDisplay: [CGDirectDisplayID: SelectionView] = [:]
     private var captureTask: Task<Void, Never>?
+    private var captureSession: ScreenCaptureSession?
+    private var scrollCapture: ScrollCaptureController?
+    private var previousApplication: NSRunningApplication?
     private var completedPath: String?
     private var completedWidth: Int?
     private var completedHeight: Int?
@@ -563,6 +573,10 @@ final class SelectionCoordinator {
             return response()
         }
 
+        let frontmostApplication = NSWorkspace.shared.frontmostApplication
+        if frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousApplication = frontmostApplication
+        }
         application.activate(ignoringOtherApps: true)
         for window in windowsByDisplay.values {
             window.orderFrontRegardless()
@@ -608,9 +622,14 @@ final class SelectionCoordinator {
         trace("capture task scheduled")
         captureTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let session = try await ScreenCaptureSession(screens: screens)
+                guard let self else { return }
+                let session = try await ScreenCaptureSession(
+                    screens: screens,
+                    excludingCurrentApplication: self.request.mode == "scroll"
+                )
                 performOnMain { [weak self] in
                     guard let self, !self.finished else { return }
+                    self.captureSession = session
                     traceTiming("capture-session-ready", since: startedAt)
                 }
 
@@ -680,6 +699,12 @@ final class SelectionCoordinator {
 
     private func complete(capture: DisplayCapture, selection: NSRect) {
         guard !finished else { return }
+        if request.mode == "scroll" {
+            MainActor.assumeIsolated {
+                beginScrollCapture(capture: capture, selection: selection)
+            }
+            return
+        }
         let image = capture.image
         let viewSize = capture.logicalSize
         let widthRatio = CGFloat(image.width) / max(viewSize.width, 1)
@@ -712,6 +737,88 @@ final class SelectionCoordinator {
         finish()
     }
 
+    @MainActor
+    private func beginScrollCapture(capture: DisplayCapture, selection: NSRect) {
+        guard let captureSession else {
+            fail("长截图会话尚未准备完成")
+            return
+        }
+        let screenFrame = matchingScreen(for: capture.displayId)?.frame
+            ?? NSScreen.main?.frame
+            ?? NSRect(x: 0, y: 0, width: capture.logicalSize.width, height: capture.logicalSize.height)
+        for window in windowsByDisplay.values {
+            window.orderOut(nil)
+        }
+        let selectionScreenRect = NSRect(
+            x: screenFrame.minX + selection.minX,
+            y: screenFrame.maxY - selection.maxY,
+            width: selection.width,
+            height: selection.height
+        )
+        let targetApplication = application(under: selectionScreenRect)
+            ?? previousApplication
+        let controller = ScrollCaptureController(
+            request: request,
+            session: captureSession,
+            displayId: capture.displayId,
+            selection: selection,
+            screenFrame: screenFrame,
+            initialCapture: capture
+        ) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let output):
+                self.completedPath = output.path
+                self.completedWidth = output.width
+                self.completedHeight = output.height
+            case .failure(let error):
+                self.errorMessage = error.localizedDescription
+            }
+            self.scrollCapture = nil
+            self.finish()
+        }
+        scrollCapture = controller
+        controller.start()
+        targetApplication?.activate(options: [])
+        previousApplication = nil
+    }
+
+    private func application(under selection: NSRect) -> NSRunningApplication? {
+        guard selection.width > 0,
+              selection.height > 0,
+              let windows = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements],
+                kCGNullWindowID
+              ) as? [[String: Any]] else {
+            return nil
+        }
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? selection.maxY
+        let center = NSPoint(
+            x: selection.midX,
+            y: primaryMaxY - selection.midY
+        )
+        let currentPid = ProcessInfo.processInfo.processIdentifier
+        let ownBundleId = Bundle.main.bundleIdentifier
+        for window in windows {
+            guard let layer = window[kCGWindowLayer as String] as? Int,
+                  layer == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? Int32,
+                  pid != currentPid,
+                  let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(
+                    dictionaryRepresentation: boundsDictionary as CFDictionary
+                  ),
+                  bounds.contains(center),
+                  let application = NSRunningApplication(processIdentifier: pid),
+                  application.bundleIdentifier != ownBundleId,
+                  application.bundleIdentifier != "com.chenjianhui01.corgibox" else {
+                continue
+            }
+            return application
+        }
+        return nil
+    }
+
     private func cancel() {
         trace("selection cancelled")
         errorMessage = "截图已取消"
@@ -729,7 +836,9 @@ final class SelectionCoordinator {
         }
         windowsByDisplay.removeAll()
         viewsByDisplay.removeAll()
-        NSApplication.shared.stop(nil)
+        ScreenCaptureSelectionCLI.emit(response())
+        fflush(stdout)
+        exit(0)
     }
 
     private func response() -> CaptureResponse {
@@ -746,6 +855,10 @@ final class SelectionCoordinator {
 @main
 struct ScreenCaptureSelectionCLI {
     static func main() async {
+        if CommandLine.arguments.count == 2,
+           CommandLine.arguments[1] == "--self-test" {
+            exit(ScrollCaptureSelfTest.run() ? 0 : 1)
+        }
         guard CommandLine.arguments.count == 2 else {
             emitError(id: "unknown", message: "缺少请求 JSON")
             return
