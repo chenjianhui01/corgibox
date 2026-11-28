@@ -287,6 +287,8 @@ export interface EditorSession {
   path: string;
   width: number;
   height: number;
+  inline: boolean;
+  toolbarAbove: boolean;
 }
 
 export async function getEditorSession(): Promise<EditorSession | null> {

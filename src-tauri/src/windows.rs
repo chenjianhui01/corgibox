@@ -1,7 +1,8 @@
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
+    WebviewWindowBuilder,
 };
 
 const EDITOR_TOOLBAR_HEIGHT: f64 = 58.0;
@@ -20,6 +21,8 @@ pub struct EditorPayload {
     pub path: String,
     pub width: u32,
     pub height: u32,
+    pub inline: bool,
+    pub toolbar_above: bool,
 }
 
 #[derive(Default)]
@@ -122,12 +125,86 @@ pub fn show_capture_editor(
         path: path.to_string(),
         width,
         height,
+        inline: false,
+        toolbar_above: false,
     };
     *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to("editor", "editor-prepare", payload)
         .map_err(|error| error.to_string())
+}
+
+pub fn show_capture_editor_inline(
+    app: &AppHandle,
+    id: &str,
+    path: &str,
+    width: u32,
+    height: u32,
+    x: f64,
+    y: f64,
+    logical_width: f64,
+    logical_height: f64,
+    screen_visible_top: f64,
+    screen_visible_bottom: f64,
+) -> Result<(), String> {
+    if logical_width < 280.0 || logical_height < 180.0 {
+        return Err("选区过小，无法原位显示编辑工具栏".to_string());
+    }
+    let (window_y, window_height, toolbar_above) = inline_editor_placement(
+        y,
+        logical_width,
+        logical_height,
+        screen_visible_top,
+        screen_visible_bottom,
+    )?;
+    let window = app
+        .get_webview_window("editor")
+        .ok_or_else(|| "editor window not found".to_string())?;
+    if window.is_visible().unwrap_or(false) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    window
+        .set_size(LogicalSize::new(logical_width, window_height))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_position(LogicalPosition::new(x, window_y))
+        .map_err(|error| error.to_string())?;
+    let payload = EditorPayload {
+        id: id.to_string(),
+        path: path.to_string(),
+        width,
+        height,
+        inline: true,
+        toolbar_above,
+    };
+    *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
+    window.show().map_err(|error| error.to_string())?;
+    window.set_focus().map_err(|error| error.to_string())?;
+    app.emit_to("editor", "editor-prepare", payload)
+        .map_err(|error| error.to_string())
+}
+
+fn inline_editor_placement(
+    selection_y: f64,
+    logical_width: f64,
+    logical_height: f64,
+    screen_visible_top: f64,
+    screen_visible_bottom: f64,
+) -> Result<(f64, f64, bool), String> {
+    let toolbar_height = if logical_width < 720.0 { 104.0 } else { 64.0 };
+    let gap = 6.0;
+    let required_space = toolbar_height + gap;
+    let space_below = screen_visible_bottom - (selection_y + logical_height);
+    let space_above = selection_y - screen_visible_top;
+    let window_height = logical_height + required_space;
+    if space_below >= required_space {
+        Ok((selection_y, window_height, false))
+    } else if space_above >= required_space {
+        Ok((selection_y - required_space, window_height, true))
+    } else {
+        Err("选区上下空间不足，无法原位显示编辑工具栏".to_string())
+    }
 }
 
 pub fn show_ocr_result(
@@ -316,7 +393,7 @@ fn centered_position(
 
 #[cfg(test)]
 mod tests {
-    use super::{centered_position, pinned_window_size};
+    use super::{centered_position, inline_editor_placement, pinned_window_size};
 
     #[test]
     fn centers_editor_on_monitor() {
@@ -347,5 +424,28 @@ mod tests {
         let (width, height) = pinned_window_size(6000, 4000, 2560, 1440, 1.0);
         assert!((width - 1728.0).abs() < 0.01);
         assert!((height - 1152.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn places_inline_toolbar_below_without_covering_image() {
+        let (window_y, window_height, toolbar_above) =
+            inline_editor_placement(100.0, 800.0, 400.0, 25.0, 1055.0).unwrap();
+        assert_eq!(window_y, 100.0);
+        assert_eq!(window_height, 470.0);
+        assert!(!toolbar_above);
+    }
+
+    #[test]
+    fn moves_inline_toolbar_above_when_bottom_space_is_short() {
+        let (window_y, window_height, toolbar_above) =
+            inline_editor_placement(900.0, 800.0, 100.0, 25.0, 1055.0).unwrap();
+        assert_eq!(window_y, 830.0);
+        assert_eq!(window_height, 170.0);
+        assert!(toolbar_above);
+    }
+
+    #[test]
+    fn rejects_inline_layout_without_outer_toolbar_space() {
+        assert!(inline_editor_placement(25.0, 800.0, 1030.0, 25.0, 1055.0).is_err());
     }
 }

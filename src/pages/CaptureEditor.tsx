@@ -52,6 +52,8 @@ type EditorSource = {
   path: string;
   width: number;
   height: number;
+  inline: boolean;
+  toolbarAbove: boolean;
 };
 
 const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
@@ -253,6 +255,8 @@ export function CaptureEditor() {
   const mosaicSource = useRef<HTMLCanvasElement | null>(null);
   const draft = useRef<Shape | null>(null);
   const [capture, setCapture] = useState<CaptureImage | null>(null);
+  const [inlineMode, setInlineMode] = useState(false);
+  const [toolbarAbove, setToolbarAbove] = useState(false);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [tool, setTool] = useState<Tool>("move");
   const toolRef = useRef<Tool>("move");
@@ -352,6 +356,8 @@ export function CaptureEditor() {
     }
     toolRef.current = "move";
     setTool("move");
+    setInlineMode(source.inline);
+    setToolbarAbove(source.toolbarAbove);
     draft.current = null;
     setTextDraft(null);
     if (lastLoadedId.current === source.id) {
@@ -717,7 +723,13 @@ export function CaptureEditor() {
 
   return (
     <main
-      className="editor-page"
+      className={[
+        "editor-page",
+        inlineMode ? "inline-editor" : "",
+        inlineMode && toolbarAbove ? "toolbar-above" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       onPointerDown={handleBackgroundPointerDown}
     >
       <section className="editor-stage">

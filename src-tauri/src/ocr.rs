@@ -583,6 +583,58 @@ pub async fn ocr_recognize_capture(
     force: Option<bool>,
     auto_translate: Option<bool>,
 ) -> Result<OcrResultPayload, String> {
+    recognize_capture(
+        app,
+        store.inner().clone(),
+        database.inner().clone(),
+        service.inner().clone(),
+        capture_id,
+        image_path,
+        image_data_url,
+        options,
+        force,
+        auto_translate,
+    )
+    .await
+}
+
+pub fn start_background_capture_ocr(app: AppHandle, capture_id: String, auto_translate: bool) {
+    tauri::async_runtime::spawn(async move {
+        let store = app.state::<LogStore>().inner().clone();
+        let database = app.state::<Database>().inner().clone();
+        let service = app.state::<OcrService>().inner().clone();
+        let result = recognize_capture(
+            app.clone(),
+            store.clone(),
+            database,
+            service,
+            capture_id.clone(),
+            None,
+            None,
+            None,
+            Some(true),
+            Some(auto_translate),
+        )
+        .await;
+        if let Err(error) = result {
+            let _ = store.append(LogLevel::Warn, "ocr", &error);
+            let _ = app.emit("capture-failed", error);
+        }
+    });
+}
+
+async fn recognize_capture(
+    app: AppHandle,
+    store: LogStore,
+    database: Database,
+    service: OcrService,
+    capture_id: String,
+    image_path: Option<String>,
+    image_data_url: Option<String>,
+    options: Option<OcrOptions>,
+    force: Option<bool>,
+    auto_translate: Option<bool>,
+) -> Result<OcrResultPayload, String> {
     let capture = database.get_capture_image(&capture_id)?;
     if !force.unwrap_or(false) && image_path.is_none() && image_data_url.is_none() {
         if let Some(document) = database.latest_ocr_document_for_capture(&capture_id)? {
@@ -606,9 +658,6 @@ pub async fn ocr_recognize_capture(
         PathBuf::from(&capture.path)
     };
     let options = options.unwrap_or_default();
-    let store = store.inner().clone();
-    let database = database.inner().clone();
-    let service = service.inner().clone();
     let input_for_task = input_path.clone();
     let started = Instant::now();
     let result =

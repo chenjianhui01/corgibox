@@ -1814,6 +1814,83 @@ html.editor-window body {
   -webkit-backdrop-filter: blur(30px) saturate(1.22);
 }
 
+.editor-page.inline-editor {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.editor-page.inline-editor.toolbar-above {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.inline-editor .editor-stage {
+  position: relative;
+  inset: auto;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--editor-active);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.inline-editor.toolbar-above .editor-stage {
+  grid-row: 2;
+}
+
+.inline-editor .editor-stage canvas {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.inline-editor .editor-status {
+  top: 8px;
+  left: 8px;
+}
+
+.inline-editor .editor-loading {
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.inline-editor .editor-bottom-bar {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: 5;
+  min-height: 64px;
+  margin-top: 6px;
+  border: 1px solid var(--editor-divider);
+  border-radius: 8px;
+  background: rgba(48, 53, 57, 0.82);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.inline-editor.toolbar-above .editor-bottom-bar {
+  grid-row: 1;
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+
+.inline-editor .editor-drag-handle {
+  display: none;
+}
+
 .editor-stage {
   position: relative;
   display: grid;
@@ -2109,6 +2186,10 @@ html.editor-window body {
     gap: 7px 8px;
     min-height: 104px;
     padding: 9px 10px;
+  }
+
+  .inline-editor .editor-bottom-bar {
+    min-height: 104px;
   }
 
   .editor-drag-handle {

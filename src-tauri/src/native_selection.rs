@@ -4,12 +4,13 @@ use crate::storage::{Database, NewCapture};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Clone, Default)]
 pub struct NativeSelectionState {
@@ -43,7 +44,68 @@ struct SelectionResponse {
     selection_path: Option<String>,
     width: Option<u32>,
     height: Option<u32>,
+    selection_x: Option<f64>,
+    selection_y: Option<f64>,
+    selection_width: Option<f64>,
+    selection_height: Option<f64>,
+    screen_visible_top: Option<f64>,
+    screen_visible_bottom: Option<f64>,
+    action: Option<String>,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SelectionGeometry {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    screen_visible_top: f64,
+    screen_visible_bottom: f64,
+}
+
+impl SelectionGeometry {
+    fn from_response(response: &SelectionResponse) -> Option<Self> {
+        let geometry = Self {
+            x: response.selection_x?,
+            y: response.selection_y?,
+            width: response.selection_width?,
+            height: response.selection_height?,
+            screen_visible_top: response.screen_visible_top?,
+            screen_visible_bottom: response.screen_visible_bottom?,
+        };
+        (geometry.width > 0.0 && geometry.height > 0.0).then_some(geometry)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectionAction {
+    Annotate,
+    Copy,
+    Save,
+    Pin,
+    Ocr,
+    Translate,
+    Long,
+}
+
+impl SelectionAction {
+    fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value.unwrap_or("annotate") {
+            "annotate" => Ok(Self::Annotate),
+            "copy" => Ok(Self::Copy),
+            "save" => Ok(Self::Save),
+            "pin" => Ok(Self::Pin),
+            "ocr" => Ok(Self::Ocr),
+            "translate" => Ok(Self::Translate),
+            "long" => Ok(Self::Long),
+            other => Err(format!("不支持的截图工具条动作：{other}")),
+        }
+    }
+
+    fn opens_editor(self) -> bool {
+        matches!(self, Self::Annotate | Self::Long)
+    }
 }
 
 #[tauri::command]
@@ -124,6 +186,18 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
     let icon_dir = data_dir.join("assets").join("source-icons");
     let source_app_task =
         std::thread::spawn(move || crate::source_app::current_source_app(&icon_dir));
+    let hidden_windows = ["main", "quick"]
+        .into_iter()
+        .filter_map(|label| {
+            app.get_webview_window(label).map(|window| {
+                let visible = window.is_visible().unwrap_or(false);
+                if visible {
+                    let _ = window.hide();
+                }
+                (window, visible)
+            })
+        })
+        .collect::<Vec<_>>();
     let request_ready_ms = trigger_started.elapsed().as_millis();
     let request = SelectionRequest {
         id: id.clone(),
@@ -132,12 +206,16 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
     };
     let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
     let helper_started = Instant::now();
-    let output = Command::new(&helper)
-        .arg(payload)
-        .output()
-        .map_err(|error| format!("无法启动原生截图选区：{error}"))?;
+    let output = match Command::new(&helper).arg(payload).output() {
+        Ok(output) => output,
+        Err(error) => {
+            restore_windows(&hidden_windows);
+            return Err(format!("无法启动原生截图选区：{error}"));
+        }
+    };
     let helper_lifetime_ms = helper_started.elapsed().as_millis();
     if !output.status.success() {
+        restore_windows(&hidden_windows);
         return Err(format!(
             "原生截图选区退出异常：{}",
             String::from_utf8_lossy(&output.stderr)
@@ -160,69 +238,184 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
             source_app.name.as_deref().unwrap_or("unknown")
         ),
     );
-    let response: SelectionResponse = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("原生截图选区响应无效：{error}"))?;
+    let response: SelectionResponse = match serde_json::from_slice(&output.stdout) {
+        Ok(response) => response,
+        Err(error) => {
+            restore_windows(&hidden_windows);
+            return Err(format!("原生截图选区响应无效：{error}"));
+        }
+    };
     if response.id != id {
+        restore_windows(&hidden_windows);
         return Err("原生截图选区响应 ID 不匹配".to_string());
     }
     if let Some(error) = response.error {
+        restore_windows(&hidden_windows);
         return Err(error);
     }
-    let selected_path = response
-        .selection_path
-        .ok_or_else(|| "原生截图选区没有返回图片".to_string())?;
-    let (width, height) = image::image_dimensions(&selected_path)
-        .map_err(|error| format!("无法读取截图：{error}"))?;
-    let width = response.width.unwrap_or(width);
-    let height = response.height.unwrap_or(height);
+    let selection_geometry = SelectionGeometry::from_response(&response);
+    let result = (|| -> Result<CaptureRecord, String> {
+        let action = SelectionAction::parse(response.action.as_deref())?;
+        let selected_path = response
+            .selection_path
+            .ok_or_else(|| "原生截图选区没有返回图片".to_string())?;
+        let (width, height) = image::image_dimensions(&selected_path)
+            .map_err(|error| format!("无法读取截图：{error}"))?;
+        let width = response.width.unwrap_or(width);
+        let height = response.height.unwrap_or(height);
 
-    let record = CaptureRecord {
-        id: id.clone(),
-        path: selected_path,
-        mode: mode_slug.to_string(),
-        captured_at: timestamp.to_rfc3339(),
-        width,
-        height,
-        copied_to_clipboard: None,
-        preview_data_url: String::new(),
-    };
-    let database = app.state::<Database>();
-    database
-        .insert_capture(NewCapture {
-            id: record.id.clone(),
-            path: record.path.clone(),
-            mode: record.mode.clone(),
-            width: record.width,
-            height: record.height,
-            copied_to_clipboard: false,
-            created_at: record.captured_at.clone(),
-            source_app_name: source_app.name,
-            source_app_bundle_id: source_app.bundle_id,
-            source_app_icon_path: source_app.icon_path,
-        })
-        .map_err(|error| format!("保存截图历史失败：{error}"))?;
+        let record = CaptureRecord {
+            id: id.clone(),
+            path: selected_path,
+            mode: if action == SelectionAction::Long {
+                "long".to_string()
+            } else {
+                mode_slug.to_string()
+            },
+            captured_at: timestamp.to_rfc3339(),
+            width,
+            height,
+            copied_to_clipboard: None,
+            preview_data_url: String::new(),
+        };
+        let database = app.state::<Database>();
+        database
+            .insert_capture(NewCapture {
+                id: record.id.clone(),
+                path: record.path.clone(),
+                mode: record.mode.clone(),
+                width: record.width,
+                height: record.height,
+                copied_to_clipboard: false,
+                created_at: record.captured_at.clone(),
+                source_app_name: source_app.name,
+                source_app_bundle_id: source_app.bundle_id,
+                source_app_icon_path: source_app.icon_path,
+            })
+            .map_err(|error| format!("保存截图历史失败：{error}"))?;
 
-    for label in ["main", "quick"] {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.hide();
+        if action == SelectionAction::Annotate {
+            let inline_result = selection_geometry
+                .map(|geometry| {
+                    crate::windows::show_capture_editor_inline(
+                        app,
+                        &record.id,
+                        &record.path,
+                        record.width,
+                        record.height,
+                        geometry.x,
+                        geometry.y,
+                        geometry.width,
+                        geometry.height,
+                        geometry.screen_visible_top,
+                        geometry.screen_visible_bottom,
+                    )
+                })
+                .unwrap_or_else(|| Err("缺少选区位置，无法原位打开编辑器".to_string()));
+            if inline_result.is_err() {
+                crate::windows::show_capture_editor(
+                    app,
+                    &record.id,
+                    &record.path,
+                    record.width,
+                    record.height,
+                )?;
+            }
+        } else if action.opens_editor() {
+            crate::windows::show_capture_editor(
+                app,
+                &record.id,
+                &record.path,
+                record.width,
+                record.height,
+            )?;
+        }
+        let store = app.state::<LogStore>().inner().clone();
+        let database = app.state::<Database>().inner().clone();
+        let finalized = tauri::async_runtime::block_on(capture::finalize_capture_record(
+            app.clone(),
+            store,
+            database,
+            record,
+        ))?;
+        apply_action(app, action, &finalized)?;
+        let _ = app.state::<LogStore>().append(
+            LogLevel::Info,
+            "capture",
+            &format!(
+                "selection action dispatched action={:?} capture={} width={} height={}",
+                action, finalized.id, finalized.width, finalized.height
+            ),
+        );
+        Ok(finalized)
+    })();
+    if result.is_err() {
+        restore_windows(&hidden_windows);
+    }
+    result
+}
+
+fn restore_windows(windows: &[(tauri::WebviewWindow, bool)]) {
+    for (window, visible) in windows {
+        if *visible {
+            let _ = window.show();
+            if window.label() == "quick" {
+                let _ = window.center();
+                let _ = window.set_focus();
+            }
         }
     }
-    crate::windows::show_capture_editor(
-        app,
-        &record.id,
-        &record.path,
-        record.width,
-        record.height,
-    )?;
-    let store = app.state::<LogStore>().inner().clone();
-    let database = app.state::<Database>().inner().clone();
-    let finalized = tauri::async_runtime::block_on(capture::finalize_capture_record(
-        app.clone(),
-        store,
-        database,
-        record,
-    ))?;
-    Ok(finalized)
+}
+
+fn apply_action(
+    app: &AppHandle,
+    action: SelectionAction,
+    record: &CaptureRecord,
+) -> Result<(), String> {
+    match action {
+        SelectionAction::Annotate | SelectionAction::Copy | SelectionAction::Long => Ok(()),
+        SelectionAction::Save => save_capture_as(app, record),
+        SelectionAction::Pin => crate::windows::show_pinned_capture(
+            app,
+            &record.id,
+            &record.path,
+            record.width,
+            record.height,
+        ),
+        SelectionAction::Ocr => {
+            crate::ocr::start_background_capture_ocr(app.clone(), record.id.clone(), false);
+            Ok(())
+        }
+        SelectionAction::Translate => {
+            crate::ocr::start_background_capture_ocr(app.clone(), record.id.clone(), true);
+            Ok(())
+        }
+    }
+}
+
+fn save_capture_as(app: &AppHandle, record: &CaptureRecord) -> Result<(), String> {
+    let file_name = Path::new(&record.path)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Screenshot.png");
+    #[cfg(target_os = "macos")]
+    let _ = app.show();
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title("另存截图")
+        .set_file_name(file_name)
+        .add_filter("PNG 图片", &["png"])
+        .blocking_save_file()
+    else {
+        return Ok(());
+    };
+    let mut path = path.into_path().map_err(|error| error.to_string())?;
+    if path.extension().is_none() {
+        path.set_extension("png");
+    }
+    fs::copy(&record.path, &path).map_err(|error| format!("另存截图失败：{error}"))?;
+    Ok(())
 }
 
 pub(crate) fn find_helper() -> Option<PathBuf> {
@@ -254,7 +447,7 @@ pub(crate) fn find_helper() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::NativeSelectionState;
+    use super::{NativeSelectionState, SelectionAction, SelectionGeometry, SelectionResponse};
 
     #[test]
     fn allows_only_one_active_selection() {
@@ -263,5 +456,61 @@ mod tests {
         assert!(!state.try_begin());
         state.finish();
         assert!(state.try_begin());
+    }
+
+    #[test]
+    fn selection_action_defaults_to_annotate() {
+        assert_eq!(
+            SelectionAction::parse(None).unwrap(),
+            SelectionAction::Annotate
+        );
+        assert!(SelectionAction::Annotate.opens_editor());
+    }
+
+    #[test]
+    fn selection_action_accepts_quick_actions() {
+        assert_eq!(
+            SelectionAction::parse(Some("copy")).unwrap(),
+            SelectionAction::Copy
+        );
+        assert_eq!(
+            SelectionAction::parse(Some("translate")).unwrap(),
+            SelectionAction::Translate
+        );
+        assert_eq!(
+            SelectionAction::parse(Some("long")).unwrap(),
+            SelectionAction::Long
+        );
+        assert!(SelectionAction::Long.opens_editor());
+    }
+
+    #[test]
+    fn selection_action_rejects_unknown_values() {
+        assert!(SelectionAction::parse(Some("shell")).is_err());
+    }
+
+    #[test]
+    fn parses_inline_editor_geometry() {
+        let response = SelectionResponse {
+            id: "capture-1".into(),
+            selection_path: Some("/tmp/capture.png".into()),
+            width: Some(800),
+            height: Some(600),
+            selection_x: Some(120.0),
+            selection_y: Some(80.0),
+            selection_width: Some(400.0),
+            selection_height: Some(300.0),
+            screen_visible_top: Some(25.0),
+            screen_visible_bottom: Some(1055.0),
+            action: Some("annotate".into()),
+            error: None,
+        };
+        let geometry = SelectionGeometry::from_response(&response).unwrap();
+        assert_eq!(geometry.x, 120.0);
+        assert_eq!(geometry.y, 80.0);
+        assert_eq!(geometry.width, 400.0);
+        assert_eq!(geometry.height, 300.0);
+        assert_eq!(geometry.screen_visible_top, 25.0);
+        assert_eq!(geometry.screen_visible_bottom, 1055.0);
     }
 }

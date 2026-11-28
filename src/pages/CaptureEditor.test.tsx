@@ -65,6 +65,8 @@ let editorPrepareListener:
         path: string;
         width: number;
         height: number;
+        inline: boolean;
+        toolbarAbove: boolean;
       };
     }) => void)
   | undefined;
@@ -179,6 +181,8 @@ describe("截图编辑器窗口拖动", () => {
       path: "/tmp/capture-actions.png",
       width: 800,
       height: 600,
+      inline: false,
+      toolbarAbove: false,
     });
     render(<CaptureEditor />);
     await screen.findByText("拖动画布可移动截图");
@@ -193,6 +197,28 @@ describe("截图编辑器窗口拖动", () => {
 
     await waitFor(() =>
       expect(windowApi.startDragging).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("原位编辑会切换为选区覆盖布局", async () => {
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      value: {},
+    });
+    editorApi.getEditorSession.mockResolvedValue({
+      id: "capture-inline",
+      path: "/tmp/capture-inline.png",
+      width: 800,
+      height: 600,
+      inline: true,
+      toolbarAbove: true,
+    });
+    render(<CaptureEditor />);
+
+    await screen.findByText("拖动画布可移动截图");
+    expect(screen.getByRole("main")).toHaveClass(
+      "inline-editor",
+      "toolbar-above",
     );
   });
 
@@ -241,6 +267,8 @@ describe("截图编辑器窗口拖动", () => {
           path: "/tmp/next-capture.png",
           width: 800,
           height: 600,
+          inline: false,
+          toolbarAbove: false,
         },
       });
       await Promise.resolve();
