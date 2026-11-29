@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 IDENTITY="CorgiBox Local Signing"
 KEYCHAIN="$HOME/Library/Keychains/corgibox-signing.keychain-db"
 PASSWORD_FILE="$HOME/Library/Application Support/com.chenjianhui01.corgibox/signing-keychain-password"
-APP="${1:-src-tauri/target/debug/bundle/macos/CorgiBox.app}"
+APP="${1:-src-tauri/target/release/bundle/macos/CorgiBox.app}"
 if [[ "$APP" != /* ]]; then
   APP="$PWD/$APP"
 fi

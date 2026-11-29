@@ -40,3 +40,9 @@ keyring = { version = "3.6.3", default-features = false, features = ["apple-nati
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSImage", "NSPasteboard", "NSRunningApplication", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = "symbols"
