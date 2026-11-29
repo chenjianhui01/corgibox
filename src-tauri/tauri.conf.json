@@ -82,6 +82,21 @@
         "skipTaskbar": true,
         "acceptFirstMouse": true,
         "visible": false
+      },
+      {
+        "label": "capture-toast",
+        "title": "柯基盒操作提示",
+        "url": "index.html?window=capture-toast",
+        "width": 380,
+        "height": 92,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "focus": false,
+        "visible": false
       }
     ],
     "security": {

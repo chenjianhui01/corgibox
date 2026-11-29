@@ -104,6 +104,21 @@ func matchingScreen(for displayId: CGDirectDisplayID) -> NSScreen? {
     return nil
 }
 
+func topLeftScreenRect(_ cocoaRect: NSRect, mainScreenHeight: CGFloat) -> NSRect {
+    NSRect(
+        x: cocoaRect.minX,
+        y: mainScreenHeight - cocoaRect.maxY,
+        width: cocoaRect.width,
+        height: cocoaRect.height
+    )
+}
+
+func mainScreenLogicalHeight() -> CGFloat {
+    matchingScreen(for: CGMainDisplayID())?.frame.height
+        ?? NSScreen.screens.first?.frame.height
+        ?? 0
+}
+
 func writePNG(_ image: CGImage, to url: URL) throws {
     guard let destination = CGImageDestinationCreateWithURL(
         url as CFURL,
@@ -406,6 +421,17 @@ private final class SelectionActionBar: NSVisualEffectView {
     }
 
     func selfTest() -> Bool {
+        let converted = topLeftScreenRect(
+            NSRect(x: 100, y: 780, width: 300, height: 200),
+            mainScreenHeight: 1080
+        )
+        guard converted.minX == 100,
+              converted.minY == 100,
+              converted.width == 300,
+              converted.height == 200 else {
+            return false
+        }
+
         let buttons = subviews.compactMap { $0 as? SelectionToolbarButton }
         guard buttons.count == actions.count,
               buttons.allSatisfy({
@@ -1217,18 +1243,20 @@ final class SelectionCoordinator {
         let image = capture.image
         let viewSize = capture.logicalSize
         if let screenFrame = matchingScreen(for: capture.displayId)?.frame {
-            completedScreenFrame = NSRect(
-                x: screenFrame.minX + selection.minX,
-                y: screenFrame.maxY - selection.maxY,
-                width: selection.width,
-                height: selection.height
+            let mainHeight = mainScreenLogicalHeight()
+            completedScreenFrame = topLeftScreenRect(
+                NSRect(
+                    x: screenFrame.minX + selection.minX,
+                    y: screenFrame.maxY - selection.maxY,
+                    width: selection.width,
+                    height: selection.height
+                ),
+                mainScreenHeight: mainHeight
             )
             if let visibleFrame = matchingScreen(for: capture.displayId)?.visibleFrame {
-                completedScreenVisibleFrame = NSRect(
-                    x: visibleFrame.minX,
-                    y: screenFrame.maxY - visibleFrame.maxY,
-                    width: visibleFrame.width,
-                    height: visibleFrame.height
+                completedScreenVisibleFrame = topLeftScreenRect(
+                    visibleFrame,
+                    mainScreenHeight: mainHeight
                 )
             }
         }

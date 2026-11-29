@@ -7,6 +7,7 @@ import type {
   ActivityPage,
   ActivityQuery,
   ActivityRecord,
+  AnnotationShape,
   CaptureMode,
   CaptureImage,
   CaptureRecord,
@@ -50,6 +51,24 @@ export function isTauri(): boolean {
 
 export async function appInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
+}
+
+export type CaptureToastTone = "info" | "success" | "error";
+
+export interface CaptureToastPayload {
+  id: string;
+  message: string;
+  tone: CaptureToastTone;
+  durationMs: number;
+  actionLabel: string | null;
+  action: "openHistory" | "openScreenCaptureSettings" | null;
+}
+
+export async function getCaptureToast(): Promise<CaptureToastPayload | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return invoke<CaptureToastPayload | null>("get_capture_toast");
 }
 
 export async function getAppSettings(): Promise<AppSettings> {
@@ -282,6 +301,12 @@ export async function getCaptureImage(id: string): Promise<CaptureImage> {
   return invoke<CaptureImage>("get_capture_image", { id });
 }
 
+export async function getCaptureAnnotations(
+  id: string,
+): Promise<AnnotationShape[]> {
+  return invoke<AnnotationShape[]>("get_capture_annotations", { id });
+}
+
 export interface EditorSession {
   id: string;
   path: string;
@@ -310,8 +335,20 @@ export async function storeEditorSnapshot(
 export async function saveCaptureAnnotationFromFile(
   id: string,
   sourcePath: string,
+  annotations: AnnotationShape[],
 ): Promise<void> {
-  await invoke("save_capture_annotation_from_file", { id, sourcePath });
+  await invoke("save_capture_annotation_from_file", {
+    id,
+    sourcePath,
+    annotations,
+  });
+}
+
+export async function saveCaptureAnnotations(
+  id: string,
+  annotations: AnnotationShape[],
+): Promise<void> {
+  await invoke("save_capture_annotations", { id, annotations });
 }
 
 export async function copyCaptureFile(sourcePath: string): Promise<void> {

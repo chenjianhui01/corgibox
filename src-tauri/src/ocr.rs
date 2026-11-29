@@ -618,6 +618,14 @@ pub fn start_background_capture_ocr(app: AppHandle, capture_id: String, auto_tra
         .await;
         if let Err(error) = result {
             let _ = store.append(LogLevel::Warn, "ocr", &error);
+            let _ = crate::windows::show_capture_toast(
+                &app,
+                format!("OCR 识别失败：{error}；截图已保留在历史记录"),
+                "error",
+                5_200,
+                Some("打开历史"),
+                Some("openHistory"),
+            );
             let _ = app.emit("capture-failed", error);
         }
     });

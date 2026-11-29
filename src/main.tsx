@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { CaptureEditor } from "./pages/CaptureEditor";
+import { CaptureToast } from "./pages/CaptureToast";
 import { OcrResult } from "./pages/OcrResult";
 import { PinnedCapture } from "./pages/PinnedCapture";
 import { QuickPanel } from "./pages/QuickPanel";
@@ -25,6 +26,9 @@ if (windowMode === "window-picker") {
 if (windowMode === "ocr-result") {
   document.documentElement.classList.add("ocr-window-root");
 }
+if (windowMode === "capture-toast") {
+  document.documentElement.classList.add("capture-toast-root");
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -38,6 +42,8 @@ createRoot(document.getElementById("root")!).render(
       <WindowPicker />
     ) : windowMode === "ocr-result" ? (
       <OcrResult />
+    ) : windowMode === "capture-toast" ? (
+      <CaptureToast />
     ) : (
       <App />
     )}

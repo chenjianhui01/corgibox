@@ -16,11 +16,13 @@ const editorApi = vi.hoisted(() => ({
   captureSaveFileName: vi.fn(),
   chooseCaptureSavePath: vi.fn(),
   copyCaptureFile: vi.fn(),
+  getCaptureAnnotations: vi.fn(),
   getEditorSession: vi.fn(),
   getCaptureImage: vi.fn(),
   ocrRecognizeCapture: vi.fn(),
   pinCaptureSnapshotFromFile: vi.fn(),
   saveCaptureAnnotationFromFile: vi.fn(),
+  saveCaptureAnnotations: vi.fn(),
   saveCaptureCopyFromFile: vi.fn(),
   storeEditorSnapshot: vi.fn(),
   writeDiagnosticLog: vi.fn(),
@@ -48,11 +50,13 @@ vi.mock("../lib/tauri", () => ({
   captureSaveFileName: editorApi.captureSaveFileName,
   chooseCaptureSavePath: editorApi.chooseCaptureSavePath,
   copyCaptureFile: editorApi.copyCaptureFile,
+  getCaptureAnnotations: editorApi.getCaptureAnnotations,
   getCaptureImage: editorApi.getCaptureImage,
   getEditorSession: editorApi.getEditorSession,
   ocrRecognizeCapture: editorApi.ocrRecognizeCapture,
   pinCaptureSnapshotFromFile: editorApi.pinCaptureSnapshotFromFile,
   saveCaptureAnnotationFromFile: editorApi.saveCaptureAnnotationFromFile,
+  saveCaptureAnnotations: editorApi.saveCaptureAnnotations,
   saveCaptureCopyFromFile: editorApi.saveCaptureCopyFromFile,
   storeEditorSnapshot: editorApi.storeEditorSnapshot,
   writeDiagnosticLog: editorApi.writeDiagnosticLog,
@@ -88,11 +92,17 @@ describe("截图编辑器窗口拖动", () => {
     editorApi.captureSaveFileName.mockReturnValue("20261116155640.png");
     editorApi.copyCaptureFile.mockReset();
     editorApi.copyCaptureFile.mockResolvedValue(undefined);
+    editorApi.getCaptureAnnotations.mockReset();
+    editorApi.getCaptureAnnotations.mockResolvedValue([]);
     editorApi.ocrRecognizeCapture.mockReset();
     editorApi.ocrRecognizeCapture.mockResolvedValue({
       text: "recognized",
     });
     editorApi.saveCaptureCopyFromFile.mockReset();
+    editorApi.saveCaptureAnnotationFromFile.mockReset();
+    editorApi.saveCaptureAnnotationFromFile.mockResolvedValue(undefined);
+    editorApi.saveCaptureAnnotations.mockReset();
+    editorApi.saveCaptureAnnotations.mockResolvedValue(undefined);
     editorApi.storeEditorSnapshot.mockReset();
     editorApi.storeEditorSnapshot.mockResolvedValue("/tmp/editor-snapshot.png");
     const context = {
@@ -113,6 +123,10 @@ describe("截图编辑器窗口拖动", () => {
     Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
       configurable: true,
       value: vi.fn(() => context),
+    });
+    Object.defineProperty(HTMLCanvasElement.prototype, "setPointerCapture", {
+      configurable: true,
+      value: vi.fn(),
     });
     Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", {
       configurable: true,
@@ -222,6 +236,27 @@ describe("截图编辑器窗口拖动", () => {
     );
   });
 
+  it("重新打开历史截图时加载已有结构化标注", async () => {
+    editorApi.getCaptureAnnotations.mockResolvedValue([
+      {
+        tool: "rect",
+        color: "#e8833a",
+        lineWidth: 4,
+        points: [
+          { x: 10, y: 10 },
+          { x: 100, y: 80 },
+        ],
+      },
+    ]);
+    await renderLoadedEditor();
+
+    expect(editorApi.getCaptureAnnotations).toHaveBeenCalledWith(
+      "capture-actions",
+    );
+    expect(screen.getByRole("button", { name: "撤销" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重做" })).toBeDisabled();
+  });
+
   it("选择马赛克后显示涂抹提示并隐藏颜色控件", () => {
     render(<CaptureEditor />);
 
@@ -245,6 +280,57 @@ describe("截图编辑器窗口拖动", () => {
     fireEvent.change(fontSize, { target: { value: "48" } });
     expect(fontSize).toHaveValue("48");
     expect(screen.getByText("48px")).toBeInTheDocument();
+  });
+
+  it("标注支持撤销、重做并持久化结构化数据", async () => {
+    await renderLoadedEditor();
+    const canvas = document.querySelector(
+      ".editor-stage canvas",
+    ) as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "矩形" }));
+    fireEvent.pointerDown(canvas, {
+      button: 0,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 20,
+    });
+    fireEvent.pointerMove(canvas, {
+      pointerId: 1,
+      clientX: 120,
+      clientY: 100,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1 });
+
+    await waitFor(() =>
+      expect(editorApi.saveCaptureAnnotations).toHaveBeenCalledWith(
+        "capture-actions",
+        expect.arrayContaining([
+          expect.objectContaining({ tool: "rect" }),
+        ]),
+      ),
+    );
+
+    const undo = screen.getByRole("button", { name: "撤销" });
+    const redo = screen.getByRole("button", { name: "重做" });
+    expect(undo).toBeEnabled();
+    expect(redo).toBeDisabled();
+
+    fireEvent.click(undo);
+    await waitFor(() => expect(redo).toBeEnabled());
+    fireEvent.click(redo);
+    await waitFor(() => expect(undo).toBeEnabled());
   });
 
   it("新截图载入时恢复移动截图工具", async () => {
@@ -291,6 +377,11 @@ describe("截图编辑器窗口拖动", () => {
       expect(editorApi.copyCaptureFile).toHaveBeenCalledWith(
         "/tmp/editor-snapshot.png",
       ),
+    );
+    expect(editorApi.saveCaptureAnnotationFromFile).toHaveBeenCalledWith(
+      "capture-actions",
+      "/tmp/editor-snapshot.png",
+      [],
     );
     expect(windowApi.hide).toHaveBeenCalledTimes(1);
   });

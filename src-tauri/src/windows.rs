@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
     WebviewWindowBuilder,
@@ -27,6 +28,20 @@ pub struct EditorPayload {
 
 #[derive(Default)]
 pub struct EditorSession(pub Mutex<Option<EditorPayload>>);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureToastPayload {
+    pub id: String,
+    pub message: String,
+    pub tone: String,
+    pub duration_ms: u64,
+    pub action_label: Option<String>,
+    pub action: Option<String>,
+}
+
+#[derive(Default)]
+pub struct CaptureToastSession(pub Mutex<Option<CaptureToastPayload>>);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -183,6 +198,66 @@ pub fn show_capture_editor_inline(
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to("editor", "editor-prepare", payload)
         .map_err(|error| error.to_string())
+}
+
+pub fn show_capture_toast(
+    app: &AppHandle,
+    message: impl Into<String>,
+    tone: &str,
+    duration_ms: u64,
+    action_label: Option<&str>,
+    action: Option<&str>,
+) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("capture-toast") else {
+        return Ok(());
+    };
+    let payload = CaptureToastPayload {
+        id: format!(
+            "capture-toast-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|error| error.to_string())?
+                .as_millis()
+        ),
+        message: message.into(),
+        tone: tone.to_string(),
+        duration_ms,
+        action_label: action_label.map(str::to_string),
+        action: action.map(str::to_string),
+    };
+    *app.state::<CaptureToastSession>().0.lock().unwrap() = Some(payload.clone());
+
+    let cursor = app.cursor_position().ok();
+    let monitor = cursor
+        .and_then(|position| {
+            app.monitor_from_point(position.x, position.y)
+                .ok()
+                .flatten()
+        })
+        .or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let scale = monitor.scale_factor();
+        let position = monitor.position();
+        let size = monitor.size();
+        let width = (380.0 * scale).round() as i32;
+        let height = (92.0 * scale).round() as i32;
+        let margin = (24.0 * scale).round() as i32;
+        let bottom_margin = (72.0 * scale).round() as i32;
+        let x = position.x + size.width as i32 - width - margin;
+        let y = position.y + size.height as i32 - height - bottom_margin;
+        let _ = window.set_size(LogicalSize::new(380.0, 92.0));
+        let _ = window.set_position(PhysicalPosition::new(x, y));
+    }
+    window.show().map_err(|error| error.to_string())?;
+    app.emit_to("capture-toast", "capture-toast", payload)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn get_capture_toast(
+    session: tauri::State<'_, CaptureToastSession>,
+) -> Option<CaptureToastPayload> {
+    session.0.lock().unwrap().clone()
 }
 
 fn inline_editor_placement(

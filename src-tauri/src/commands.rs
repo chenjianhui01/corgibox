@@ -252,6 +252,14 @@ pub fn get_capture_image(
 }
 
 #[tauri::command]
+pub fn get_capture_annotations(
+    database: State<'_, Database>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    database.get_capture_annotations(&id)
+}
+
+#[tauri::command]
 pub fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("编辑器快照格式无效".to_string());
@@ -279,10 +287,20 @@ pub fn save_capture_annotation_from_file(
     database: State<'_, Database>,
     id: String,
     source_path: String,
+    annotations: serde_json::Value,
 ) -> Result<(), String> {
     let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
-    database.save_annotation_bytes(&id, &bytes)?;
+    database.save_annotation_state(&id, &bytes, &annotations)?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn save_capture_annotations(
+    database: State<'_, Database>,
+    id: String,
+    annotations: serde_json::Value,
+) -> Result<(), String> {
+    database.save_capture_annotations(&id, &annotations)
 }
 
 #[tauri::command]
@@ -343,15 +361,8 @@ fn safe_component(value: &str) -> String {
 #[tauri::command]
 pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
-    let activity = database.get_activity(&id)?;
-    let path = activity.path.ok_or_else(|| "截图文件不存在".to_string())?;
-    crate::windows::show_capture_editor(
-        &app,
-        &id,
-        &path,
-        activity.width.unwrap_or(960),
-        activity.height.unwrap_or(540),
-    )
+    let capture = database.get_capture_image(&id)?;
+    crate::windows::show_capture_editor(&app, &id, &capture.path, capture.width, capture.height)
 }
 
 #[tauri::command]

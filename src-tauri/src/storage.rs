@@ -332,6 +332,25 @@ impl Database {
         ensure_column(&connection, "activities", "source_app_bundle_id", "TEXT")?;
         ensure_column(&connection, "activities", "source_app_icon_path", "TEXT")?;
         ensure_column(&connection, "capture_details", "preview_path", "TEXT")?;
+        ensure_column(
+            &connection,
+            "capture_details",
+            "annotations_json",
+            "TEXT NOT NULL DEFAULT '[]'",
+        )?;
+        ensure_column(&connection, "capture_details", "editor_base_path", "TEXT")?;
+        connection
+            .execute(
+                "UPDATE capture_details
+                 SET editor_base_path = CASE
+                     WHEN annotations_json = '[]' AND annotated_path IS NOT NULL
+                         THEN annotated_path
+                     ELSE path
+                 END
+                 WHERE editor_base_path IS NULL",
+                [],
+            )
+            .map_err(|error| error.to_string())?;
         ensure_column(&connection, "clipboard_details", "preview_path", "TEXT")?;
         ensure_column(
             &connection,
@@ -677,7 +696,7 @@ impl Database {
                 "
                 SELECT
                     a.id,
-                    CASE WHEN c.annotated_path IS NOT NULL THEN c.annotated_path ELSE c.path END,
+                    COALESCE(c.editor_base_path, c.path),
                     c.width,
                     c.height
                 FROM activities a
@@ -705,6 +724,40 @@ impl Database {
             height: row.3,
             data_url: format!("data:image/png;base64,{}", STANDARD.encode(bytes)),
         })
+    }
+
+    pub fn get_capture_annotations(&self, id: &str) -> Result<serde_json::Value, String> {
+        let connection = self.read_connection.lock().unwrap();
+        let annotations_json: String = connection
+            .query_row(
+                "SELECT annotations_json FROM capture_details WHERE activity_id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("截图记录不存在：{id}"))?;
+        Ok(serde_json::from_str(&annotations_json)
+            .unwrap_or_else(|_| serde_json::Value::Array(Vec::new())))
+    }
+
+    pub fn save_capture_annotations(
+        &self,
+        id: &str,
+        annotations: &serde_json::Value,
+    ) -> Result<(), String> {
+        let annotations_json = validate_annotations(annotations)?;
+        let connection = self.connection.lock().unwrap();
+        let updated = connection
+            .execute(
+                "UPDATE capture_details SET annotations_json = ?1 WHERE activity_id = ?2",
+                params![annotations_json, id],
+            )
+            .map_err(|error| error.to_string())?;
+        if updated == 0 {
+            return Err(format!("截图记录不存在：{id}"));
+        }
+        Ok(())
     }
 
     pub fn save_capture_preview(
@@ -904,21 +957,52 @@ impl Database {
         })
     }
 
-    pub fn save_annotation_bytes(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+    pub fn save_annotation_state(
+        &self,
+        id: &str,
+        bytes: &[u8],
+        annotations: &serde_json::Value,
+    ) -> Result<(), String> {
+        let annotations_json = validate_annotations(annotations)?;
+        let has_annotations = annotations
+            .as_array()
+            .map(|items| !items.is_empty())
+            .unwrap_or(false);
         let preview_image = image::load_from_memory(bytes).ok();
         let annotations_dir = self.assets_dir.join("annotations");
         fs::create_dir_all(&annotations_dir).map_err(|error| error.to_string())?;
         let path = annotations_dir.join(format!("{id}-annotated.png"));
-        fs::write(&path, bytes).map_err(|error| error.to_string())?;
+        if has_annotations {
+            fs::write(&path, bytes).map_err(|error| error.to_string())?;
+        }
 
         let connection = self.connection.lock().unwrap();
-        connection
-            .execute(
-                "UPDATE capture_details SET annotated_path = ?1 WHERE activity_id = ?2",
-                params![path.display().to_string(), id],
+        let updated = if has_annotations {
+            connection.execute(
+                "UPDATE capture_details
+                 SET annotated_path = ?1, annotations_json = ?2
+                 WHERE activity_id = ?3",
+                params![path.display().to_string(), annotations_json, id],
             )
-            .map_err(|error| error.to_string())?;
+        } else {
+            connection.execute(
+                "UPDATE capture_details
+                 SET annotated_path = NULL, annotations_json = ?1
+                 WHERE activity_id = ?2",
+                params![annotations_json, id],
+            )
+        }
+        .map_err(|error| error.to_string())?;
         drop(connection);
+        if updated == 0 {
+            if has_annotations {
+                let _ = fs::remove_file(&path);
+            }
+            return Err(format!("截图记录不存在：{id}"));
+        }
+        if !has_annotations {
+            let _ = fs::remove_file(&path);
+        }
         if let Some(preview_image) = preview_image {
             let _ = self.save_capture_preview(id, &preview_image);
         }
@@ -977,7 +1061,7 @@ impl Database {
                 {
                     let mut statement = transaction
                         .prepare(
-                            "SELECT path, annotated_path, preview_path
+                            "SELECT path, annotated_path, preview_path, editor_base_path
                              FROM capture_details
                              WHERE activity_id = ?1",
                         )
@@ -988,13 +1072,19 @@ impl Database {
                                 Some(row.get::<_, String>(0)?),
                                 row.get::<_, Option<String>>(1)?,
                                 row.get::<_, Option<String>>(2)?,
+                                row.get::<_, Option<String>>(3)?,
                             ))
                         })
                         .map_err(|error| error.to_string())?;
                     for row in rows {
-                        let (path, annotated_path, preview_path) =
+                        let (path, annotated_path, preview_path, editor_base_path) =
                             row.map_err(|error| error.to_string())?;
-                        files.extend(path.into_iter().chain(annotated_path).chain(preview_path));
+                        files.extend(
+                            path.into_iter()
+                                .chain(annotated_path)
+                                .chain(preview_path)
+                                .chain(editor_base_path),
+                        );
                     }
                 }
                 {
@@ -1124,10 +1214,10 @@ impl Database {
         let mut referenced = HashSet::new();
         let mut statement = connection
             .prepare(
-                "SELECT path, annotated_path, preview_path
+                "SELECT path, annotated_path, preview_path, editor_base_path
                  FROM capture_details
                  UNION ALL
-                 SELECT path, NULL, preview_path
+                 SELECT path, NULL, preview_path, NULL
                  FROM clipboard_details",
             )
             .map_err(|error| error.to_string())?;
@@ -1137,12 +1227,17 @@ impl Database {
                     row.get::<_, Option<String>>(0)?,
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             })
             .map_err(|error| error.to_string())?;
         for row in rows {
-            let (path, annotated_path, preview_path) = row.map_err(|error| error.to_string())?;
-            for path in [path, annotated_path, preview_path].into_iter().flatten() {
+            let (path, annotated_path, preview_path, editor_base_path) =
+                row.map_err(|error| error.to_string())?;
+            for path in [path, annotated_path, preview_path, editor_base_path]
+                .into_iter()
+                .flatten()
+            {
                 referenced.insert(PathBuf::from(path));
             }
         }
@@ -1197,6 +1292,17 @@ fn build_fts_query(input: &str) -> String {
         .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
         .collect::<Vec<_>>()
         .join(" AND ")
+}
+
+fn validate_annotations(annotations: &serde_json::Value) -> Result<String, String> {
+    if !annotations.is_array() {
+        return Err("标注数据格式无效".to_string());
+    }
+    let serialized = serde_json::to_string(annotations).map_err(|error| error.to_string())?;
+    if serialized.len() > 1_048_576 {
+        return Err("标注数据过大".to_string());
+    }
+    Ok(serialized)
 }
 
 fn safe_file_stem(value: &str) -> String {
@@ -1410,6 +1516,116 @@ mod tests {
     }
 
     #[test]
+    fn persists_structured_annotations_and_keeps_original_editor_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let original_path = create_test_png_named(dir.path(), "original.png");
+        insert_test_capture(
+            &db,
+            "capture-annotations",
+            &original_path,
+            "2026-11-29T00:00:00Z",
+        );
+        let annotated_path = create_test_png_named(dir.path(), "annotated.png");
+        let annotated_bytes = fs::read(&annotated_path).unwrap();
+        let annotations = serde_json::json!([{
+            "tool": "rect",
+            "color": "#e8833a",
+            "lineWidth": 4,
+            "points": [{"x": 1.0, "y": 1.0}, {"x": 3.0, "y": 2.0}]
+        }]);
+
+        db.save_annotation_state("capture-annotations", &annotated_bytes, &annotations)
+            .unwrap();
+
+        assert_eq!(
+            db.get_capture_annotations("capture-annotations").unwrap(),
+            annotations
+        );
+        assert_eq!(
+            db.get_capture_image("capture-annotations").unwrap().path,
+            original_path
+        );
+        assert_eq!(
+            db.get_activity("capture-annotations").unwrap().path,
+            Some(
+                dir.path()
+                    .join("assets")
+                    .join("annotations")
+                    .join("capture-annotations-annotated.png")
+                    .display()
+                    .to_string()
+            )
+        );
+
+        let original_bytes = fs::read(&original_path).unwrap();
+        db.save_annotation_state(
+            "capture-annotations",
+            &original_bytes,
+            &serde_json::json!([]),
+        )
+        .unwrap();
+        assert_eq!(
+            db.get_capture_annotations("capture-annotations").unwrap(),
+            serde_json::json!([])
+        );
+        assert_eq!(
+            db.get_activity("capture-annotations").unwrap().path,
+            Some(original_path)
+        );
+    }
+
+    #[test]
+    fn rejects_non_array_annotation_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png(dir.path());
+        insert_test_capture(&db, "capture-invalid", &path, "2026-11-29T00:00:00Z");
+
+        assert!(db
+            .save_capture_annotations("capture-invalid", &serde_json::json!({"tool": "rect"}),)
+            .is_err());
+    }
+
+    #[test]
+    fn keeps_legacy_flattened_annotation_as_editor_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let original_path = create_test_png_named(dir.path(), "legacy-original.png");
+        let flattened_path = create_test_png_named(dir.path(), "legacy-flattened.png");
+        insert_test_capture(
+            &db,
+            "capture-legacy",
+            &original_path,
+            "2026-11-29T00:00:00Z",
+        );
+        db.save_annotation_state(
+            "capture-legacy",
+            &fs::read(&flattened_path).unwrap(),
+            &serde_json::json!([{"tool": "rect"}]),
+        )
+        .unwrap();
+        let annotated_path = dir
+            .path()
+            .join("assets")
+            .join("annotations")
+            .join("capture-legacy-annotated.png");
+        db.connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE capture_details SET editor_base_path = ?1 WHERE activity_id = ?2",
+                params![annotated_path.display().to_string(), "capture-legacy"],
+            )
+            .unwrap();
+
+        assert_eq!(
+            db.get_capture_image("capture-legacy").unwrap().path,
+            annotated_path.display().to_string()
+        );
+    }
+
+    #[test]
     fn labels_new_long_capture_history() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
@@ -1502,8 +1718,12 @@ mod tests {
             .assets_dir
             .join("annotations")
             .join("capture-batch-first-annotated.png");
-        db.save_annotation_bytes("capture-batch-first", &fs::read(&first_path).unwrap())
-            .unwrap();
+        db.save_annotation_state(
+            "capture-batch-first",
+            &fs::read(&first_path).unwrap(),
+            &serde_json::json!([{"tool": "rect"}]),
+        )
+        .unwrap();
 
         let deleted = db
             .delete_activities(&["capture-batch-first".into(), "capture-batch-second".into()])

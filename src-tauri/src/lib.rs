@@ -95,6 +95,7 @@ pub fn run() {
             );
             app.manage(clipboard_state);
             app.manage(windows::EditorSession::default());
+            app.manage(windows::CaptureToastSession::default());
             app.manage(windows::OcrResultSession::default());
             app.manage(window_picker::WindowPickerSession::default());
             app.manage(ocr::OcrService::default());
@@ -123,12 +124,15 @@ pub fn run() {
             commands::delete_activities,
             commands::copy_activity,
             commands::get_capture_image,
+            commands::get_capture_annotations,
             commands::store_editor_snapshot,
             commands::save_capture_annotation_from_file,
+            commands::save_capture_annotations,
             commands::copy_capture_file,
             commands::save_capture_copy_from_file,
             commands::open_capture_editor,
             commands::get_editor_session,
+            windows::get_capture_toast,
             commands::pin_capture,
             commands::pin_capture_snapshot_from_file,
             commands::set_clipboard_paused,

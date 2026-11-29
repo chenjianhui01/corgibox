@@ -9,6 +9,7 @@ import {
   Languages,
   Pencil,
   Pin,
+  Redo2,
   ScanText,
   Square,
   Type,
@@ -25,27 +26,25 @@ import {
   chooseCaptureSavePath,
   captureSaveFileName,
   copyCaptureFile,
+  getCaptureAnnotations,
   getEditorSession,
   getCaptureImage,
   ocrRecognizeCapture,
   pinCaptureSnapshotFromFile,
+  saveCaptureAnnotations,
   saveCaptureAnnotationFromFile,
   saveCaptureCopyFromFile,
   storeEditorSnapshot,
   writeDiagnosticLog,
 } from "../lib/tauri";
-import type { CaptureImage } from "../types";
+import type {
+  AnnotationPoint as Point,
+  AnnotationShape as Shape,
+  AnnotationTool,
+  CaptureImage,
+} from "../types";
 
-type Tool = "move" | "rect" | "arrow" | "pen" | "mosaic" | "text";
-type Point = { x: number; y: number };
-type Shape = {
-  tool: Tool;
-  color: string;
-  lineWidth: number;
-  fontSize?: number;
-  points: Point[];
-  text?: string;
-};
+type Tool = AnnotationTool;
 
 type EditorSource = {
   id: string;
@@ -68,6 +67,7 @@ const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 96;
 const DEFAULT_FONT_SIZE = 32;
+const HISTORY_LIMIT = 50;
 
 function canvasPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -258,6 +258,12 @@ export function CaptureEditor() {
   const [inlineMode, setInlineMode] = useState(false);
   const [toolbarAbove, setToolbarAbove] = useState(false);
   const [shapes, setShapes] = useState<Shape[]>([]);
+  const [undoDepth, setUndoDepth] = useState(0);
+  const [redoDepth, setRedoDepth] = useState(0);
+  const shapesRef = useRef<Shape[]>([]);
+  const undoStackRef = useRef<Shape[][]>([]);
+  const redoStackRef = useRef<Shape[][]>([]);
+  const annotationsHydrated = useRef(false);
   const [tool, setTool] = useState<Tool>("move");
   const toolRef = useRef<Tool>("move");
   const [color, setColor] = useState("#e8833a");
@@ -275,11 +281,67 @@ export function CaptureEditor() {
   const textInputRef = useRef<HTMLInputElement>(null);
   const lastLoadedId = useRef("");
 
+  const applyAnnotationState = (
+    nextShapes: Shape[],
+    nextUndo: Shape[][],
+    nextRedo: Shape[][],
+  ) => {
+    shapesRef.current = nextShapes;
+    undoStackRef.current = nextUndo.slice(-HISTORY_LIMIT);
+    redoStackRef.current = nextRedo.slice(-HISTORY_LIMIT);
+    setShapes(nextShapes);
+    setUndoDepth(undoStackRef.current.length);
+    setRedoDepth(redoStackRef.current.length);
+  };
+
+  const replaceAnnotations = (nextShapes: Shape[]) => {
+    applyAnnotationState(nextShapes, [], []);
+  };
+
+  const commitAnnotations = (nextShapes: Shape[]) => {
+    const previous = shapesRef.current;
+    if (JSON.stringify(previous) === JSON.stringify(nextShapes)) {
+      return;
+    }
+    applyAnnotationState(
+      nextShapes,
+      [...undoStackRef.current, previous],
+      [],
+    );
+  };
+
+  const undoAnnotations = () => {
+    const previous = undoStackRef.current.at(-1);
+    if (!previous) {
+      return;
+    }
+    applyAnnotationState(
+      previous,
+      undoStackRef.current.slice(0, -1),
+      [...redoStackRef.current, shapesRef.current],
+    );
+    setStatus("已撤销上一步标注");
+  };
+
+  const redoAnnotations = () => {
+    const next = redoStackRef.current.at(-1);
+    if (!next) {
+      return;
+    }
+    applyAnnotationState(
+      next,
+      [...undoStackRef.current, shapesRef.current],
+      redoStackRef.current.slice(0, -1),
+    );
+    setStatus("已重做标注");
+  };
+
   const prepareImage = async (
     imageSource: string,
     imageWidth: number,
     imageHeight: number,
     imageId: string,
+    annotations: Shape[] = [],
   ) => {
     mosaicSource.current = null;
     const loadStartedAt = performance.now();
@@ -305,7 +367,14 @@ export function CaptureEditor() {
         imageWidth,
         imageHeight,
       );
-      context?.drawImage(base, 0, 0);
+      replaceAnnotations(annotations);
+      annotationsHydrated.current = true;
+      if (context) {
+        context.drawImage(base, 0, 0);
+        annotations.forEach((shape) =>
+          drawShape(context, shape, mosaicSource.current),
+        );
+      }
       setStatus(toolStatus(toolRef.current));
       setCapture({
         id: imageId,
@@ -338,6 +407,7 @@ export function CaptureEditor() {
               fallback.width,
               fallback.height,
               fallback.id,
+              annotations,
             ),
           )
           .catch(() => {
@@ -348,6 +418,21 @@ export function CaptureEditor() {
       }
     };
     base.src = imageSource;
+  };
+
+  const loadCaptureImage = async (
+    id: string,
+    path: string,
+    width: number,
+    height: number,
+  ) => {
+    let annotations: Shape[] = [];
+    try {
+      annotations = await getCaptureAnnotations(id);
+    } catch {
+      // Older captures without structured annotations open as an empty draft.
+    }
+    await prepareImage(convertFileSrc(path), width, height, id, annotations);
   };
 
   const applyEditorSource = (source: EditorSource) => {
@@ -365,13 +450,14 @@ export function CaptureEditor() {
       return;
     }
     lastLoadedId.current = source.id;
-    setShapes([]);
+    annotationsHydrated.current = false;
+    replaceAnnotations([]);
     setStatus("正在载入截图…");
-    void prepareImage(
-      convertFileSrc(source.path),
+    void loadCaptureImage(
+      source.id,
+      source.path,
       source.width,
       source.height,
-      source.id,
     );
   };
 
@@ -380,22 +466,27 @@ export function CaptureEditor() {
       return;
     }
     if (initialPath && initialWidth > 0 && initialHeight > 0) {
-      void prepareImage(
-        convertFileSrc(initialPath),
+      void loadCaptureImage(
+        initialId,
+        initialPath,
         initialWidth,
         initialHeight,
-        initialId,
       );
       return;
     }
     void getCaptureImage(initialId)
       .then((image) =>
-        prepareImage(
-          image.dataUrl,
-          image.width,
-          image.height,
-          image.id,
-        ),
+        getCaptureAnnotations(image.id)
+          .catch(() => [])
+          .then((annotations) =>
+            prepareImage(
+              image.dataUrl,
+              image.width,
+              image.height,
+              image.id,
+              annotations,
+            ),
+          ),
       )
       .catch((error) => setStatus(`读取截图失败：${String(error)}`));
   }, [initialHeight, initialId, initialPath, initialWidth]);
@@ -430,7 +521,7 @@ export function CaptureEditor() {
     }
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(base, 0, 0);
-    shapes.forEach((shape) =>
+    shapesRef.current.forEach((shape) =>
       drawShape(context, shape, mosaicSource.current),
     );
     if (currentDraft) {
@@ -443,6 +534,18 @@ export function CaptureEditor() {
   }, [shapes]);
 
   useEffect(() => {
+    if (!capture || !annotationsHydrated.current) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      void saveCaptureAnnotations(capture.id, shapesRef.current).catch(
+        (error) => setStatus(`保存标注失败：${String(error)}`),
+      );
+    }, 350);
+    return () => window.clearTimeout(timeout);
+  }, [capture, shapes]);
+
+  useEffect(() => {
     if (textDraft) {
       requestAnimationFrame(() => textInputRef.current?.focus());
     }
@@ -450,6 +553,20 @@ export function CaptureEditor() {
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
+      if (
+        !textDraft &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "z"
+      ) {
+        event.preventDefault();
+        if (event.shiftKey) {
+          redoAnnotations();
+        } else {
+          undoAnnotations();
+        }
+        return;
+      }
       if (event.key !== "Escape") {
         return;
       }
@@ -461,7 +578,7 @@ export function CaptureEditor() {
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [textDraft, shapes, capture]);
+  });
 
   const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current!;
@@ -539,8 +656,8 @@ export function CaptureEditor() {
     }
     const value = textDraft.value.trim();
     if (value) {
-      setShapes((current) => [
-        ...current,
+      commitAnnotations([
+        ...shapesRef.current,
         {
           tool: "text",
           color,
@@ -583,7 +700,7 @@ export function CaptureEditor() {
     }
     const completed = draft.current;
     draft.current = null;
-    setShapes((current) => [...current, completed]);
+    commitAnnotations([...shapesRef.current, completed]);
   };
 
   const currentCanvasSnapshot = async (): Promise<string | null> => {
@@ -595,7 +712,13 @@ export function CaptureEditor() {
       }
       redraw();
       const bytes = await canvasPngBytes(canvas);
-      return await storeEditorSnapshot(capture.id, bytes);
+      const snapshotPath = await storeEditorSnapshot(capture.id, bytes);
+      await saveCaptureAnnotationFromFile(
+        capture.id,
+        snapshotPath,
+        shapesRef.current,
+      );
+      return snapshotPath;
     } catch (error) {
       setStatus(`生成当前图片失败：${String(error)}`);
       return null;
@@ -708,15 +831,8 @@ export function CaptureEditor() {
   };
 
   const handleClose = async () => {
-    if (capture && shapes.length > 0) {
-      const sourcePath = await currentCanvasSnapshot();
-      if (sourcePath) {
-        try {
-          await saveCaptureAnnotationFromFile(capture.id, sourcePath);
-        } catch {
-          // Closing must not be blocked by a failed annotation save.
-        }
-      }
+    if (capture) {
+      await currentCanvasSnapshot();
     }
     await getCurrentWindow().hide();
   };
@@ -846,9 +962,20 @@ export function CaptureEditor() {
             aria-label="撤销"
             title="撤销"
             data-tooltip="撤销"
-            onClick={() => setShapes((current) => current.slice(0, -1))}
+            disabled={undoDepth === 0}
+            onClick={undoAnnotations}
           >
             <Undo2 size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="重做"
+            title="重做"
+            data-tooltip="重做"
+            disabled={redoDepth === 0}
+            onClick={redoAnnotations}
+          >
+            <Redo2 size={17} />
           </button>
           <button
             className="icon-button"

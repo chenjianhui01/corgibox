@@ -69,6 +69,22 @@ export interface CaptureImage {
   dataUrl: string;
 }
 
+export type AnnotationTool = "move" | "rect" | "arrow" | "pen" | "mosaic" | "text";
+
+export interface AnnotationPoint {
+  x: number;
+  y: number;
+}
+
+export interface AnnotationShape {
+  tool: AnnotationTool;
+  color: string;
+  lineWidth: number;
+  fontSize?: number;
+  points: AnnotationPoint[];
+  text?: string;
+}
+
 export interface WindowPickerWindow {
   id: number;
   ownerPid: number;
