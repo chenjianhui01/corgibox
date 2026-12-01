@@ -282,6 +282,12 @@ describe("截图编辑器窗口拖动", () => {
     expect(screen.getByText("48px")).toBeInTheDocument();
   });
 
+  it("新截图标注默认使用红色", () => {
+    render(<CaptureEditor />);
+
+    expect(screen.getByLabelText("颜色")).toHaveValue("#ff3b30");
+  });
+
   it("标注支持撤销、重做并持久化结构化数据", async () => {
     await renderLoadedEditor();
     const canvas = document.querySelector(

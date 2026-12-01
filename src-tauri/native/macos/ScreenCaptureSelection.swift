@@ -3,6 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
+import QuartzCore
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -10,6 +11,7 @@ struct CaptureRequest: Decodable {
     let id: String
     let outputPath: String
     let mode: String?
+    let startedAtMs: Double?
 }
 
 struct CaptureResponse: Encodable {
@@ -151,6 +153,7 @@ final class ScreenCaptureSession {
         }
         traceTiming("shareable-content-ready", since: contentStarted)
 
+        let plansStarted = ProcessInfo.processInfo.systemUptime
         displayOrder = Dictionary(
             uniqueKeysWithValues: content.displays.enumerated().map {
                 ($0.element.displayID, $0.offset)
@@ -166,11 +169,14 @@ final class ScreenCaptureSession {
             guard let screen = screens.first(where: { $0.displayId == display.displayID }) else {
                 continue
             }
+            let filterStarted = ProcessInfo.processInfo.systemUptime
             let filter = SCContentFilter(
                 display: display,
                 excludingApplications: excludedApplications,
                 exceptingWindows: []
             )
+            traceTiming("display-filter-ready display=\(display.displayID)", since: filterStarted)
+            let configurationStarted = ProcessInfo.processInfo.systemUptime
             let configuration = SCStreamConfiguration()
             configuration.width = Int((screen.logicalSize.width * screen.scale).rounded())
             configuration.height = Int((screen.logicalSize.height * screen.scale).rounded())
@@ -178,6 +184,10 @@ final class ScreenCaptureSession {
             configuration.capturesAudio = false
             configuration.scalesToFit = false
             configuration.captureResolution = .best
+            traceTiming(
+                "display-configuration-ready display=\(display.displayID)",
+                since: configurationStarted
+            )
             nextPlans[display.displayID] = DisplayCapturePlan(
                 displayId: display.displayID,
                 filter: filter,
@@ -185,6 +195,10 @@ final class ScreenCaptureSession {
                 logicalSize: screen.logicalSize
             )
         }
+        traceTiming(
+            "capture-plans-ready displays=\(nextPlans.count)",
+            since: plansStarted
+        )
         guard !nextPlans.isEmpty else {
             throw CaptureFailure.screen("没有找到可截图的显示器")
         }
@@ -627,12 +641,19 @@ final class SelectionView: NSView {
     }
 
     private var capture: DisplayCapture?
-    private var image: NSImage?
+    private var image: CGImage?
     private let onComplete: (DisplayCapture, NSRect, SelectionAction) -> Void
     private let onCancel: () -> Void
     private let onActivate: () -> Void
     private let actionBar: SelectionActionBar
     private let hoverLabel: SelectionHoverLabel
+    private let visualContainer = CALayer()
+    private let imageLayer = CALayer()
+    private let shadeLayer = CAShapeLayer()
+    private let selectionBorderLayer = CAShapeLayer()
+    private let handlesLayer = CAShapeLayer()
+    private let sizeBackgroundLayer = CALayer()
+    private let sizeTextLayer = CATextLayer()
     private let showsActionBar: Bool
     private let safeBounds: NSRect
     private var interaction: Interaction?
@@ -659,6 +680,39 @@ final class SelectionView: NSView {
         self.hoverLabel = SelectionHoverLabel()
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.masksToBounds = true
+        visualContainer.masksToBounds = true
+        imageLayer.contentsGravity = .resize
+        imageLayer.masksToBounds = true
+        shadeLayer.fillColor = NSColor(calibratedWhite: 0, alpha: 0.5).cgColor
+        shadeLayer.fillRule = .evenOdd
+        selectionBorderLayer.fillColor = NSColor.clear.cgColor
+        selectionBorderLayer.strokeColor = NSColor(
+            calibratedRed: 0.94,
+            green: 0.64,
+            blue: 0.36,
+            alpha: 1
+        ).cgColor
+        selectionBorderLayer.lineWidth = 2
+        handlesLayer.fillColor = NSColor.white.cgColor
+        handlesLayer.strokeColor = NSColor.black.withAlphaComponent(0.35).cgColor
+        handlesLayer.lineWidth = 1
+        sizeBackgroundLayer.backgroundColor = NSColor.black.withAlphaComponent(0.72).cgColor
+        sizeBackgroundLayer.cornerRadius = 4
+        sizeTextLayer.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        sizeTextLayer.fontSize = 11
+        sizeTextLayer.foregroundColor = NSColor.white.cgColor
+        sizeTextLayer.alignmentMode = .center
+        sizeTextLayer.isWrapped = false
+        sizeTextLayer.truncationMode = .none
+        visualContainer.addSublayer(imageLayer)
+        visualContainer.addSublayer(shadeLayer)
+        visualContainer.addSublayer(selectionBorderLayer)
+        visualContainer.addSublayer(handlesLayer)
+        visualContainer.addSublayer(sizeBackgroundLayer)
+        visualContainer.addSublayer(sizeTextLayer)
+        layer?.addSublayer(visualContainer)
+        hiddenSizeLayers()
         addSubview(actionBar)
         addSubview(hoverLabel)
         actionBar.onAction = { [weak self] action in
@@ -687,14 +741,28 @@ final class SelectionView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func layout() {
+        super.layout()
+        visualContainer.frame = bounds
+        imageLayer.frame = bounds
+        shadeLayer.frame = bounds
+        selectionBorderLayer.frame = bounds
+        handlesLayer.frame = bounds
+        sizeTextLayer.contentsScale = window?.backingScaleFactor
+            ?? matchingScreen(for: CGMainDisplayID())?.backingScaleFactor
+            ?? 2
+        updateCanvasLayers()
+    }
+
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
     }
 
     func install(_ capture: DisplayCapture) {
         self.capture = capture
-        image = NSImage(cgImage: capture.image, size: bounds.size)
-        needsDisplay = true
+        image = capture.image
+        imageLayer.contents = capture.image
+        updateCanvasLayers()
         if pendingCompletion {
             pendingCompletion = false
             let action = pendingAction
@@ -704,63 +772,6 @@ final class SelectionView: NSView {
             }
         } else if let selection {
             showActionBar(for: selection)
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if let image {
-            image.draw(
-                in: bounds,
-                from: .zero,
-                operation: .copy,
-                fraction: 1,
-                respectFlipped: true,
-                hints: nil
-            )
-        }
-
-        NSColor(calibratedWhite: 0, alpha: 0.5).setFill()
-        NSBezierPath(rect: bounds).fill()
-
-        if let selection, selection.width > 0, selection.height > 0 {
-            if image != nil {
-                NSGraphicsContext.saveGraphicsState()
-                NSBezierPath(rect: selection).addClip()
-                image?.draw(
-                    in: bounds,
-                    from: .zero,
-                    operation: .copy,
-                    fraction: 1,
-                    respectFlipped: true,
-                    hints: nil
-                )
-                NSGraphicsContext.restoreGraphicsState()
-            }
-
-            NSColor(calibratedRed: 0.94, green: 0.64, blue: 0.36, alpha: 1).setStroke()
-            let border = NSBezierPath(rect: selection)
-            border.lineWidth = 2
-            border.stroke()
-
-            NSColor.white.setFill()
-            NSColor.black.withAlphaComponent(0.35).setStroke()
-            for (_, point) in handlePoints(for: selection) {
-                let handleRect = NSRect(
-                    x: point.x - handleRadius,
-                    y: point.y - handleRadius,
-                    width: handleRadius * 2,
-                    height: handleRadius * 2
-                )
-                let path = NSBezierPath(ovalIn: handleRect)
-                path.lineWidth = 1
-                path.fill()
-                path.stroke()
-            }
-
-            if capture != nil {
-                drawSizeLabel(for: selection)
-            }
         }
     }
 
@@ -792,7 +803,7 @@ final class SelectionView: NSView {
         actionBar.hide()
         hoverLabel.hide()
         selection = NSRect(origin: point, size: .zero)
-        needsDisplay = true
+        updateCanvasLayers()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -812,7 +823,7 @@ final class SelectionView: NSView {
         case .resizing(let handle, let original):
             selection = resize(original, handle: handle, to: point)
         }
-        needsDisplay = true
+        updateCanvasLayers()
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -824,7 +835,7 @@ final class SelectionView: NSView {
         } else if let selection, capture != nil {
             showActionBar(for: selection)
         }
-        needsDisplay = true
+        updateCanvasLayers()
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -917,7 +928,7 @@ final class SelectionView: NSView {
         let x = min(max(0, selection.minX + dx), maxX)
         let y = min(max(0, selection.minY + dy), maxY)
         self.selection = NSRect(origin: NSPoint(x: x, y: y), size: selection.size)
-        needsDisplay = true
+        updateCanvasLayers()
         showActionBar(for: self.selection ?? selection)
     }
 
@@ -981,36 +992,83 @@ final class SelectionView: NSView {
         }?.0
     }
 
-    private func drawSizeLabel(for selection: NSRect) {
-        guard let capture else { return }
-        let image = capture.image
+    private func updateCanvasLayers() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let shadePath = CGMutablePath()
+        shadePath.addRect(bounds)
+        if let selection, selection.width > 0, selection.height > 0 {
+            shadePath.addRect(selection)
+        }
+        shadeLayer.path = shadePath
+
+        guard let selection, selection.width > 0, selection.height > 0 else {
+            selectionBorderLayer.path = nil
+            handlesLayer.path = nil
+            hiddenSizeLayers()
+            return
+        }
+
+        selectionBorderLayer.path = CGPath(rect: selection, transform: nil)
+        let handlesPath = CGMutablePath()
+        for (_, point) in handlePoints(for: selection) {
+            handlesPath.addEllipse(in: CGRect(
+                x: point.x - handleRadius,
+                y: point.y - handleRadius,
+                width: handleRadius * 2,
+                height: handleRadius * 2
+            ))
+        }
+        handlesLayer.path = handlesPath
+        updateSizeLayers(for: selection)
+    }
+
+    private func updateSizeLayers(for selection: NSRect) {
+        guard let image else {
+            hiddenSizeLayers()
+            return
+        }
         let pixelWidth = Int((selection.width * CGFloat(image.width) / max(bounds.width, 1)).rounded())
         let pixelHeight = Int((selection.height * CGFloat(image.height) / max(bounds.height, 1)).rounded())
-        let text = "\(pixelWidth) × \(pixelHeight)" as NSString
+        let text = "\(pixelWidth) × \(pixelHeight)"
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white
         ]
-        let textSize = text.size(withAttributes: attributes)
+        let textSize = (text as NSString).size(withAttributes: attributes)
         var origin = NSPoint(x: selection.minX, y: selection.minY - textSize.height - 10)
         if !actionBar.isHidden || origin.y < 4 {
             origin.y = selection.minY + 6
         }
         origin.x = min(max(4, origin.x), bounds.width - textSize.width - 16)
-        let background = NSRect(
+        let backgroundFrame = NSRect(
             x: origin.x - 6,
             y: origin.y - 4,
             width: textSize.width + 12,
             height: textSize.height + 8
         )
-        NSColor.black.withAlphaComponent(0.72).setFill()
-        NSBezierPath(roundedRect: background, xRadius: 4, yRadius: 4).fill()
-        text.draw(at: origin, withAttributes: attributes)
+        sizeBackgroundLayer.frame = backgroundFrame
+        sizeTextLayer.frame = NSRect(
+            x: origin.x,
+            y: origin.y - 1,
+            width: textSize.width,
+            height: textSize.height
+        )
+        sizeTextLayer.string = text
+        sizeBackgroundLayer.isHidden = false
+        sizeTextLayer.isHidden = false
+    }
+
+    private func hiddenSizeLayers() {
+        sizeBackgroundLayer.isHidden = true
+        sizeTextLayer.isHidden = true
     }
 }
 
 final class SelectionCoordinator {
     private let request: CaptureRequest
+    private let onFinish: (CaptureResponse) -> Void
     private var windowsByDisplay: [CGDirectDisplayID: SelectionWindow] = [:]
     private var viewsByDisplay: [CGDirectDisplayID: SelectionView] = [:]
     private var captureTask: Task<Void, Never>?
@@ -1026,14 +1084,12 @@ final class SelectionCoordinator {
     private var errorMessage: String?
     private var finished = false
 
-    init(request: CaptureRequest) {
+    init(request: CaptureRequest, onFinish: @escaping (CaptureResponse) -> Void) {
         self.request = request
+        self.onFinish = onFinish
     }
 
-    func run(startedAt: TimeInterval) -> CaptureResponse {
-        let application = NSApplication.shared
-        application.setActivationPolicy(.accessory)
-        application.finishLaunching()
+    func start(startedAt: TimeInterval) {
         var screenInfos: [DisplayScreenInfo] = []
         for screen in NSScreen.screens {
             guard let displayId = screenNumber(screen) else {
@@ -1046,6 +1102,53 @@ final class SelectionCoordinator {
                     scale: screen.backingScaleFactor
                 )
             )
+        }
+        guard !screenInfos.isEmpty else {
+            errorMessage = "没有找到可截图的显示器"
+            finish()
+            return
+        }
+
+        let frontmostApplication = NSWorkspace.shared.frontmostApplication
+        if frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previousApplication = frontmostApplication
+        }
+        let frontmostName = previousApplication?.localizedName ?? "unknown"
+        trace("capture freeze preserving focus app=\(frontmostName)")
+        let cursor = NSEvent.mouseLocation
+        let preferredDisplayId = NSScreen.screens.first {
+            NSMouseInRect(cursor, $0.frame, false)
+        }.flatMap(screenNumber)
+        startCapture(
+            startedAt: startedAt,
+            screens: screenInfos,
+            preferredDisplayId: preferredDisplayId
+        )
+        createSelectionWindows(
+            screens: screenInfos
+        )
+        guard !windowsByDisplay.isEmpty else {
+            captureTask?.cancel()
+            errorMessage = "没有找到可截图的显示器"
+            finish()
+            return
+        }
+        traceTiming(
+            "selection-windows-created displays=\(windowsByDisplay.count)",
+            since: startedAt
+        )
+
+    }
+
+    private func createSelectionWindows(
+        screens: [DisplayScreenInfo]
+    ) {
+        for screenInfo in screens {
+            guard let screen = matchingScreen(for: screenInfo.displayId) else {
+                continue
+            }
+            let displayId = screenInfo.displayId
+            let windowStarted = ProcessInfo.processInfo.systemUptime
             let window = SelectionWindow(
                 contentRect: screen.frame,
                 styleMask: [.borderless],
@@ -1093,55 +1196,13 @@ final class SelectionCoordinator {
                 }
             )
             view.frame = NSRect(origin: .zero, size: screen.frame.size)
-            window.contentView = view
-            window.makeFirstResponder(view)
             windowsByDisplay[displayId] = window
             viewsByDisplay[displayId] = view
-        }
-        guard !windowsByDisplay.isEmpty else {
-            errorMessage = "没有找到可截图的显示器"
-            return response()
-        }
-
-        let frontmostApplication = NSWorkspace.shared.frontmostApplication
-        if frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousApplication = frontmostApplication
-        }
-        application.activate(ignoringOtherApps: true)
-        for window in windowsByDisplay.values {
-            window.orderFrontRegardless()
-        }
-        traceTiming("dim overlays shown displays=\(windowsByDisplay.count)", since: startedAt)
-        let cursor = NSEvent.mouseLocation
-        let preferredDisplayId = NSScreen.screens.first {
-            NSMouseInRect(cursor, $0.frame, false)
-        }.flatMap(screenNumber)
-        (preferredDisplayId.flatMap { windowsByDisplay[$0] } ?? windowsByDisplay.values.first)?
-            .makeKeyAndOrderFront(nil as Any?)
-        scheduleCapture(
-            startedAt: startedAt,
-            screens: screenInfos,
-            preferredDisplayId: preferredDisplayId
-        )
-
-        application.run()
-        captureTask?.cancel()
-        return response()
-    }
-
-    private func scheduleCapture(
-        startedAt: TimeInterval,
-        screens: [DisplayScreenInfo],
-        preferredDisplayId: CGDirectDisplayID?
-    ) {
-        let timer = Timer(timeInterval: 0.01, repeats: false) { [weak self] _ in
-            self?.startCapture(
-                startedAt: startedAt,
-                screens: screens,
-                preferredDisplayId: preferredDisplayId
+            traceTiming(
+                "selection-window-created display=\(displayId)",
+                since: windowStarted
             )
         }
-        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func startCapture(
@@ -1149,10 +1210,12 @@ final class SelectionCoordinator {
         screens: [DisplayScreenInfo],
         preferredDisplayId: CGDirectDisplayID?
     ) {
+        traceTiming("capture-start-immediate", since: startedAt)
         trace("capture task scheduled")
         captureTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 guard let self else { return }
+                traceTiming("capture-task-begin", since: startedAt)
                 let session = try await ScreenCaptureSession(
                     screens: screens,
                     excludingCurrentApplication: self.request.mode == "scroll"
@@ -1170,6 +1233,9 @@ final class SelectionCoordinator {
                     }
                     return
                 }
+                trace(
+                    "capture-display-start active=\(activeDisplayId) displays=\(displayIds.count)"
+                )
 
                 do {
                     let capture = try await session.capture(displayId: activeDisplayId)
@@ -1207,6 +1273,13 @@ final class SelectionCoordinator {
                         trace("secondary display capture failed display=\(displayId): \(error)")
                     }
                 }
+                performOnMain { [weak self] in
+                    guard let self, !self.finished else { return }
+                    self.revealFrozenOverlays(
+                        startedAt: startedAt,
+                        preferredDisplayId: preferredDisplayId
+                    )
+                }
             } catch {
                 if Task.isCancelled { return }
                 performOnMain { [weak self] in
@@ -1214,6 +1287,26 @@ final class SelectionCoordinator {
                 }
             }
         }
+    }
+
+    private func revealFrozenOverlays(
+        startedAt: TimeInterval,
+        preferredDisplayId: CGDirectDisplayID?
+    ) {
+        traceTiming("capture-freeze-ready", since: startedAt)
+        for (displayId, window) in windowsByDisplay {
+            guard let view = viewsByDisplay[displayId] else { continue }
+            window.contentView = view
+            window.makeFirstResponder(view)
+        }
+        traceTiming("selection-views-attached", since: startedAt)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        for window in windowsByDisplay.values {
+            window.orderFrontRegardless()
+        }
+        traceTiming("dim overlays shown displays=\(windowsByDisplay.count)", since: startedAt)
+        (preferredDisplayId.flatMap { windowsByDisplay[$0] } ?? windowsByDisplay.values.first)?
+            .makeKeyAndOrderFront(nil as Any?)
     }
 
     private func install(_ capture: DisplayCapture) {
@@ -1393,9 +1486,7 @@ final class SelectionCoordinator {
         if completedPath == nil || completedAction == SelectionAction.copy.rawValue {
             previousApplication?.activate(options: [])
         }
-        ScreenCaptureSelectionCLI.emit(response())
-        fflush(stdout)
-        exit(0)
+        onFinish(response())
     }
 
     private func response() -> CaptureResponse {
@@ -1416,6 +1507,81 @@ final class SelectionCoordinator {
     }
 }
 
+final class ResidentSelectionService {
+    private var coordinator: SelectionCoordinator?
+    private var inputBuffer = Data()
+    private let inputQueue = DispatchQueue(label: "com.chenjianhui01.corgibox.selection-input")
+    private let activity: NSObjectProtocol
+
+    init() {
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "CorgiBox screenshot capture must remain responsive"
+        )
+        FileHandle.standardInput.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard let self else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                performOnMain {
+                    NSApplication.shared.stop(nil)
+                }
+                return
+            }
+            self.inputQueue.async {
+                self.inputBuffer.append(data)
+                self.consumeCompleteLines()
+            }
+        }
+    }
+
+    deinit {
+        FileHandle.standardInput.readabilityHandler = nil
+        ProcessInfo.processInfo.endActivity(activity)
+    }
+
+    private func consumeCompleteLines() {
+        while let newline = inputBuffer.firstIndex(of: 0x0A) {
+            let line = inputBuffer[..<newline]
+            inputBuffer.removeSubrange(...newline)
+            let payload = Data(line).filter { $0 != 0x0D }
+            guard !payload.isEmpty else { continue }
+            performOnMain { [weak self] in
+                self?.handle(payload)
+            }
+        }
+    }
+
+    private func handle(_ payload: Data) {
+        let request: CaptureRequest
+        do {
+            request = try JSONDecoder().decode(CaptureRequest.self, from: payload)
+        } catch {
+            ScreenCaptureSelectionCLI.emitError(
+                id: "unknown",
+                message: "截图请求格式无效：\(error.localizedDescription)"
+            )
+            return
+        }
+        guard coordinator == nil else {
+            ScreenCaptureSelectionCLI.emitError(
+                id: request.id,
+                message: "已有截图选区正在进行"
+            )
+            return
+        }
+
+        ScreenCaptureSelectionCLI.logRequestEntry(request)
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        let coordinator = SelectionCoordinator(request: request) { [weak self] response in
+            ScreenCaptureSelectionCLI.emit(response)
+            self?.coordinator = nil
+        }
+        self.coordinator = coordinator
+        coordinator.start(startedAt: startedAt)
+    }
+}
+
 @main
 struct ScreenCaptureSelectionCLI {
     static func main() async {
@@ -1426,6 +1592,16 @@ struct ScreenCaptureSelectionCLI {
         if CommandLine.arguments.count == 2,
            CommandLine.arguments[1] == "--self-test" {
             exit(ScrollCaptureSelfTest.run() ? 0 : 1)
+        }
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        application.finishLaunching()
+        if CommandLine.arguments.count == 2,
+           CommandLine.arguments[1] == "--resident" {
+            let service = ResidentSelectionService()
+            application.run()
+            _ = service
+            return
         }
         guard CommandLine.arguments.count == 2 else {
             emitError(id: "unknown", message: "缺少请求 JSON")
@@ -1442,11 +1618,29 @@ struct ScreenCaptureSelectionCLI {
             return
         }
         let startedAt = ProcessInfo.processInfo.systemUptime
-        trace("capture start")
-        let response = await MainActor.run {
-            SelectionCoordinator(request: request).run(startedAt: startedAt)
+        logRequestEntry(request)
+        var finalResponse: CaptureResponse?
+        let coordinator = SelectionCoordinator(request: request) { response in
+            finalResponse = response
+            DispatchQueue.main.async {
+                application.stop(nil)
+            }
         }
-        emit(response)
+        coordinator.start(startedAt: startedAt)
+        application.run()
+        if let finalResponse {
+            emit(finalResponse)
+        } else {
+            emitError(id: request.id, message: "截图任务没有返回结果")
+        }
+    }
+
+    static func logRequestEntry(_ request: CaptureRequest) {
+        trace("capture start")
+        if let requestStartedAtMs = request.startedAtMs {
+            let requestEntryMs = Date().timeIntervalSince1970 * 1000 - requestStartedAtMs
+            trace(String(format: "helper-request-entry launch_to_entry_ms=%.1f", requestEntryMs))
+        }
     }
 
     static func emitError(id: String, message: String) {
@@ -1478,5 +1672,6 @@ struct ScreenCaptureSelectionCLI {
             FileHandle.standardOutput.write(Data(fallback.utf8))
             FileHandle.standardOutput.write(Data([0x0A]))
         }
+        fflush(stdout)
     }
 }

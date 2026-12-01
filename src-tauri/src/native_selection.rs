@@ -4,13 +4,17 @@ use crate::storage::{Database, NewCapture};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Instant;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
+
+const RESIDENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Default)]
 pub struct NativeSelectionState {
@@ -29,12 +33,265 @@ impl NativeSelectionState {
     }
 }
 
+struct ResidentProcess {
+    generation: u64,
+    child: Child,
+    stdin: ChildStdin,
+}
+
+#[derive(Default)]
+struct ResidentSharedState {
+    process: Option<ResidentProcess>,
+    response: Option<SelectionResponse>,
+    failure: Option<String>,
+}
+
+struct ResidentSelectionInner {
+    helper: Option<PathBuf>,
+    log: LogStore,
+    generation: AtomicU64,
+    state: Mutex<ResidentSharedState>,
+    ready: Condvar,
+}
+
+fn terminate_process(state: &mut ResidentSharedState) {
+    if let Some(mut process) = state.process.take() {
+        let _ = process.child.kill();
+        let _ = process.child.wait();
+    }
+}
+
+#[derive(Clone)]
+pub struct ResidentSelectionClient {
+    inner: Arc<ResidentSelectionInner>,
+}
+
+impl ResidentSelectionClient {
+    pub fn start(helper: Option<PathBuf>, log: LogStore) -> Self {
+        let client = Self {
+            inner: Arc::new(ResidentSelectionInner {
+                helper,
+                log,
+                generation: AtomicU64::new(1),
+                state: Mutex::new(ResidentSharedState::default()),
+                ready: Condvar::new(),
+            }),
+        };
+        if let Err(error) = client.ensure_process() {
+            let _ = client.inner.log.append(
+                LogLevel::Warn,
+                "capture",
+                &format!("resident selection helper unavailable: {error}"),
+            );
+        }
+        client
+    }
+
+    fn ensure_process(&self) -> Result<(), String> {
+        {
+            let mut state = self.inner.state.lock().unwrap();
+            if let Some(process) = state.process.as_mut() {
+                match process.child.try_wait() {
+                    Ok(None) => return Ok(()),
+                    Ok(Some(status)) => {
+                        let _ = self.inner.log.append(
+                            LogLevel::Warn,
+                            "capture",
+                            &format!("resident selection helper exited status={status}"),
+                        );
+                        state.process = None;
+                    }
+                    Err(error) => {
+                        state.process = None;
+                        self.inner
+                            .log
+                            .append(
+                                LogLevel::Warn,
+                                "capture",
+                                &format!("resident helper status check failed: {error}"),
+                            )
+                            .ok();
+                    }
+                }
+            }
+        }
+        self.spawn_process()
+    }
+
+    fn spawn_process(&self) -> Result<(), String> {
+        let helper = self
+            .inner
+            .helper
+            .as_ref()
+            .ok_or_else(|| "找不到原生截图 helper".to_string())?;
+        let mut child = Command::new(helper)
+            .arg("--resident")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("无法启动常驻截图 helper：{error}"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "常驻截图 helper 缺少 stdin".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "常驻截图 helper 缺少 stdout".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "常驻截图 helper 缺少 stderr".to_string())?;
+        let generation = self.inner.generation.fetch_add(1, Ordering::AcqRel);
+        {
+            let mut state = self.inner.state.lock().unwrap();
+            state.process = Some(ResidentProcess {
+                generation,
+                child,
+                stdin,
+            });
+            state.response = None;
+            state.failure = None;
+        }
+
+        let shared = self.inner.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                match line {
+                    Ok(line) => match serde_json::from_str::<SelectionResponse>(&line) {
+                        Ok(response) => {
+                            let mut state = shared.state.lock().unwrap();
+                            if state.process.as_ref().map(|process| process.generation)
+                                == Some(generation)
+                            {
+                                state.response = Some(response);
+                                shared.ready.notify_all();
+                            }
+                        }
+                        Err(error) => {
+                            let mut state = shared.state.lock().unwrap();
+                            if state.process.as_ref().map(|process| process.generation)
+                                == Some(generation)
+                            {
+                                state.failure = Some(format!("常驻截图 helper 响应无效：{error}"));
+                                shared.ready.notify_all();
+                            }
+                        }
+                    },
+                    Err(error) => {
+                        let mut state = shared.state.lock().unwrap();
+                        if state.process.as_ref().map(|process| process.generation)
+                            == Some(generation)
+                        {
+                            state.failure = Some(format!("读取截图 helper 输出失败：{error}"));
+                            shared.ready.notify_all();
+                        }
+                        break;
+                    }
+                }
+            }
+            let mut state = shared.state.lock().unwrap();
+            if state.process.as_ref().map(|process| process.generation) == Some(generation) {
+                state
+                    .failure
+                    .get_or_insert_with(|| "常驻截图 helper 已退出".to_string());
+                shared.ready.notify_all();
+            }
+        });
+
+        let log = self.inner.log.clone();
+        let shared = self.inner.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else {
+                    break;
+                };
+                if !line.trim().is_empty() {
+                    let _ = log.append(LogLevel::Info, "capture", &line);
+                }
+            }
+            let _ = shared;
+        });
+        let _ = self.inner.log.append(
+            LogLevel::Info,
+            "capture",
+            &format!("resident selection helper started generation={generation}"),
+        );
+        Ok(())
+    }
+
+    fn request(&self, request: &SelectionRequest) -> Result<SelectionResponse, String> {
+        self.ensure_process()?;
+        let payload = serde_json::to_string(request).map_err(|error| error.to_string())?;
+        let mut state = self.inner.state.lock().unwrap();
+        state.response = None;
+        state.failure = None;
+        {
+            let write_result = state
+                .process
+                .as_mut()
+                .ok_or_else(|| "常驻截图 helper 未启动".to_string())
+                .and_then(|process| {
+                    writeln!(process.stdin, "{payload}")
+                        .and_then(|_| process.stdin.flush())
+                        .map_err(|error| error.to_string())
+                });
+            if let Err(error) = write_result {
+                terminate_process(&mut state);
+                return Err(format!("发送截图请求失败：{error}"));
+            }
+        }
+
+        let deadline = Instant::now() + RESIDENT_REQUEST_TIMEOUT;
+        loop {
+            if let Some(response) = state.response.take() {
+                if response.id == request.id {
+                    return Ok(response);
+                }
+                state.failure = Some("截图 helper 返回了不匹配的请求 ID".to_string());
+            }
+            if let Some(error) = state.failure.take() {
+                terminate_process(&mut state);
+                return Err(error);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                terminate_process(&mut state);
+                return Err("截图 helper 响应超时，已准备下一次重启".to_string());
+            }
+            let (next_state, wait) = self
+                .inner
+                .ready
+                .wait_timeout(state, remaining)
+                .map_err(|_| "截图 helper 等待锁失败".to_string())?;
+            state = next_state;
+            if wait.timed_out() {
+                terminate_process(&mut state);
+                return Err("截图 helper 响应超时，已准备下一次重启".to_string());
+            }
+        }
+    }
+}
+
+impl Drop for ResidentSelectionInner {
+    fn drop(&mut self) {
+        if let Ok(state) = self.state.get_mut() {
+            if let Some(mut process) = state.process.take() {
+                let _ = process.child.kill();
+                let _ = process.child.wait();
+            }
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SelectionRequest {
     id: String,
     output_dir: String,
     output_path: String,
+    started_at_ms: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -165,15 +422,13 @@ pub fn start_background(app: AppHandle, mode: CaptureMode) {
 
 fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, String> {
     let trigger_started = Instant::now();
+    let request_started_at_ms = Utc::now().timestamp_millis();
     if !capture::screen_capture_allowed() {
         return Err(
             "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒".to_string(),
         );
     }
 
-    let helper = find_helper().ok_or_else(|| {
-        "找不到原生截图选区模块，请先运行 scripts/build_screen_capture_selection.sh".to_string()
-    })?;
     let data_dir = app
         .path()
         .app_data_dir()
@@ -211,48 +466,30 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
         id: id.clone(),
         output_dir: frozen_dir.display().to_string(),
         output_path: output_path.display().to_string(),
+        started_at_ms: request_started_at_ms,
     };
-    let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
-    let helper_started = Instant::now();
-    let output = match Command::new(&helper).arg(payload).output() {
-        Ok(output) => output,
+    let resident_started = Instant::now();
+    let client = app.state::<ResidentSelectionClient>().inner().clone();
+    let response = match client.request(&request) {
+        Ok(response) => response,
         Err(error) => {
             restore_windows(&hidden_windows);
-            return Err(format!("无法启动原生截图选区：{error}"));
+            return Err(error);
         }
     };
-    let helper_lifetime_ms = helper_started.elapsed().as_millis();
-    if !output.status.success() {
-        restore_windows(&hidden_windows);
-        return Err(format!(
-            "原生截图选区退出异常：{}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
+    let resident_request_ms = resident_started.elapsed().as_millis();
     let store = app.state::<LogStore>();
-    for line in String::from_utf8_lossy(&output.stderr).lines() {
-        if !line.trim().is_empty() {
-            let _ = store.append(LogLevel::Info, "capture", line);
-        }
-    }
     let source_app = source_app_task.join().unwrap_or_default();
     let _ = store.append(
         LogLevel::Info,
         "capture",
         &format!(
-            "native selection helper finished request_ready_ms={} helper_lifetime_ms={} source_app={}",
+            "resident selection completed request_ready_ms={} resident_request_ms={} source_app={}",
             request_ready_ms,
-            helper_lifetime_ms,
+            resident_request_ms,
             source_app.name.as_deref().unwrap_or("unknown")
         ),
     );
-    let response: SelectionResponse = match serde_json::from_slice(&output.stdout) {
-        Ok(response) => response,
-        Err(error) => {
-            restore_windows(&hidden_windows);
-            return Err(format!("原生截图选区响应无效：{error}"));
-        }
-    };
     if response.id != id {
         restore_windows(&hidden_windows);
         return Err("原生截图选区响应 ID 不匹配".to_string());

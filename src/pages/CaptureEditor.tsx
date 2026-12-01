@@ -67,6 +67,7 @@ const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 96;
 const DEFAULT_FONT_SIZE = 32;
+const DEFAULT_ANNOTATION_COLOR = "#ff3b30";
 const HISTORY_LIMIT = 50;
 
 function canvasPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
@@ -266,7 +267,7 @@ export function CaptureEditor() {
   const annotationsHydrated = useRef(false);
   const [tool, setTool] = useState<Tool>("move");
   const toolRef = useRef<Tool>("move");
-  const [color, setColor] = useState("#e8833a");
+  const [color, setColor] = useState(DEFAULT_ANNOTATION_COLOR);
   const [lineWidth, setLineWidth] = useState(4);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const [status, setStatus] = useState("正在载入截图…");

@@ -102,6 +102,10 @@ pub fn run() {
             app.manage(translation::TranslationService);
             app.manage(translation::TranslationTaskState::default());
             app.manage(native_selection::NativeSelectionState::default());
+            app.manage(native_selection::ResidentSelectionClient::start(
+                native_selection::find_helper(),
+                store.clone(),
+            ));
             app.manage(settings);
             app.manage(database);
             app.manage(store);
