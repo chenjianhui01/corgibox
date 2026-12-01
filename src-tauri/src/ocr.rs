@@ -79,6 +79,12 @@ struct RecognizedOcr {
 }
 
 impl OcrService {
+    pub fn shutdown(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            stop_worker(guard.take());
+        }
+    }
+
     fn recognize(&self, image_path: &Path, options: &OcrOptions) -> Result<RecognizedOcr, String> {
         let id = format!(
             "ocr-{}-{}",

@@ -1512,12 +1512,25 @@ final class ResidentSelectionService {
     private var inputBuffer = Data()
     private let inputQueue = DispatchQueue(label: "com.chenjianhui01.corgibox.selection-input")
     private let activity: NSObjectProtocol
+    private var parentWatchdog: DispatchSourceTimer?
 
     init() {
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .latencyCritical],
             reason: "CorgiBox screenshot capture must remain responsive"
         )
+        if let parentPid = ProcessInfo.processInfo.environment["CORGIBOX_PARENT_PID"]
+            .flatMap(Int32.init) {
+            let watchdog = DispatchSource.makeTimerSource(queue: inputQueue)
+            watchdog.schedule(deadline: .now() + 1, repeating: 1)
+            watchdog.setEventHandler {
+                if getppid() != parentPid {
+                    exit(0)
+                }
+            }
+            watchdog.resume()
+            parentWatchdog = watchdog
+        }
         FileHandle.standardInput.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard let self else { return }
@@ -1537,6 +1550,7 @@ final class ResidentSelectionService {
 
     deinit {
         FileHandle.standardInput.readabilityHandler = nil
+        parentWatchdog?.cancel()
         ProcessInfo.processInfo.endActivity(activity)
     }
 

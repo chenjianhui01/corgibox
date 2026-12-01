@@ -118,6 +118,19 @@ impl ResidentSelectionClient {
         self.spawn_process()
     }
 
+    pub fn shutdown(&self) {
+        let mut state = self.inner.state.lock().unwrap();
+        if state.process.is_some() {
+            terminate_process(&mut state);
+            let _ = self.inner.log.append(
+                LogLevel::Info,
+                "capture",
+                "resident selection helper stopped",
+            );
+        }
+        self.inner.ready.notify_all();
+    }
+
     fn spawn_process(&self) -> Result<(), String> {
         let helper = self
             .inner
@@ -126,6 +139,7 @@ impl ResidentSelectionClient {
             .ok_or_else(|| "找不到原生截图 helper".to_string())?;
         let mut child = Command::new(helper)
             .arg("--resident")
+            .env("CORGIBOX_PARENT_PID", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

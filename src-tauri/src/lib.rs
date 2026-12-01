@@ -164,6 +164,21 @@ pub fn run() {
             settings::get_app_settings,
             settings::update_app_settings,
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run CorgiBox");
+        .build(tauri::generate_context!())
+        .expect("failed to build CorgiBox")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                if let Some(client) =
+                    app_handle.try_state::<native_selection::ResidentSelectionClient>()
+                {
+                    client.shutdown();
+                }
+                if let Some(service) = app_handle.try_state::<ocr::OcrService>() {
+                    service.shutdown();
+                }
+            }
+        });
 }
