@@ -11,6 +11,7 @@ import type {
   CaptureMode,
   CaptureImage,
   CaptureRecord,
+  ClipboardPreview,
   LogEntry,
   LogLevel,
   OcrOptions,
@@ -295,6 +296,12 @@ export async function deleteActivities(ids: string[]): Promise<number> {
 
 export async function copyActivity(id: string): Promise<void> {
   await invoke("copy_activity", { id });
+}
+
+export async function getClipboardPreview(
+  id: string,
+): Promise<ClipboardPreview> {
+  return invoke<ClipboardPreview>("get_clipboard_preview", { id });
 }
 
 export async function getCaptureImage(id: string): Promise<CaptureImage> {

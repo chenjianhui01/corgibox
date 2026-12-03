@@ -127,6 +127,7 @@ pub fn run() {
             commands::delete_activity,
             commands::delete_activities,
             commands::copy_activity,
+            commands::get_clipboard_preview,
             commands::get_capture_image,
             commands::get_capture_annotations,
             commands::store_editor_snapshot,

@@ -1,12 +1,20 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityView } from "./ActivityView";
 
 const api = vi.hoisted(() => ({
   listActivityPage: vi.fn(),
   confirmAction: vi.fn(),
+  copyActivity: vi.fn(),
   deleteActivity: vi.fn(),
   deleteActivities: vi.fn(),
+  getClipboardPreview: vi.fn(),
 }));
 
 vi.mock("../lib/tauri", async (importOriginal) => {
@@ -15,8 +23,10 @@ vi.mock("../lib/tauri", async (importOriginal) => {
     ...actual,
     listActivityPage: api.listActivityPage,
     confirmAction: api.confirmAction,
+    copyActivity: api.copyActivity,
     deleteActivity: api.deleteActivity,
     deleteActivities: api.deleteActivities,
+    getClipboardPreview: api.getClipboardPreview,
   };
 });
 
@@ -48,14 +58,28 @@ const secondActivity = {
   createdAt: "2026-11-11T09:01:00Z",
 };
 
+const clipboardActivity = {
+  ...activity,
+  id: "clipboard-1",
+  kind: "clipboard" as const,
+  title: "剪贴板文本",
+  text: "列表中的摘要",
+  path: null,
+  previewPath: null,
+  previewDataUrl: null,
+};
+
 describe("活动记录删除确认", () => {
   beforeEach(() => {
     api.listActivityPage.mockResolvedValue({ items: [activity], total: 1 });
     api.confirmAction.mockReset();
+    api.copyActivity.mockReset();
+    api.copyActivity.mockResolvedValue(undefined);
     api.deleteActivity.mockReset();
     api.deleteActivity.mockResolvedValue(undefined);
     api.deleteActivities.mockReset();
     api.deleteActivities.mockResolvedValue(1);
+    api.getClipboardPreview.mockReset();
   });
 
   it("取消确认时不会删除记录，确认后才会调用删除", async () => {
@@ -169,5 +193,55 @@ describe("活动记录删除确认", () => {
     expect(
       screen.queryByRole("checkbox", { name: "选择区域截图" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("可以预览完整剪贴板文本并关闭弹层", async () => {
+    const fullText = "第一行\n第二行：完整的剪贴板文本";
+    api.listActivityPage.mockResolvedValue({
+      items: [clipboardActivity],
+      total: 1,
+    });
+    api.getClipboardPreview.mockResolvedValue({
+      id: "clipboard-1",
+      contentType: "text",
+      text: fullText,
+      imagePath: null,
+      width: null,
+      height: null,
+      createdAt: "2026-11-11T09:00:00Z",
+      sourceAppName: "Safari",
+    });
+    render(<ActivityView title="剪贴板" kind="clipboard" />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "预览剪贴板内容" }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "剪贴板文本",
+    });
+    expect(api.getClipboardPreview).toHaveBeenCalledWith("clipboard-1");
+    expect(dialog).toHaveTextContent("第一行");
+    expect(dialog).toHaveTextContent("第二行：完整的剪贴板文本");
+    expect(
+      Array.from(
+        dialog.querySelectorAll<HTMLElement>(".clipboard-preview-line-number"),
+      ).map((item) => item.textContent),
+    ).toEqual(["1", "2"]);
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "复制内容" }),
+    );
+    await waitFor(() =>
+      expect(api.copyActivity).toHaveBeenCalledWith("clipboard-1"),
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "已复制" }),
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 });

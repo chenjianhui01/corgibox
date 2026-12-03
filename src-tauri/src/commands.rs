@@ -1,6 +1,8 @@
 use crate::capture::{self, CaptureMode, CaptureRecord};
 use crate::logging::{LogEntry, LogLevel, LogStore};
-use crate::storage::{ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, Database};
+use crate::storage::{
+    ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, ClipboardPreview, Database,
+};
 use arboard::Clipboard;
 use serde::Serialize;
 use std::fs;
@@ -241,6 +243,14 @@ pub fn copy_activity(
         }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_clipboard_preview(
+    database: State<'_, Database>,
+    id: String,
+) -> Result<ClipboardPreview, String> {
+    database.get_clipboard_preview(&id)
 }
 
 #[tauri::command]

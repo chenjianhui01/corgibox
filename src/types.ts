@@ -61,6 +61,17 @@ export interface ActivityPage {
   total: number;
 }
 
+export interface ClipboardPreview {
+  id: string;
+  contentType: "text" | "image";
+  text: string | null;
+  imagePath: string | null;
+  width: number | null;
+  height: number | null;
+  createdAt: string;
+  sourceAppName: string | null;
+}
+
 export interface CaptureImage {
   id: string;
   path: string;

@@ -99,6 +99,19 @@ pub struct ActivityPage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ClipboardPreview {
+    pub id: String,
+    pub content_type: String,
+    pub text: Option<String>,
+    pub image_path: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub created_at: String,
+    pub source_app_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CaptureImage {
     pub id: String,
     pub path: String,
@@ -687,6 +700,85 @@ impl Database {
             .optional()
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("活动不存在：{id}"))
+    }
+
+    pub fn get_clipboard_preview(&self, id: &str) -> Result<ClipboardPreview, String> {
+        let connection = self.read_connection.lock().unwrap();
+        let (content_type, text, path, width, height, created_at, source_app_name) = connection
+            .query_row(
+                "
+                SELECT
+                    b.content_type,
+                    b.text_content,
+                    b.path,
+                    b.width,
+                    b.height,
+                    a.created_at,
+                    a.source_app_name
+                FROM activities a
+                JOIN clipboard_details b ON b.activity_id = a.id
+                WHERE a.id = ?1 AND a.kind = 'clipboard'
+                ",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<u32>>(3)?,
+                        row.get::<_, Option<u32>>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("剪贴板记录不存在：{id}"))?;
+
+        match content_type.as_str() {
+            "text" => {
+                let text = text
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| "剪贴板文本内容为空".to_string())?;
+                Ok(ClipboardPreview {
+                    id: id.to_string(),
+                    content_type,
+                    text: Some(text),
+                    image_path: None,
+                    width: None,
+                    height: None,
+                    created_at,
+                    source_app_name,
+                })
+            }
+            "image" => {
+                let image_path = path.ok_or_else(|| "剪贴板图片路径缺失".to_string())?;
+                let image_path = self.validate_clipboard_image_path(&image_path)?;
+                Ok(ClipboardPreview {
+                    id: id.to_string(),
+                    content_type,
+                    text: None,
+                    image_path: Some(image_path.display().to_string()),
+                    width,
+                    height,
+                    created_at,
+                    source_app_name,
+                })
+            }
+            _ => Err(format!("暂不支持预览该剪贴板类型：{content_type}")),
+        }
+    }
+
+    fn validate_clipboard_image_path(&self, value: &str) -> Result<PathBuf, String> {
+        let clipboard_dir = self.assets_dir.join("clipboard");
+        let root = fs::canonicalize(&clipboard_dir)
+            .map_err(|error| format!("剪贴板图片目录不可用：{error}"))?;
+        let path = fs::canonicalize(value).map_err(|_| "剪贴板图片文件已不存在".to_string())?;
+        if !path.starts_with(&root) || !path.is_file() {
+            return Err("剪贴板图片路径无效".to_string());
+        }
+        Ok(path)
     }
 
     pub fn get_capture_image(&self, id: &str) -> Result<CaptureImage, String> {
@@ -1884,6 +1976,66 @@ mod tests {
         db.delete_activity("clip-image").unwrap();
         assert!(!Path::new(&saved.path).exists());
         assert!(!Path::new(&saved.preview_path).exists());
+    }
+
+    #[test]
+    fn returns_full_text_for_clipboard_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let text = "第一行\n第二行：完整剪贴板内容";
+        db.insert_clipboard_text(NewClipboardText {
+            id: "clip-text-preview".into(),
+            text: text.into(),
+            content_hash: "clip-text-preview-hash".into(),
+            created_at: "2026-12-03T10:00:00Z".into(),
+            source_app_name: Some("Safari".into()),
+            source_app_bundle_id: Some("com.apple.Safari".into()),
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        let preview = db.get_clipboard_preview("clip-text-preview").unwrap();
+        assert_eq!(preview.content_type, "text");
+        assert_eq!(preview.text.as_deref(), Some(text));
+        assert_eq!(preview.source_app_name.as_deref(), Some("Safari"));
+        assert!(preview.image_path.is_none());
+    }
+
+    #[test]
+    fn returns_validated_image_for_clipboard_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            16,
+            12,
+            image::Rgba([220, 120, 60, 255]),
+        ));
+        let saved = db
+            .save_clipboard_image("clip-image-preview", &image)
+            .unwrap();
+        db.insert_clipboard_image(NewClipboardImage {
+            id: "clip-image-preview".into(),
+            path: saved.path.clone(),
+            preview_path: Some(saved.preview_path),
+            width: 16,
+            height: 12,
+            content_hash: "clip-image-preview-hash".into(),
+            created_at: "2026-12-03T10:01:00Z".into(),
+            source_app_name: Some("Preview".into()),
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+
+        let preview = db.get_clipboard_preview("clip-image-preview").unwrap();
+        assert_eq!(preview.content_type, "image");
+        assert_eq!(preview.width, Some(16));
+        assert_eq!(preview.height, Some(12));
+        assert_eq!(
+            preview.image_path.as_deref(),
+            Some(fs::canonicalize(&saved.path).unwrap().to_str().unwrap())
+        );
+        assert!(preview.text.is_none());
     }
 
     #[test]

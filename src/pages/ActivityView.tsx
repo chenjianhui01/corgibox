@@ -6,6 +6,7 @@ import {
   Clipboard,
   Copy,
   Crop,
+  Eye,
   Heart,
   ListChecks,
   Pencil,
@@ -26,6 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { ClipboardPreviewDialog } from "../components/ClipboardPreviewDialog";
 import { Toast } from "../components/Toast";
 import {
   captureScreenshot,
@@ -33,6 +35,7 @@ import {
   copyActivity,
   deleteActivity,
   deleteActivities,
+  getClipboardPreview,
   isTauri,
   listActivityPage,
   openCaptureEditor,
@@ -49,7 +52,7 @@ import {
   toggleActivityFavorite,
   toggleActivityPinned,
 } from "../lib/tauri";
-import type { ActivityRecord, CaptureMode } from "../types";
+import type { ActivityRecord, CaptureMode, ClipboardPreview } from "../types";
 
 interface ActivityViewProps {
   title?: string;
@@ -208,7 +211,13 @@ export function ActivityView({
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
+  const [previewItem, setPreviewItem] = useState<ActivityRecord | null>(null);
+  const [clipboardPreview, setClipboardPreview] =
+    useState<ClipboardPreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState("");
   const requestSequence = useRef(0);
+  const previewRequestSequence = useRef(0);
   const dateRange = useMemo(
     () => buildDateRange(timeRange, customStart, customEnd),
     [customEnd, customStart, timeRange],
@@ -440,10 +449,52 @@ export function ActivityView({
     try {
       await copyActivity(item.id);
       setStatus("内容已复制到剪贴板");
+      return true;
     } catch (error) {
       setStatus(`复制失败：${String(error)}`);
+      return false;
     }
   };
+
+  const closeClipboardPreview = useCallback(() => {
+    previewRequestSequence.current += 1;
+    setPreviewItem(null);
+    setClipboardPreview(null);
+    setPreviewLoading(false);
+    setPreviewError("");
+  }, []);
+
+  const handleClipboardPreview = async (item: ActivityRecord) => {
+    const requestId = ++previewRequestSequence.current;
+    setPreviewItem(item);
+    setClipboardPreview(null);
+    setPreviewError("");
+    setPreviewLoading(true);
+    try {
+      const preview = await getClipboardPreview(item.id);
+      if (requestId !== previewRequestSequence.current) {
+        return;
+      }
+      setClipboardPreview(preview);
+    } catch (error) {
+      if (requestId === previewRequestSequence.current) {
+        setPreviewError(String(error));
+      }
+    } finally {
+      if (requestId === previewRequestSequence.current) {
+        setPreviewLoading(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (
+      previewItem &&
+      !activities.some((activity) => activity.id === previewItem.id)
+    ) {
+      closeClipboardPreview();
+    }
+  }, [activities, closeClipboardPreview, previewItem]);
 
   const handleOcr = async (item: ActivityRecord) => {
     setStatus("正在打开 OCR 结果…");
@@ -865,6 +916,15 @@ export function ActivityView({
                         </button>
                       </>
                     )}
+                    {item.kind === "clipboard" && (
+                      <button
+                        aria-label="预览剪贴板内容"
+                        title="预览"
+                        onClick={() => void handleClipboardPreview(item)}
+                      >
+                        <Eye size={15} />
+                      </button>
+                    )}
                     <button
                       aria-label="复制内容"
                       title="复制"
@@ -961,6 +1021,16 @@ export function ActivityView({
               </button>
             ) : undefined
           }
+        />
+      )}
+      {previewItem && (
+        <ClipboardPreviewDialog
+          item={previewItem}
+          preview={clipboardPreview}
+          loading={previewLoading}
+          error={previewError}
+          onClose={closeClipboardPreview}
+          onCopy={() => handleCopy(previewItem)}
         />
       )}
     </div>
