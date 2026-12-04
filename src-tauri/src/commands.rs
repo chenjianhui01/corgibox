@@ -433,15 +433,6 @@ fn pin_capture_snapshot_bytes(
 }
 
 #[tauri::command]
-pub fn set_clipboard_paused(
-    state: State<'_, crate::clipboard::ClipboardMonitorState>,
-    paused: bool,
-) -> bool {
-    state.set_paused(paused);
-    state.is_paused()
-}
-
-#[tauri::command]
 pub fn read_logs(store: State<'_, LogStore>, limit: usize) -> Result<Vec<LogEntry>, String> {
     store.read_recent(limit).map_err(|error| error.to_string())
 }

@@ -25,8 +25,8 @@ import type {
 
 export const defaultAppSettings: AppSettings = {
   clipboardIntervalMs: 1000,
+  clipboardPaused: false,
   shortcuts: {
-    quickPanel: "Control+Alt+Space",
     regionCapture: "F1",
     regionCaptureAlt: "Control+Alt+A",
     windowCapture: "F2",
@@ -413,10 +413,6 @@ export async function pinCaptureSnapshotFromFile(
     width,
     height,
   });
-}
-
-export async function setClipboardPaused(paused: boolean): Promise<boolean> {
-  return invoke<boolean>("set_clipboard_paused", { paused });
 }
 
 export async function readLogs(limit = 200): Promise<LogEntry[]> {

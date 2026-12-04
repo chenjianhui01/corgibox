@@ -165,7 +165,6 @@ export interface TranslationDeltaEvent {
 export type ClipboardIntervalMs = 500 | 1000;
 
 export interface ShortcutSettings {
-  quickPanel: string;
   regionCapture: string;
   regionCaptureAlt: string;
   windowCapture: string;
@@ -195,5 +194,6 @@ export interface TranslationModelConfig {
 
 export interface AppSettings {
   clipboardIntervalMs: ClipboardIntervalMs;
+  clipboardPaused: boolean;
   shortcuts: ShortcutSettings;
 }

@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import NaturalLanguage
 import Vision
 
 struct OcrRequest: Decodable {
@@ -145,6 +146,63 @@ func runAsync<T>(_ operation: @escaping () async throws -> T) throws -> T {
     return try result.get()
 }
 
+func normalizedLanguage(_ language: NLLanguage?) -> String? {
+    guard let language else {
+        return nil
+    }
+    let raw = language.rawValue
+    let lower = raw.lowercased()
+    if lower.hasPrefix("zh-hant") || lower.hasPrefix("zh-tw") || lower.hasPrefix("zh-hk") {
+        return "zh-Hant"
+    }
+    if lower.hasPrefix("zh") {
+        return "zh-Hans"
+    }
+    if lower.hasPrefix("en") {
+        return "en"
+    }
+    return raw
+}
+
+func scriptFallbackLanguage(_ text: String) -> String? {
+    var hanCount = 0
+    var latinCount = 0
+    for scalar in text.unicodeScalars {
+        switch scalar.value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF:
+            hanCount += 1
+        case 0x41...0x5A, 0x61...0x7A:
+            latinCount += 1
+        default:
+            break
+        }
+    }
+    if hanCount == 0 && latinCount > 0 {
+        return "en"
+    }
+    if hanCount > 0 {
+        return "zh-Hans"
+    }
+    return nil
+}
+
+func detectLanguage(_ lines: [OcrLine]) -> String? {
+    let text = lines
+        .map(\.text)
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else {
+        return nil
+    }
+
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(text)
+    if let detected = normalizedLanguage(recognizer.dominantLanguage) {
+        return detected
+    }
+    return scriptFallbackLanguage(text)
+}
+
 func recognize(request: OcrRequest) throws -> OcrResponse {
     let startedAt = Date()
     let image = try loadImage(path: request.imagePath)
@@ -196,7 +254,7 @@ func recognize(request: OcrRequest) throws -> OcrResponse {
     return OcrResponse(
         id: request.id,
         lines: lines,
-        language: languages.first,
+        language: detectLanguage(lines),
         engine: "Apple Vision",
         level: usedLevel,
         durationMs: Int(Date().timeIntervalSince(startedAt) * 1000),
@@ -222,6 +280,31 @@ func emit(_ response: OcrResponse) {
             stdout.write(Data([0x0A]))
         }
     }
+}
+
+func runLanguageSelfTest() -> Bool {
+    func line(_ text: String) -> OcrLine {
+        OcrLine(
+            text: text,
+            confidence: 1,
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1
+        )
+    }
+
+    let english = detectLanguage([
+        line("This is an English screenshot with a complete sentence."),
+    ])
+    let chinese = detectLanguage([
+        line("这是一段中文截图文本，用于验证自动翻译方向。"),
+    ])
+    return english == "en" && chinese?.hasPrefix("zh") == true
+}
+
+if CommandLine.arguments.contains("--language-self-test") {
+    exit(runLanguageSelfTest() ? 0 : 1)
 }
 
 while let rawLine = readLine() {
@@ -253,7 +336,7 @@ while let rawLine = readLine() {
             OcrResponse(
                 id: request.id,
                 lines: nil,
-                language: request.languages?.first,
+                language: nil,
                 engine: "Apple Vision",
                 level: request.level,
                 durationMs: nil,

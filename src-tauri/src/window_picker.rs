@@ -42,8 +42,6 @@ pub struct WindowPickerPayload {
 struct PickerOrigin {
     main_visible: bool,
     main_focused: bool,
-    quick_visible: bool,
-    quick_focused: bool,
 }
 
 #[derive(Default)]
@@ -226,20 +224,10 @@ fn restore_origin(app: &AppHandle, origin: &PickerOrigin) {
             let _ = window.show();
         }
     }
-    if origin.quick_visible {
-        if let Some(window) = app.get_webview_window("quick") {
-            let _ = window.show();
-        }
-    }
-
-    let focused_label = if origin.quick_focused && origin.quick_visible {
-        Some("quick")
-    } else if origin.main_focused && origin.main_visible {
+    let focused_label = if origin.main_focused && origin.main_visible {
         Some("main")
     } else if origin.main_visible {
         Some("main")
-    } else if origin.quick_visible {
-        Some("quick")
     } else {
         None
     };
@@ -260,12 +248,9 @@ fn clear_session(app: &AppHandle) {
 impl PickerOrigin {
     fn capture(app: &AppHandle) -> Self {
         let (main_visible, main_focused) = window_state(app, "main");
-        let (quick_visible, quick_focused) = window_state(app, "quick");
         Self {
             main_visible,
             main_focused,
-            quick_visible,
-            quick_focused,
         }
     }
 }

@@ -17,10 +17,6 @@ pub struct ClipboardMonitorState {
 }
 
 impl ClipboardMonitorState {
-    pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
-    }
-
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Relaxed);
     }
@@ -39,10 +35,11 @@ pub fn start_monitor(
     database: Database,
     log: LogStore,
     interval_ms: u64,
+    paused: bool,
 ) -> ClipboardMonitorState {
     let interval_ms = Arc::new(AtomicU64::new(interval_ms));
     let state = ClipboardMonitorState {
-        paused: Arc::new(AtomicBool::new(false)),
+        paused: Arc::new(AtomicBool::new(paused)),
         interval_ms: interval_ms.clone(),
         suppressed_hash: Arc::new(Mutex::new(None)),
     };

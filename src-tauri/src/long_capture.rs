@@ -95,7 +95,7 @@ fn run_capture(app: &AppHandle) -> Result<CaptureRecord, String> {
     let source_app_task =
         std::thread::spawn(move || crate::source_app::current_source_app(&icon_dir));
 
-    let hidden_windows = ["main", "quick"]
+    let hidden_windows = ["main"]
         .iter()
         .filter_map(|label| {
             app.get_webview_window(label).map(|window| {
@@ -207,10 +207,6 @@ fn restore_windows(windows: &[(tauri::WebviewWindow, bool)]) {
     for (window, visible) in windows {
         if *visible {
             let _ = window.show();
-            if window.label() == "quick" {
-                let _ = window.center();
-                let _ = window.set_focus();
-            }
         }
     }
 }

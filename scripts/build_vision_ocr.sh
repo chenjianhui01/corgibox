@@ -16,6 +16,7 @@ xcrun swiftc \
   -swift-version 5 \
   -framework Vision \
   -framework ImageIO \
+  -framework NaturalLanguage \
   -framework CoreGraphics \
   "${SOURCE}" \
   -o "${OUTPUT}"

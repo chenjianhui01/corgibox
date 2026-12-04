@@ -6,12 +6,13 @@ import {
   KeyRound,
   Keyboard,
   Languages,
+  Pause,
+  Play,
   RotateCcw,
   Save,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Toast } from "../components/Toast";
 import {
   appInfo,
   defaultAppSettings,
@@ -36,11 +37,6 @@ const shortcutRows: Array<{
   label: string;
   detail: string;
 }> = [
-  {
-    key: "quickPanel",
-    label: "快速面板",
-    detail: "显示截图入口和最近活动",
-  },
   {
     key: "regionCapture",
     label: "区域截图",
@@ -304,6 +300,18 @@ export function SettingsView() {
     });
   };
 
+  const updateClipboardPaused = (clipboardPaused: boolean) => {
+    setSettings((current) =>
+      current ? { ...current, clipboardPaused } : current,
+    );
+    setStatus({
+      message: clipboardPaused
+        ? "剪贴板监听将暂停，保存后生效"
+        : "剪贴板监听将恢复，保存后生效",
+      error: false,
+    });
+  };
+
   const updateShortcut = (key: ShortcutKey, value: string) => {
     setSettings((current) =>
       current
@@ -471,6 +479,37 @@ export function SettingsView() {
                   </button>
                 );
               })}
+            </div>
+            <div className="clipboard-pause-setting">
+              <div>
+                <strong>
+                  {settings.clipboardPaused ? "监听已暂停" : "正在监听剪贴板"}
+                </strong>
+                <span>
+                  暂停后不会采集新的文本或图片，已有历史记录不受影响。
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.clipboardPaused}
+                aria-label={
+                  settings.clipboardPaused
+                    ? "恢复剪贴板监听"
+                    : "暂停剪贴板监听"
+                }
+                className={settings.clipboardPaused ? "active" : ""}
+                onClick={() =>
+                  updateClipboardPaused(!settings.clipboardPaused)
+                }
+              >
+                {settings.clipboardPaused ? (
+                  <Play size={15} />
+                ) : (
+                  <Pause size={15} />
+                )}
+                {settings.clipboardPaused ? "恢复监听" : "暂停监听"}
+              </button>
             </div>
           </section>
 
@@ -691,13 +730,6 @@ export function SettingsView() {
               {saving ? "正在保存…" : "保存设置"}
             </button>
           </footer>
-          {status && (
-            <Toast
-              message={status.message}
-              tone={status.error ? "error" : "success"}
-              onClose={() => setStatus(null)}
-            />
-          )}
         </>
       )}
     </div>

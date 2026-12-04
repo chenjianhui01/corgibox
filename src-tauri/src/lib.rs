@@ -92,6 +92,7 @@ pub fn run() {
                 database.clone(),
                 store.clone(),
                 current_settings.clipboard_interval_ms,
+                current_settings.clipboard_paused,
             );
             app.manage(clipboard_state);
             app.manage(windows::EditorSession::default());
@@ -140,7 +141,6 @@ pub fn run() {
             windows::get_capture_toast,
             commands::pin_capture,
             commands::pin_capture_snapshot_from_file,
-            commands::set_clipboard_paused,
             commands::clear_logs,
             commands::open_logs_folder,
             commands::export_diagnostics,

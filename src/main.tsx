@@ -5,15 +5,11 @@ import { CaptureEditor } from "./pages/CaptureEditor";
 import { CaptureToast } from "./pages/CaptureToast";
 import { OcrResult } from "./pages/OcrResult";
 import { PinnedCapture } from "./pages/PinnedCapture";
-import { QuickPanel } from "./pages/QuickPanel";
 import { WindowPicker } from "./pages/WindowPicker";
 import "./styles.css";
 
 const windowMode = new URLSearchParams(window.location.search).get("window");
 
-if (windowMode === "quick") {
-  document.documentElement.classList.add("quick-window");
-}
 if (windowMode === "editor") {
   document.documentElement.classList.add("editor-window");
 }
@@ -32,9 +28,7 @@ if (windowMode === "capture-toast") {
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {windowMode === "quick" ? (
-      <QuickPanel />
-    ) : windowMode === "editor" ? (
+    {windowMode === "editor" ? (
       <CaptureEditor />
     ) : windowMode === "pin" ? (
       <PinnedCapture />

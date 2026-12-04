@@ -100,9 +100,6 @@ pub fn show_application_window(app: &AppHandle, label: &str) -> Result<(), Strin
     app.show().map_err(|error| error.to_string())?;
     let _ = window.unminimize();
     window.show().map_err(|error| error.to_string())?;
-    if label == "quick" {
-        window.center().map_err(|error| error.to_string())?;
-    }
     window.set_focus().map_err(|error| error.to_string())
 }
 

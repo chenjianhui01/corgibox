@@ -467,7 +467,7 @@ fn run_screenshot_ocr(
     );
     let path = captures_dir.join(format!("Screenshot-region-ocr-{id}.png"));
 
-    let hidden_windows = ["main", "quick"]
+    let hidden_windows = ["main"]
         .into_iter()
         .filter_map(|label| {
             app.get_webview_window(label).map(|window| {
@@ -702,9 +702,10 @@ async fn recognize_capture(
         LogLevel::Info,
         "ocr",
         &format!(
-            "ocr completed capture={} engine={} level={} lines={} confidence={:.3} duration_ms={} total_ms={} copied={}",
+            "ocr completed capture={} engine={} language={} level={} lines={} confidence={:.3} duration_ms={} total_ms={} copied={}",
             capture_id,
             result.engine,
+            result.language.as_deref().unwrap_or("unknown"),
             result.level,
             result.lines.len(),
             result.confidence.unwrap_or_default(),

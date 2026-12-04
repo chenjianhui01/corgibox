@@ -398,12 +398,6 @@ pub fn start_background(app: AppHandle, mode: CaptureMode) {
             "capture",
             "duplicate screenshot shortcut ignored while selection is active",
         );
-        notify(
-            &app,
-            "已有截图选区正在进行，请先完成或取消当前选区",
-            "info",
-            2_400,
-        );
         return;
     }
 
@@ -426,7 +420,6 @@ pub fn start_background(app: AppHandle, mode: CaptureMode) {
             Err(error) => {
                 let message = format!("原生选区任务异常：{error}");
                 let _ = store.append(LogLevel::Error, "capture", &message);
-                notify(&app, "截图任务异常，请重新尝试", "error", 5_200);
                 let _ = app.emit("capture-failed", message);
             }
         }
@@ -463,7 +456,7 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
     let icon_dir = data_dir.join("assets").join("source-icons");
     let source_app_task =
         std::thread::spawn(move || crate::source_app::current_source_app(&icon_dir));
-    let hidden_windows = ["main", "quick"]
+    let hidden_windows = ["main"]
         .into_iter()
         .filter_map(|label| {
             app.get_webview_window(label).map(|window| {
@@ -618,10 +611,6 @@ fn restore_windows(windows: &[(tauri::WebviewWindow, bool)]) {
     for (window, visible) in windows {
         if *visible {
             let _ = window.show();
-            if window.label() == "quick" {
-                let _ = window.center();
-                let _ = window.set_focus();
-            }
         }
     }
 }
@@ -652,12 +641,10 @@ fn apply_action(
             Ok(())
         }
         SelectionAction::Ocr => {
-            notify(app, "正在识别截图文字，结果窗口会自动打开", "info", 2_800);
             crate::ocr::start_background_capture_ocr(app.clone(), record.id.clone(), false);
             Ok(())
         }
         SelectionAction::Translate => {
-            notify(app, "正在识别截图文字并准备翻译", "info", 3_200);
             crate::ocr::start_background_capture_ocr(app.clone(), record.id.clone(), true);
             Ok(())
         }
@@ -679,14 +666,6 @@ fn save_capture_as(app: &AppHandle, record: &CaptureRecord) -> Result<(), String
         .add_filter("PNG 图片", &["png"])
         .blocking_save_file()
     else {
-        notify_with_action(
-            app,
-            "已取消保存，截图仍保留在历史记录",
-            "info",
-            3_200,
-            "打开历史",
-            "openHistory",
-        );
         return Ok(());
     };
     let mut path = path
@@ -697,16 +676,7 @@ fn save_capture_as(app: &AppHandle, record: &CaptureRecord) -> Result<(), String
     }
     fs::copy(&record.path, &path)
         .map_err(|error| format!("另存截图失败：{error}；截图已保留在历史记录"))?;
-    let name = path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("截图");
-    notify(app, format!("已保存 {name}"), "success", 2_600);
     Ok(())
-}
-
-fn notify(app: &AppHandle, message: impl Into<String>, tone: &str, duration_ms: u64) {
-    notify_with_action(app, message, tone, duration_ms, "", "");
 }
 
 fn notify_with_action(
@@ -731,35 +701,20 @@ fn show_capture_failure(app: &AppHandle, error: &str) {
     let Some(message) = capture_failure_message(error) else {
         return;
     };
-    let is_permission_error = error.starts_with("SCREEN_CAPTURE_DENIED:");
     notify_with_action(
         app,
         message,
         "error",
         5_200,
-        if is_permission_error {
-            "打开权限设置"
-        } else {
-            "打开历史"
-        },
-        if is_permission_error {
-            "openScreenCaptureSettings"
-        } else {
-            "openHistory"
-        },
+        "打开权限设置",
+        "openScreenCaptureSettings",
     );
 }
 
 fn capture_failure_message(error: &str) -> Option<String> {
-    if error == "截图已取消" {
-        return None;
-    }
-    Some(
-        error
-            .strip_prefix("SCREEN_CAPTURE_DENIED:")
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("截图操作失败：{error}")),
-    )
+    error
+        .strip_prefix("SCREEN_CAPTURE_DENIED:")
+        .map(str::to_string)
 }
 
 pub(crate) fn find_helper() -> Option<PathBuf> {
@@ -868,9 +823,6 @@ mod tests {
             capture_failure_message("SCREEN_CAPTURE_DENIED:需要屏幕录制权限"),
             Some("需要屏幕录制权限".to_string())
         );
-        assert_eq!(
-            capture_failure_message("磁盘已满"),
-            Some("截图操作失败：磁盘已满".to_string())
-        );
+        assert_eq!(capture_failure_message("磁盘已满"), None);
     }
 }

@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   deleteActivity: vi.fn(),
   deleteActivities: vi.fn(),
   getClipboardPreview: vi.fn(),
+  ocrRecognizeCapture: vi.fn(),
 }));
 
 vi.mock("../lib/tauri", async (importOriginal) => {
@@ -27,6 +28,7 @@ vi.mock("../lib/tauri", async (importOriginal) => {
     deleteActivity: api.deleteActivity,
     deleteActivities: api.deleteActivities,
     getClipboardPreview: api.getClipboardPreview,
+    ocrRecognizeCapture: api.ocrRecognizeCapture,
   };
 });
 
@@ -80,6 +82,8 @@ describe("活动记录删除确认", () => {
     api.deleteActivities.mockReset();
     api.deleteActivities.mockResolvedValue(1);
     api.getClipboardPreview.mockReset();
+    api.ocrRecognizeCapture.mockReset();
+    api.ocrRecognizeCapture.mockResolvedValue({});
   });
 
   it("取消确认时不会删除记录，确认后才会调用删除", async () => {
@@ -242,6 +246,36 @@ describe("活动记录删除确认", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("普通复制成功不显示弹框提示", async () => {
+    api.listActivityPage.mockResolvedValue({
+      items: [clipboardActivity],
+      total: 1,
+    });
+    render(<ActivityView title="剪贴板" kind="clipboard" />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "复制内容" }),
+    );
+
+    await waitFor(() =>
+      expect(api.copyActivity).toHaveBeenCalledWith("clipboard-1"),
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("OCR 失败时保留失败弹框提示", async () => {
+    api.ocrRecognizeCapture.mockRejectedValueOnce(new Error("识别服务超时"));
+    render(<ActivityView title="截图" kind="capture" />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "识别截图文字" }),
+    );
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "OCR 失败",
     );
   });
 });

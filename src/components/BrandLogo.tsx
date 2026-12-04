@@ -1,9 +1,9 @@
 import logo from "../assets/corgibox-logo.png";
 
-export function BrandLogo({ small = false }: { small?: boolean }) {
+export function BrandLogo() {
   return (
     <img
-      className={small ? "brand-mark small" : "brand-mark"}
+      className="brand-mark"
       src={logo}
       alt=""
       aria-hidden="true"

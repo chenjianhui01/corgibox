@@ -151,7 +151,7 @@ pub fn run_capture(
     );
     let path = captures_dir.join(format!("Screenshot-{}-{}.png", mode.slug(), id));
 
-    let labels = ["main", "quick"];
+    let labels = ["main"];
     let visible_windows = labels
         .iter()
         .filter_map(|label| {

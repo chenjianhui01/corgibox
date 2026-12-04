@@ -13,7 +13,6 @@ import {
   Pin,
   ScanText,
   Search,
-  Sparkles,
   Square,
   StretchVertical,
   Trash2,
@@ -45,7 +44,6 @@ import {
   pinCapture,
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
-  showWindow,
   startLongCapture,
   startNativeSelection,
   startScreenshotOcr,
@@ -139,6 +137,16 @@ function statusTone(message: string): "info" | "success" | "error" {
     return "success";
   }
   return "info";
+}
+
+function shouldShowStatusToast(message: string, permissionDenied: boolean) {
+  if (permissionDenied) {
+    return true;
+  }
+  return (
+    /(OCR|翻译)/i.test(message) &&
+    /(失败|异常|错误|超时)/.test(message)
+  );
 }
 
 const captureModeLabels: Record<CaptureMode | "repeat", string> = {
@@ -628,10 +636,6 @@ export function ActivityView({
           <p>截图、文字和剪贴板内容会汇合在这里。</p>
         </div>
         <div className="header-actions">
-          <button className="secondary-button" onClick={() => void showWindow("quick")}>
-            <Sparkles size={16} />
-            打开快速面板
-          </button>
           <button
             className="secondary-button"
             disabled={busyMode !== null}
@@ -1003,7 +1007,7 @@ export function ActivityView({
         )}
       </section>
 
-      {status && (
+      {status && shouldShowStatusToast(status, permissionDenied) && (
         <Toast
           message={status}
           tone={statusTone(status)}

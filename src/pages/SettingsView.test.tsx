@@ -5,8 +5,8 @@ import { SettingsView } from "./SettingsView";
 const api = vi.hoisted(() => {
   const defaultSettings = {
     clipboardIntervalMs: 1000,
+    clipboardPaused: false,
     shortcuts: {
-      quickPanel: "Control+Alt+Space",
       regionCapture: "F1",
       regionCaptureAlt: "Control+Alt+A",
       windowCapture: "F2",
@@ -79,32 +79,22 @@ describe("设置页", () => {
         expect.objectContaining({ clipboardIntervalMs: 500 }),
       );
     });
-    expect(screen.getByText("设置已保存，模型配置已写入本地数据库")).toBeInTheDocument();
   });
 
-  it("可以录入并保存新的快捷键", async () => {
+  it("可以暂停剪贴板监听并保存", async () => {
     render(<SettingsView />);
 
     fireEvent.click(
-      await screen.findByRole("button", {
-        name: /修改快速面板快捷键/,
-      }),
+      await screen.findByRole("switch", { name: "暂停剪贴板监听" }),
     );
-    fireEvent.keyDown(window, {
-      key: "K",
-      code: "KeyK",
-      ctrlKey: true,
-      altKey: true,
-    });
+    expect(
+      screen.getByRole("switch", { name: "恢复剪贴板监听" }),
+    ).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() => {
       expect(api.updateAppSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          shortcuts: expect.objectContaining({
-            quickPanel: "Control+Alt+K",
-          }),
-        }),
+        expect.objectContaining({ clipboardPaused: true }),
       );
     });
   });

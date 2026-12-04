@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const CLIPBOARD_INTERVAL_NORMAL_MS: u64 = 1_000;
@@ -18,7 +18,6 @@ pub const CLIPBOARD_INTERVAL_FREQUENT_MS: u64 = 500;
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct ShortcutSettings {
-    pub quick_panel: String,
     pub region_capture: String,
     pub region_capture_alt: String,
     pub window_capture: String,
@@ -32,7 +31,6 @@ pub struct ShortcutSettings {
 impl Default for ShortcutSettings {
     fn default() -> Self {
         Self {
-            quick_panel: "Control+Alt+Space".to_string(),
             region_capture: "F1".to_string(),
             region_capture_alt: "Control+Alt+A".to_string(),
             window_capture: "F2".to_string(),
@@ -48,7 +46,6 @@ impl Default for ShortcutSettings {
 impl ShortcutSettings {
     fn normalize(&self) -> Result<Self, String> {
         let mut normalized = self.clone();
-        normalized.quick_panel = normalized.quick_panel.trim().to_string();
         normalized.region_capture = normalized.region_capture.trim().to_string();
         normalized.region_capture_alt = normalized.region_capture_alt.trim().to_string();
         normalized.window_capture = normalized.window_capture.trim().to_string();
@@ -85,7 +82,6 @@ impl ShortcutSettings {
 
     fn bindings(&self) -> Vec<(ShortcutAction, &'static str, &str)> {
         vec![
-            (ShortcutAction::QuickPanel, "快速面板", &self.quick_panel),
             (
                 ShortcutAction::RegionCapture,
                 "区域截图",
@@ -161,6 +157,7 @@ fn is_function_key(key: Code) -> bool {
 #[serde(default)]
 pub struct AppSettings {
     pub clipboard_interval_ms: u64,
+    pub clipboard_paused: bool,
     pub shortcuts: ShortcutSettings,
 }
 
@@ -168,6 +165,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
+            clipboard_paused: false,
             shortcuts: ShortcutSettings::default(),
         }
     }
@@ -183,6 +181,7 @@ impl AppSettings {
         }
         Ok(Self {
             clipboard_interval_ms: self.clipboard_interval_ms,
+            clipboard_paused: self.clipboard_paused,
             shortcuts: self.shortcuts.normalize()?,
         })
     }
@@ -225,7 +224,6 @@ impl SettingsStore {
 
 #[derive(Debug, Clone, Copy)]
 enum ShortcutAction {
-    QuickPanel,
     RegionCapture,
     WindowCapture,
     FullscreenCapture,
@@ -292,13 +290,6 @@ fn register_shortcut(
 
 fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
     match action {
-        ShortcutAction::QuickPanel => {
-            if let Some(window) = app.get_webview_window("quick") {
-                let _ = window.show();
-                let _ = window.center();
-                let _ = window.set_focus();
-            }
-        }
         ShortcutAction::RegionCapture => {
             crate::native_selection::start_background(app.clone(), CaptureMode::Region)
         }
@@ -354,12 +345,13 @@ pub async fn update_app_settings(
     }
 
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
+    clipboard.set_paused(normalized.clipboard_paused);
     let _ = log.append(
         LogLevel::Info,
         "settings",
         &format!(
-            "settings updated clipboard_interval_ms={}",
-            normalized.clipboard_interval_ms
+            "settings updated clipboard_interval_ms={} clipboard_paused={}",
+            normalized.clipboard_interval_ms, normalized.clipboard_paused
         ),
     );
     Ok(normalized)
@@ -376,7 +368,7 @@ mod tests {
         assert_eq!(settings.shortcuts.region_capture, "F1");
         assert_eq!(settings.shortcuts.window_capture, "F2");
         assert_eq!(settings.shortcuts.long_capture, "Control+Alt+L");
-        assert_eq!(settings.shortcuts.quick_panel, "Control+Alt+Space");
+        assert!(!settings.clipboard_paused);
     }
 
     #[test]
@@ -409,7 +401,7 @@ mod tests {
     #[test]
     fn rejects_unsafe_single_key_shortcuts() {
         let mut settings = AppSettings::default();
-        settings.shortcuts.quick_panel = "A".to_string();
+        settings.shortcuts.region_capture = "A".to_string();
         assert!(settings.normalize().is_err());
     }
 
@@ -419,8 +411,9 @@ mod tests {
         let store = SettingsStore::load(dir.path().to_path_buf());
         let next = AppSettings {
             clipboard_interval_ms: 500,
+            clipboard_paused: true,
             shortcuts: ShortcutSettings {
-                quick_panel: "Control+Shift+Space".to_string(),
+                region_capture: "Control+Shift+1".to_string(),
                 ..Default::default()
             },
         };
@@ -429,5 +422,34 @@ mod tests {
         let reloaded = SettingsStore::load(dir.path().to_path_buf());
         assert_eq!(reloaded.snapshot(), next);
         assert!(dir.path().join("settings.json").exists());
+    }
+
+    #[test]
+    fn loads_legacy_settings_without_quick_panel_or_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{
+              "clipboardIntervalMs": 500,
+              "shortcuts": {
+                "quickPanel": "Control+Alt+Space",
+                "regionCapture": "F1",
+                "regionCaptureAlt": "Control+Alt+A",
+                "windowCapture": "F2",
+                "windowCaptureAlt": "Control+Alt+W",
+                "fullscreenCapture": "Control+Alt+F",
+                "longCapture": "Control+Alt+L",
+                "screenshotOcr": "Control+Alt+O",
+                "silentScreenshotOcr": "Control+Alt+Shift+O"
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let store = SettingsStore::load(dir.path().to_path_buf());
+        let loaded = store.snapshot();
+        assert_eq!(loaded.clipboard_interval_ms, 500);
+        assert!(!loaded.clipboard_paused);
+        assert_eq!(loaded.shortcuts.region_capture, "F1");
     }
 }
