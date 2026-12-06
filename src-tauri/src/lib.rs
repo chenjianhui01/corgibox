@@ -150,6 +150,7 @@ pub fn run() {
             commands::capture_selected_window,
             commands::cancel_window_picker,
             native_selection::start_native_selection,
+            native_selection::complete_capture_overlay,
             long_capture::start_long_capture,
             ocr::ocr_recognize_capture,
             ocr::ocr_get_session,

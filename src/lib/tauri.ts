@@ -106,6 +106,13 @@ export async function startNativeSelection(
   await invoke("start_native_selection", { mode });
 }
 
+export async function completeCaptureOverlay(id: string): Promise<void> {
+  if (!isTauri()) {
+    return;
+  }
+  await invoke("complete_capture_overlay", { id });
+}
+
 export async function startLongCapture(): Promise<void> {
   if (!isTauri()) {
     throw new Error("请在柯基盒桌面应用中使用长截图功能");
@@ -321,6 +328,7 @@ export interface EditorSession {
   height: number;
   inline: boolean;
   toolbarAbove: boolean;
+  toolbarInside: boolean;
 }
 
 export async function getEditorSession(): Promise<EditorSession | null> {

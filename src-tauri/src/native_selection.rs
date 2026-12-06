@@ -286,6 +286,24 @@ impl ResidentSelectionClient {
             }
         }
     }
+
+    pub fn dismiss_overlay(&self, id: &str) -> Result<(), String> {
+        let payload = serde_json::json!({
+            "command": "dismiss",
+            "id": id,
+        })
+        .to_string();
+        let mut state = self.inner.state.lock().unwrap();
+        let Some(process) = state.process.as_mut() else {
+            return Ok(());
+        };
+        if let Err(error) = writeln!(process.stdin, "{payload}").and_then(|_| process.stdin.flush())
+        {
+            terminate_process(&mut state);
+            return Err(format!("关闭原生截图覆盖层失败：{error}"));
+        }
+        Ok(())
+    }
 }
 
 impl Drop for ResidentSelectionInner {
@@ -323,6 +341,7 @@ struct SelectionResponse {
     screen_visible_bottom: Option<f64>,
     action: Option<String>,
     error: Option<String>,
+    overlay_held: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -386,6 +405,14 @@ pub fn start_native_selection(app: AppHandle, mode: String) -> Result<(), String
         return Err("窗口截图仍使用窗口选择器".to_string());
     }
     start_background(app, mode);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn complete_capture_overlay(app: AppHandle, id: String) -> Result<(), String> {
+    if let Some(client) = app.try_state::<ResidentSelectionClient>() {
+        client.dismiss_overlay(&id)?;
+    }
     Ok(())
 }
 
@@ -506,6 +533,7 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
         return Err(error);
     }
     let selection_geometry = SelectionGeometry::from_response(&response);
+    let overlay_held = response.overlay_held.unwrap_or(false);
     let result = (|| -> Result<CaptureRecord, String> {
         let action = SelectionAction::parse(response.action.as_deref())?;
         let selected_path = response
@@ -602,6 +630,9 @@ fn run_selection(app: &AppHandle, mode: CaptureMode) -> Result<CaptureRecord, St
         Ok(finalized)
     })();
     if result.is_err() {
+        if overlay_held {
+            let _ = client.dismiss_overlay(&id);
+        }
         restore_windows(&hidden_windows);
     }
     result
@@ -806,6 +837,7 @@ mod tests {
             screen_visible_bottom: Some(1055.0),
             action: Some("annotate".into()),
             error: None,
+            overlay_held: Some(true),
         };
         let geometry = SelectionGeometry::from_response(&response).unwrap();
         assert_eq!(geometry.x, 120.0);

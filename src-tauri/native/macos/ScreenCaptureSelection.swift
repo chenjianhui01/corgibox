@@ -27,6 +27,7 @@ struct CaptureResponse: Encodable {
     let screenVisibleBottom: Double?
     let action: String?
     let error: String?
+    let overlayHeld: Bool?
 }
 
 enum SelectionAction: String, Encodable {
@@ -1072,6 +1073,8 @@ final class SelectionView: NSView {
 final class SelectionCoordinator {
     private let request: CaptureRequest
     private let onFinish: (CaptureResponse) -> Void
+    private let onDismiss: () -> Void
+    private let holdsOverlayForEditor: Bool
     private var windowsByDisplay: [CGDirectDisplayID: SelectionWindow] = [:]
     private var viewsByDisplay: [CGDirectDisplayID: SelectionView] = [:]
     private var captureTask: Task<Void, Never>?
@@ -1086,10 +1089,22 @@ final class SelectionCoordinator {
     private var completedAction: String?
     private var errorMessage: String?
     private var finished = false
+    private var overlayDismissWorkItem: DispatchWorkItem?
 
-    init(request: CaptureRequest, onFinish: @escaping (CaptureResponse) -> Void) {
+    init(
+        request: CaptureRequest,
+        holdsOverlayForEditor: Bool = false,
+        onFinish: @escaping (CaptureResponse) -> Void,
+        onDismiss: @escaping () -> Void = {}
+    ) {
         self.request = request
+        self.holdsOverlayForEditor = holdsOverlayForEditor
         self.onFinish = onFinish
+        self.onDismiss = onDismiss
+    }
+
+    var requestId: String {
+        request.id
     }
 
     func start(startedAt: TimeInterval) {
@@ -1479,6 +1494,39 @@ final class SelectionCoordinator {
         guard !finished else { return }
         finished = true
         captureTask?.cancel()
+        let shouldHoldOverlay =
+            holdsOverlayForEditor &&
+            completedAction == SelectionAction.annotate.rawValue &&
+            completedPath != nil &&
+            !windowsByDisplay.isEmpty
+        if shouldHoldOverlay {
+            let workItem = DispatchWorkItem { [weak self] in
+                self?.dismissHeldOverlay()
+            }
+            overlayDismissWorkItem = workItem
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + 8,
+                execute: workItem
+            )
+            onFinish(response(overlayHeld: true))
+            return
+        }
+        closeWindows()
+        if completedPath == nil || completedAction == SelectionAction.copy.rawValue {
+            previousApplication?.activate(options: [])
+        }
+        onFinish(response(overlayHeld: false))
+    }
+
+    func dismissHeldOverlay() {
+        guard !windowsByDisplay.isEmpty else { return }
+        overlayDismissWorkItem?.cancel()
+        overlayDismissWorkItem = nil
+        closeWindows()
+        onDismiss()
+    }
+
+    private func closeWindows() {
         for window in windowsByDisplay.values {
             window.orderOut(nil)
             window.contentView = nil
@@ -1486,13 +1534,9 @@ final class SelectionCoordinator {
         }
         windowsByDisplay.removeAll()
         viewsByDisplay.removeAll()
-        if completedPath == nil || completedAction == SelectionAction.copy.rawValue {
-            previousApplication?.activate(options: [])
-        }
-        onFinish(response())
     }
 
-    private func response() -> CaptureResponse {
+    private func response(overlayHeld: Bool = false) -> CaptureResponse {
         CaptureResponse(
             id: request.id,
             selectionPath: completedPath,
@@ -1505,7 +1549,8 @@ final class SelectionCoordinator {
             screenVisibleTop: completedScreenVisibleFrame.map { Double($0.minY) },
             screenVisibleBottom: completedScreenVisibleFrame.map { Double($0.maxY) },
             action: completedAction,
-            error: errorMessage
+            error: errorMessage,
+            overlayHeld: overlayHeld
         )
     }
 }
@@ -1570,6 +1615,14 @@ final class ResidentSelectionService {
     }
 
     private func handle(_ payload: Data) {
+        if let control = try? JSONDecoder().decode(ResidentControl.self, from: payload),
+           control.command == "dismiss" {
+            if coordinator?.requestId == control.id {
+                coordinator?.dismissHeldOverlay()
+                coordinator = nil
+            }
+            return
+        }
         let request: CaptureRequest
         do {
             request = try JSONDecoder().decode(CaptureRequest.self, from: payload)
@@ -1590,13 +1643,27 @@ final class ResidentSelectionService {
 
         ScreenCaptureSelectionCLI.logRequestEntry(request)
         let startedAt = ProcessInfo.processInfo.systemUptime
-        let coordinator = SelectionCoordinator(request: request) { [weak self] response in
-            ScreenCaptureSelectionCLI.emit(response)
-            self?.coordinator = nil
-        }
+        let coordinator = SelectionCoordinator(
+            request: request,
+            holdsOverlayForEditor: true,
+            onFinish: { [weak self] response in
+                ScreenCaptureSelectionCLI.emit(response)
+                if response.overlayHeld != true {
+                    self?.coordinator = nil
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.coordinator = nil
+            }
+        )
         self.coordinator = coordinator
         coordinator.start(startedAt: startedAt)
     }
+}
+
+private struct ResidentControl: Decodable {
+    let command: String
+    let id: String
 }
 
 @main
@@ -1674,7 +1741,8 @@ struct ScreenCaptureSelectionCLI {
                 screenVisibleTop: nil,
                 screenVisibleBottom: nil,
                 action: nil,
-                error: message
+                error: message,
+                overlayHeld: false
             )
         )
     }

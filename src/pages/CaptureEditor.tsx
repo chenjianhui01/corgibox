@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
@@ -25,6 +26,7 @@ import {
 import {
   chooseCaptureSavePath,
   captureSaveFileName,
+  completeCaptureOverlay,
   copyCaptureFile,
   getCaptureAnnotations,
   getEditorSession,
@@ -53,6 +55,7 @@ type EditorSource = {
   height: number;
   inline: boolean;
   toolbarAbove: boolean;
+  toolbarInside: boolean;
 };
 
 const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
@@ -69,6 +72,11 @@ const MAX_FONT_SIZE = 96;
 const DEFAULT_FONT_SIZE = 32;
 const DEFAULT_ANNOTATION_COLOR = "#ff3b30";
 const HISTORY_LIMIT = 50;
+
+function rangeProgress(value: number, minimum: number, maximum: number) {
+  const progress = ((value - minimum) / Math.max(maximum - minimum, 1)) * 100;
+  return `${Math.min(100, Math.max(0, progress)).toFixed(1)}%`;
+}
 
 function canvasPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -258,6 +266,7 @@ export function CaptureEditor() {
   const [capture, setCapture] = useState<CaptureImage | null>(null);
   const [inlineMode, setInlineMode] = useState(false);
   const [toolbarAbove, setToolbarAbove] = useState(false);
+  const [toolbarInside, setToolbarInside] = useState(false);
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
@@ -271,6 +280,7 @@ export function CaptureEditor() {
   const [lineWidth, setLineWidth] = useState(4);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const [status, setStatus] = useState("正在载入截图…");
+  const [loadError, setLoadError] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
   const [textDraft, setTextDraft] = useState<{
     point: Point;
@@ -281,6 +291,17 @@ export function CaptureEditor() {
   } | null>(null);
   const textInputRef = useRef<HTMLInputElement>(null);
   const lastLoadedId = useRef("");
+  const overlayCompletedId = useRef("");
+
+  const completeOverlayFor = (id: string) => {
+    if (!id || overlayCompletedId.current === id) {
+      return;
+    }
+    overlayCompletedId.current = id;
+    void completeCaptureOverlay(id).catch(() => {
+      overlayCompletedId.current = "";
+    });
+  };
 
   const applyAnnotationState = (
     nextShapes: Shape[],
@@ -396,6 +417,7 @@ export function CaptureEditor() {
             "capture",
             `editor interactive: ${imageWidth}x${imageHeight} total_ms=${interactiveMs}`,
           );
+          completeOverlayFor(imageId);
         });
       });
     };
@@ -413,9 +435,13 @@ export function CaptureEditor() {
           )
           .catch(() => {
             setStatus("读取截图失败");
+            setLoadError("截图加载失败");
+            completeOverlayFor(imageId);
           });
       } else {
         setStatus("读取截图失败");
+        setLoadError("截图加载失败");
+        completeOverlayFor(imageId);
       }
     };
     base.src = imageSource;
@@ -440,14 +466,17 @@ export function CaptureEditor() {
     if (!source.id) {
       return;
     }
-    toolRef.current = "move";
-    setTool("move");
+    const initialTool: Tool = source.inline ? "rect" : "move";
+    toolRef.current = initialTool;
+    setTool(initialTool);
     setInlineMode(source.inline);
     setToolbarAbove(source.toolbarAbove);
+    setToolbarInside(source.toolbarInside);
+    setLoadError("");
     draft.current = null;
     setTextDraft(null);
     if (lastLoadedId.current === source.id) {
-      setStatus(toolStatus("move"));
+      setStatus(toolStatus(initialTool));
       return;
     }
     lastLoadedId.current = source.id;
@@ -489,8 +518,18 @@ export function CaptureEditor() {
             ),
           ),
       )
-      .catch((error) => setStatus(`读取截图失败：${String(error)}`));
+      .catch((error) => {
+        const message = `读取截图失败：${String(error)}`;
+        setStatus(message);
+        setLoadError(message);
+      });
   }, [initialHeight, initialId, initialPath, initialWidth]);
+
+  useEffect(() => {
+    if (capture && !loadError) {
+      canvasRef.current?.focus();
+    }
+  }, [capture, loadError]);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) {
@@ -832,6 +871,9 @@ export function CaptureEditor() {
   };
 
   const handleClose = async () => {
+    if (capture?.id) {
+      completeOverlayFor(capture.id);
+    }
     if (capture) {
       await currentCanvasSnapshot();
     }
@@ -844,6 +886,7 @@ export function CaptureEditor() {
         "editor-page",
         inlineMode ? "inline-editor" : "",
         inlineMode && toolbarAbove ? "toolbar-above" : "",
+        inlineMode && toolbarInside ? "toolbar-inside" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -853,6 +896,8 @@ export function CaptureEditor() {
         <span className="editor-status">{status}</span>
         <canvas
           ref={canvasRef}
+          tabIndex={0}
+          aria-label="截图编辑画布"
           className={[
             tool === "move" ? "move-cursor" : "",
             !capture ? "editor-canvas-loading" : "",
@@ -864,11 +909,20 @@ export function CaptureEditor() {
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         />
-        {!capture && (
+        {!capture && !loadError && (
           <div className="editor-loading">
             <span className="editor-spinner" />
             <strong>正在准备截图</strong>
             <small>图片加载完成后即可标注</small>
+          </div>
+        )}
+        {!capture && loadError && (
+          <div className="editor-loading editor-load-error" role="alert">
+            <strong>无法打开截图编辑器</strong>
+            <small>{loadError}</small>
+            <button type="button" onClick={() => void handleClose()}>
+              关闭
+            </button>
           </div>
         )}
         {textDraft && (
@@ -940,20 +994,52 @@ export function CaptureEditor() {
                 max={MAX_FONT_SIZE}
                 step="2"
                 value={fontSize}
+                style={
+                  {
+                    "--range-progress": rangeProgress(
+                      fontSize,
+                      MIN_FONT_SIZE,
+                      MAX_FONT_SIZE,
+                    ),
+                  } as CSSProperties
+                }
                 onChange={(event) => setFontSize(Number(event.target.value))}
               />
               <output>{fontSize}px</output>
             </label>
           ) : (
-            <label>
+            <label className={tool === "mosaic" ? "" : "editor-line-width"}>
               {tool === "mosaic" ? "范围" : "粗细"}
-              <input
-                type="range"
-                min="2"
-                max="12"
-                value={lineWidth}
-                onChange={(event) => setLineWidth(Number(event.target.value))}
-              />
+              <span className="editor-range-control">
+                {tool !== "mosaic" && (
+                  <span
+                    className="editor-line-weight-icon thin"
+                    data-line-weight="thin"
+                    aria-hidden="true"
+                  />
+                )}
+                <input
+                  type="range"
+                  min="2"
+                  max="12"
+                  value={lineWidth}
+                  style={
+                    {
+                      "--range-progress": rangeProgress(lineWidth, 2, 12),
+                    } as CSSProperties
+                  }
+                  onChange={(event) =>
+                    setLineWidth(Number(event.target.value))
+                  }
+                />
+                {tool !== "mosaic" && (
+                  <span
+                    className="editor-line-weight-icon thick"
+                    data-line-weight="thick"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
             </label>
           )}
         </div>

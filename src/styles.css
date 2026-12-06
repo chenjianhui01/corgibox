@@ -1949,6 +1949,10 @@ html.editor-window body {
   grid-template-rows: auto minmax(0, 1fr);
 }
 
+.editor-page.inline-editor.toolbar-inside {
+  grid-template-rows: minmax(0, 1fr);
+}
+
 .inline-editor .editor-stage {
   position: relative;
   inset: auto;
@@ -2005,6 +2009,22 @@ html.editor-window body {
   grid-row: 1;
   margin-top: 0;
   margin-bottom: 6px;
+}
+
+.inline-editor.toolbar-inside .editor-stage {
+  grid-row: 1;
+}
+
+.inline-editor.toolbar-inside .editor-bottom-bar {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  z-index: 6;
+  min-height: 0;
+  max-height: calc(100% - 16px);
+  margin: 0;
+  overflow: auto;
 }
 
 .inline-editor .editor-drag-handle {
@@ -2070,6 +2090,24 @@ html.editor-window body {
   font-size: 10px;
 }
 
+.editor-load-error {
+  background: rgba(42, 25, 25, 0.86);
+}
+
+.editor-load-error strong {
+  color: #ffb4ab;
+}
+
+.editor-load-error button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f1efe9;
+  font-size: 11px;
+}
+
 .editor-spinner {
   width: 22px;
   height: 22px;
@@ -2093,10 +2131,16 @@ html.editor-window body {
   border: 1px solid var(--accent);
   border-radius: 6px;
   outline: none;
-  background: rgba(24, 26, 28, 0.94);
+  background: rgba(24, 26, 28, 0.5);
+  backdrop-filter: blur(10px) saturate(1.15);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
   color: #fff6ec;
   font-size: 13px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+}
+
+.editor-text-input::placeholder {
+  color: rgba(255, 246, 236, 0.62);
 }
 
 .editor-status {
@@ -2233,8 +2277,81 @@ html.editor-window body {
 }
 
 .editor-bottom-bar .editor-properties input[type="range"] {
+  --range-progress: 0%;
+  appearance: none;
+  -webkit-appearance: none;
   width: 76px;
-  accent-color: var(--editor-active);
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.editor-bottom-bar
+  .editor-properties
+  input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--editor-active) 0 var(--range-progress),
+    rgba(255, 255, 255, 0.16) var(--range-progress) 100%
+  );
+}
+
+.editor-bottom-bar
+  .editor-properties
+  input[type="range"]::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 2px solid #2d3135;
+  border-radius: 50%;
+  background: #f0a35c;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.editor-bottom-bar .editor-properties input[type="range"]:focus-visible {
+  outline: none;
+}
+
+.editor-bottom-bar
+  .editor-properties
+  input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px rgba(240, 163, 92, 0.25),
+    0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.editor-range-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editor-line-weight-icon {
+  display: inline-grid;
+  width: 12px;
+  height: 10px;
+  flex: 0 0 12px;
+  align-items: center;
+}
+
+.editor-line-weight-icon::before {
+  display: block;
+  width: 12px;
+  border-radius: 999px;
+  background: currentColor;
+  content: "";
+}
+
+.editor-line-weight-icon.thin::before {
+  height: 1px;
+}
+
+.editor-line-weight-icon.thick::before {
+  height: 4px;
 }
 
 .editor-bottom-bar
@@ -2310,6 +2427,11 @@ html.editor-window body {
 
   .inline-editor .editor-bottom-bar {
     min-height: 104px;
+  }
+
+  .inline-editor.toolbar-inside .editor-bottom-bar {
+    min-height: 0;
+    max-height: calc(100% - 16px);
   }
 
   .editor-drag-handle {

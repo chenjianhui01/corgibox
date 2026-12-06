@@ -24,6 +24,7 @@ pub struct EditorPayload {
     pub height: u32,
     pub inline: bool,
     pub toolbar_above: bool,
+    pub toolbar_inside: bool,
 }
 
 #[derive(Default)]
@@ -139,6 +140,7 @@ pub fn show_capture_editor(
         height,
         inline: false,
         toolbar_above: false,
+        toolbar_inside: false,
     };
     *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
     window.show().map_err(|error| error.to_string())?;
@@ -160,10 +162,7 @@ pub fn show_capture_editor_inline(
     screen_visible_top: f64,
     screen_visible_bottom: f64,
 ) -> Result<(), String> {
-    if logical_width < 280.0 || logical_height < 180.0 {
-        return Err("选区过小，无法原位显示编辑工具栏".to_string());
-    }
-    let (window_y, window_height, toolbar_above) = inline_editor_placement(
+    let (window_y, window_height, toolbar_above, toolbar_inside) = inline_editor_placement(
         y,
         logical_width,
         logical_height,
@@ -189,6 +188,7 @@ pub fn show_capture_editor_inline(
         height,
         inline: true,
         toolbar_above,
+        toolbar_inside,
     };
     *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
     window.show().map_err(|error| error.to_string())?;
@@ -263,7 +263,7 @@ fn inline_editor_placement(
     logical_height: f64,
     screen_visible_top: f64,
     screen_visible_bottom: f64,
-) -> Result<(f64, f64, bool), String> {
+) -> Result<(f64, f64, bool, bool), String> {
     let toolbar_height = if logical_width < 720.0 { 104.0 } else { 64.0 };
     let gap = 6.0;
     let required_space = toolbar_height + gap;
@@ -271,11 +271,11 @@ fn inline_editor_placement(
     let space_above = selection_y - screen_visible_top;
     let window_height = logical_height + required_space;
     if space_below >= required_space {
-        Ok((selection_y, window_height, false))
+        Ok((selection_y, window_height, false, false))
     } else if space_above >= required_space {
-        Ok((selection_y - required_space, window_height, true))
+        Ok((selection_y - required_space, window_height, true, false))
     } else {
-        Err("选区上下空间不足，无法原位显示编辑工具栏".to_string())
+        Ok((selection_y, logical_height, false, true))
     }
 }
 
@@ -500,24 +500,31 @@ mod tests {
 
     #[test]
     fn places_inline_toolbar_below_without_covering_image() {
-        let (window_y, window_height, toolbar_above) =
+        let (window_y, window_height, toolbar_above, toolbar_inside) =
             inline_editor_placement(100.0, 800.0, 400.0, 25.0, 1055.0).unwrap();
         assert_eq!(window_y, 100.0);
         assert_eq!(window_height, 470.0);
         assert!(!toolbar_above);
+        assert!(!toolbar_inside);
     }
 
     #[test]
     fn moves_inline_toolbar_above_when_bottom_space_is_short() {
-        let (window_y, window_height, toolbar_above) =
+        let (window_y, window_height, toolbar_above, toolbar_inside) =
             inline_editor_placement(900.0, 800.0, 100.0, 25.0, 1055.0).unwrap();
         assert_eq!(window_y, 830.0);
         assert_eq!(window_height, 170.0);
         assert!(toolbar_above);
+        assert!(!toolbar_inside);
     }
 
     #[test]
-    fn rejects_inline_layout_without_outer_toolbar_space() {
-        assert!(inline_editor_placement(25.0, 800.0, 1030.0, 25.0, 1055.0).is_err());
+    fn places_toolbar_inside_when_outer_space_is_unavailable() {
+        let (window_y, window_height, toolbar_above, toolbar_inside) =
+            inline_editor_placement(25.0, 800.0, 1030.0, 25.0, 1055.0).unwrap();
+        assert_eq!(window_y, 25.0);
+        assert_eq!(window_height, 1030.0);
+        assert!(!toolbar_above);
+        assert!(toolbar_inside);
     }
 }
