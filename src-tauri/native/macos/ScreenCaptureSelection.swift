@@ -827,11 +827,14 @@ final class SelectionView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let completedInteraction = interaction
         interaction = nil
         if let selection,
            selection.width < minimumSelectionSize || selection.height < minimumSelectionSize {
             self.selection = nil
             actionBar.hide()
+        } else if case .drawing = completedInteraction {
+            completeSelection(action: .annotate)
         } else if let selection, capture != nil {
             showActionBar(for: selection)
         }
