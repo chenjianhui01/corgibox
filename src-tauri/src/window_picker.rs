@@ -1,6 +1,4 @@
 use serde::Serialize;
-use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition};
 
 const MIN_WINDOW_WIDTH: f64 = 80.0;
 const MIN_WINDOW_HEIGHT: f64 = 50.0;
@@ -29,247 +27,13 @@ pub struct PickerWindow {
     pub height: f64,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WindowPickerPayload {
-    pub windows: Vec<PickerWindow>,
-    pub width: f64,
-    pub height: f64,
-    pub initial_window_id: Option<u32>,
-}
-
-#[derive(Debug, Clone, Default)]
-struct PickerOrigin {
-    main_visible: bool,
-    main_focused: bool,
-}
-
-#[derive(Default)]
-struct WindowPickerSessionState {
-    payload: Option<WindowPickerPayload>,
-    origin: Option<PickerOrigin>,
-}
-
-#[derive(Default)]
-pub struct WindowPickerSession(Mutex<WindowPickerSessionState>);
-
-pub fn open(app: &AppHandle) -> Result<(), String> {
-    log(app, "window picker requested");
-    let picker = app
-        .get_webview_window("window-picker")
-        .ok_or_else(|| "window picker not found".to_string())?;
-    if picker.is_visible().unwrap_or(false) {
-        return Ok(());
-    }
-
-    let cursor = app.cursor_position().map_err(|error| error.to_string())?;
-    let monitor = app
-        .available_monitors()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|monitor| {
-            let position = monitor.position();
-            let size = monitor.size();
-            point_in_monitor_bounds(
-                cursor.x,
-                cursor.y,
-                position.x,
-                position.y,
-                size.width,
-                size.height,
-            )
-        })
-        .or_else(|| app.monitor_from_point(cursor.x, cursor.y).ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten())
-        .ok_or_else(|| "无法识别当前显示器".to_string())?;
-    let position = monitor.position();
-    let size = monitor.size();
-    let scale = monitor.scale_factor();
-    log(
-        app,
-        &format!(
-            "window picker cursor=({:.1},{:.1}) monitor=({}, {}) {}x{} scale={:.1}",
-            cursor.x, cursor.y, position.x, position.y, size.width, size.height, scale
-        ),
-    );
-    let monitor_x = position.x as f64 / scale;
-    let monitor_y = position.y as f64 / scale;
-    let logical_width = size.width as f64 / scale;
-    let logical_height = size.height as f64 / scale;
-
-    let windows = enumerate_windows(monitor_x, monitor_y, logical_width, logical_height)?;
-    if windows.is_empty() {
-        log(
-            app,
-            &format!(
-                "window picker found no app windows monitor={}x{}",
-                logical_width, logical_height
-            ),
-        );
-        return Err("当前屏幕上没有可选窗口".to_string());
-    }
-
-    let cursor_x = cursor.x / scale - monitor_x;
-    let cursor_y = cursor.y / scale - monitor_y;
-    let initial_window_id = windows
-        .iter()
-        .find(|window| {
-            cursor_x >= window.x
-                && cursor_x <= window.x + window.width
-                && cursor_y >= window.y
-                && cursor_y <= window.y + window.height
-        })
-        .map(|window| window.id);
-    let payload = WindowPickerPayload {
-        windows,
-        width: logical_width,
-        height: logical_height,
-        initial_window_id,
-    };
-
-    let origin = PickerOrigin::capture(app);
-    {
-        let session = app.state::<WindowPickerSession>();
-        let mut state = session.0.lock().unwrap();
-        state.payload = Some(payload.clone());
-        state.origin = Some(origin.clone());
-    }
-
-    let show_result = (|| {
-        picker.set_position(PhysicalPosition::new(position.x, position.y))?;
-        picker.set_size(LogicalSize::new(logical_width, logical_height))?;
-        picker.show()?;
-        picker.set_focus()?;
-        app.emit_to("window-picker", "window-picker-prepare", payload.clone())
-    })();
-    if let Err(error) = show_result {
-        let message = error.to_string();
-        let _ = picker.hide();
-        clear_session(app);
-        restore_origin(app, &origin);
-        log(app, &format!("window picker show failed: {message}"));
-        return Err(message);
-    }
-
-    let window_names = payload
-        .windows
-        .iter()
-        .take(8)
-        .map(|window| window.owner_name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    log(
-        app,
-        &format!(
-            "window picker shown candidates={} initial={:?} monitor={}x{} owners=[{}]",
-            payload.windows.len(),
-            payload.initial_window_id,
-            logical_width,
-            logical_height,
-            window_names
-        ),
-    );
-    Ok(())
-}
-
-pub fn selected_window(app: &AppHandle, id: u32) -> Option<PickerWindow> {
-    app.state::<WindowPickerSession>()
-        .0
-        .lock()
-        .unwrap()
-        .payload
-        .as_ref()
-        .and_then(|payload| {
-            payload
-                .windows
-                .iter()
-                .find(|window| window.id == id)
-                .cloned()
-        })
-}
-
-pub fn session_payload(session: &WindowPickerSession) -> Option<WindowPickerPayload> {
-    session.0.lock().unwrap().payload.clone()
-}
-
-pub fn hide_for_capture(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("window-picker") {
-        let _ = window.hide();
-    }
-}
-
-pub fn finish_capture(app: &AppHandle) {
-    clear_session(app);
-}
-
-pub fn cancel(app: &AppHandle) {
-    let origin = {
-        let session = app.state::<WindowPickerSession>();
-        let mut state = session.0.lock().unwrap();
-        state.payload = None;
-        state.origin.take()
-    };
-    if let Some(window) = app.get_webview_window("window-picker") {
-        let _ = window.hide();
-    }
-    if let Some(origin) = origin {
-        restore_origin(app, &origin);
-    }
-    log(app, "window picker cancelled");
-}
-
-fn restore_origin(app: &AppHandle, origin: &PickerOrigin) {
-    if origin.main_visible {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-        }
-    }
-    let focused_label = if origin.main_focused && origin.main_visible {
-        Some("main")
-    } else if origin.main_visible {
-        Some("main")
-    } else {
-        None
-    };
-    if let Some(label) = focused_label {
-        if let Some(window) = app.get_webview_window(label) {
-            let _ = window.set_focus();
-        }
-    }
-}
-
-fn clear_session(app: &AppHandle) {
-    let session = app.state::<WindowPickerSession>();
-    let mut state = session.0.lock().unwrap();
-    state.payload = None;
-    state.origin = None;
-}
-
-impl PickerOrigin {
-    fn capture(app: &AppHandle) -> Self {
-        let (main_visible, main_focused) = window_state(app, "main");
-        Self {
-            main_visible,
-            main_focused,
-        }
-    }
-}
-
-fn window_state(app: &AppHandle, label: &str) -> (bool, bool) {
-    app.get_webview_window(label)
-        .map(|window| {
-            (
-                window.is_visible().unwrap_or(false),
-                window.is_focused().unwrap_or(false),
-            )
-        })
-        .unwrap_or((false, false))
-}
-
-fn log(app: &AppHandle, message: &str) {
-    if let Some(store) = app.try_state::<crate::logging::LogStore>() {
-        let _ = store.append(crate::logging::LogLevel::Info, "capture", message);
-    }
+pub fn unified_windows(
+    monitor_x: f64,
+    monitor_y: f64,
+    monitor_width: f64,
+    monitor_height: f64,
+) -> Result<Vec<PickerWindow>, String> {
+    enumerate_windows(monitor_x, monitor_y, monitor_width, monitor_height)
 }
 
 fn is_selectable_window(
@@ -425,21 +189,6 @@ fn enumerate_windows(
     Ok(result)
 }
 
-fn point_in_monitor_bounds(
-    point_x: f64,
-    point_y: f64,
-    monitor_x: i32,
-    monitor_y: i32,
-    monitor_width: u32,
-    monitor_height: u32,
-) -> bool {
-    let left = monitor_x as f64;
-    let top = monitor_y as f64;
-    let right = left + monitor_width as f64;
-    let bottom = top + monitor_height as f64;
-    point_x >= left && point_x < right && point_y >= top && point_y < bottom
-}
-
 #[cfg(not(target_os = "macos"))]
 fn enumerate_windows(
     _monitor_x: f64,
@@ -452,7 +201,7 @@ fn enumerate_windows(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_selectable_window, point_in_monitor_bounds, SYSTEM_WINDOW_OWNERS};
+    use super::{is_selectable_window, SYSTEM_WINDOW_OWNERS};
 
     #[test]
     fn accepts_regular_app_windows() {
@@ -479,13 +228,5 @@ mod tests {
         assert!(!is_selectable_window("Finder", 120, 0, 64.0, 64.0, 1.0));
         assert!(!is_selectable_window("Finder", 120, 0, 500.0, 400.0, 0.0));
         assert!(!is_selectable_window("Finder", 120, 25, 500.0, 400.0, 1.0));
-    }
-
-    #[test]
-    fn matches_cursor_to_monitor_bounds() {
-        assert!(point_in_monitor_bounds(120.0, 80.0, 0, 0, 1920, 1080));
-        assert!(point_in_monitor_bounds(-1200.0, 40.0, -1200, 0, 1200, 800));
-        assert!(!point_in_monitor_bounds(-1300.0, 40.0, -1200, 0, 1200, 800));
-        assert!(!point_in_monitor_bounds(120.0, 1080.0, 0, 0, 1920, 1080));
     }
 }

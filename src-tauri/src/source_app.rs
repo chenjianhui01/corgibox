@@ -20,34 +20,9 @@ pub fn current_source_app(icon_dir: &Path) -> SourceApp {
     })
 }
 
-#[cfg(target_os = "macos")]
-pub fn source_app_for_pid(pid: i32, icon_dir: &Path, fallback_name: &str) -> SourceApp {
-    use objc2_app_kit::NSRunningApplication;
-
-    objc2::rc::autoreleasepool(|_| {
-        if let Some(application) =
-            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-        {
-            return source_app_from_application(&application, icon_dir);
-        }
-        SourceApp {
-            name: Some(fallback_name.to_string()),
-            ..Default::default()
-        }
-    })
-}
-
 #[cfg(not(target_os = "macos"))]
 pub fn current_source_app(_icon_dir: &Path) -> SourceApp {
     SourceApp::default()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn source_app_for_pid(_pid: i32, _icon_dir: &Path, fallback_name: &str) -> SourceApp {
-    SourceApp {
-        name: Some(fallback_name.to_string()),
-        ..Default::default()
-    }
 }
 
 #[cfg(target_os = "macos")]

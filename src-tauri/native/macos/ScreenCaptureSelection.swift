@@ -30,6 +30,46 @@ struct CaptureResponse: Encodable {
     let overlayHeld: Bool?
 }
 
+struct FreezePreviewRequest: Decodable {
+    let id: String
+    let outputDir: String
+}
+
+struct ScrollRegionRequest: Decodable {
+    let id: String
+    let outputPath: String
+    let displayId: UInt32
+    let selectionX: Double
+    let selectionY: Double
+    let selectionWidth: Double
+    let selectionHeight: Double
+}
+
+struct FreezePreviewDisplay: Encodable {
+    let displayId: UInt32
+    let imagePath: String
+    let logicalWidth: Double
+    let logicalHeight: Double
+    let scale: Double
+    let positionX: Double
+    let positionY: Double
+    let appKitX: Double
+    let appKitY: Double
+    let appKitWidth: Double
+    let appKitHeight: Double
+}
+
+struct FreezePreviewResponse: Encodable {
+    let id: String
+    let displays: [FreezePreviewDisplay]
+    let preferredDisplayId: UInt32?
+    let durationMs: Int
+    let screenDurationMs: Int?
+    let captureDurationMs: Int?
+    let writeDurationMs: Int?
+    let error: String?
+}
+
 enum SelectionAction: String, Encodable {
     case annotate
     case copy
@@ -103,6 +143,42 @@ func matchingScreen(for displayId: CGDirectDisplayID) -> NSScreen? {
         if screenNumber(screen) == displayId {
             return screen
         }
+    }
+    return nil
+}
+
+func applicationUnderScreenRect(_ selection: NSRect) -> NSRunningApplication? {
+    guard selection.width > 0,
+          selection.height > 0,
+          let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+          ) as? [[String: Any]] else {
+        return nil
+    }
+    let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? selection.maxY
+    let center = NSPoint(
+        x: selection.midX,
+        y: primaryMaxY - selection.midY
+    )
+    let currentPid = ProcessInfo.processInfo.processIdentifier
+    let ownBundleId = Bundle.main.bundleIdentifier
+    for window in windows {
+        guard let layer = window[kCGWindowLayer as String] as? Int,
+              layer == 0,
+              let pid = window[kCGWindowOwnerPID as String] as? Int32,
+              pid != currentPid,
+              let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(
+                dictionaryRepresentation: boundsDictionary as CFDictionary
+              ),
+              bounds.contains(center),
+              let application = NSRunningApplication(processIdentifier: pid),
+              application.bundleIdentifier != ownBundleId,
+              application.bundleIdentifier != "com.chenjianhui01.corgibox" else {
+            continue
+        }
+        return application
     }
     return nil
 }
@@ -1420,7 +1496,7 @@ final class SelectionCoordinator {
             width: selection.width,
             height: selection.height
         )
-        let targetApplication = application(under: selectionScreenRect)
+        let targetApplication = applicationUnderScreenRect(selectionScreenRect)
             ?? previousApplication
         let controller = ScrollCaptureController(
             request: request,
@@ -1446,42 +1522,6 @@ final class SelectionCoordinator {
         controller.start()
         targetApplication?.activate(options: [])
         previousApplication = nil
-    }
-
-    private func application(under selection: NSRect) -> NSRunningApplication? {
-        guard selection.width > 0,
-              selection.height > 0,
-              let windows = CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements],
-                kCGNullWindowID
-              ) as? [[String: Any]] else {
-            return nil
-        }
-        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? selection.maxY
-        let center = NSPoint(
-            x: selection.midX,
-            y: primaryMaxY - selection.midY
-        )
-        let currentPid = ProcessInfo.processInfo.processIdentifier
-        let ownBundleId = Bundle.main.bundleIdentifier
-        for window in windows {
-            guard let layer = window[kCGWindowLayer as String] as? Int,
-                  layer == 0,
-                  let pid = window[kCGWindowOwnerPID as String] as? Int32,
-                  pid != currentPid,
-                  let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
-                  let bounds = CGRect(
-                    dictionaryRepresentation: boundsDictionary as CFDictionary
-                  ),
-                  bounds.contains(center),
-                  let application = NSRunningApplication(processIdentifier: pid),
-                  application.bundleIdentifier != ownBundleId,
-                  application.bundleIdentifier != "com.chenjianhui01.corgibox" else {
-                continue
-            }
-            return application
-        }
-        return nil
     }
 
     private func cancel() {
@@ -1680,6 +1720,53 @@ struct ScreenCaptureSelectionCLI {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         application.finishLaunching()
+        if CommandLine.arguments.count == 3,
+           CommandLine.arguments[1] == "--freeze-preview" {
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            do {
+                let request = try JSONDecoder().decode(
+                    FreezePreviewRequest.self,
+                    from: Data(CommandLine.arguments[2].utf8)
+                )
+                let response = try await captureFreezePreview(request, startedAt: startedAt)
+                emitFreezePreview(response)
+            } catch {
+                emitFreezePreview(
+                    FreezePreviewResponse(
+                        id: "unknown",
+                        displays: [],
+                        preferredDisplayId: nil,
+                        durationMs: Int(
+                            (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
+                        ),
+                        screenDurationMs: nil,
+                        captureDurationMs: nil,
+                        writeDurationMs: nil,
+                        error: error.localizedDescription
+                    )
+                )
+            }
+            return
+        }
+        if CommandLine.arguments.count == 3,
+           CommandLine.arguments[1] == "--scroll-region" {
+            let startedAt = ProcessInfo.processInfo.systemUptime
+            do {
+                let request = try JSONDecoder().decode(
+                    ScrollRegionRequest.self,
+                    from: Data(CommandLine.arguments[2].utf8)
+                )
+                let response = await captureScrollRegion(
+                    request,
+                    application: application,
+                    startedAt: startedAt
+                )
+                emit(response)
+            } catch {
+                emitError(id: "unknown", message: error.localizedDescription)
+            }
+            return
+        }
         if CommandLine.arguments.count == 2,
            CommandLine.arguments[1] == "--resident" {
             let service = ResidentSelectionService()
@@ -1747,6 +1834,19 @@ struct ScreenCaptureSelectionCLI {
         )
     }
 
+    static func emitFreezePreview(_ response: FreezePreviewResponse) {
+        do {
+            let data = try JSONEncoder().encode(response)
+            FileHandle.standardOutput.write(data)
+            FileHandle.standardOutput.write(Data([0x0A]))
+        } catch {
+            let fallback = #"{"id":"unknown","error":"冻结抓帧响应序列化失败"}"#
+            FileHandle.standardOutput.write(Data(fallback.utf8))
+            FileHandle.standardOutput.write(Data([0x0A]))
+        }
+        fflush(stdout)
+    }
+
     static func emit(_ response: CaptureResponse) {
         do {
             let data = try JSONEncoder().encode(response)
@@ -1759,4 +1859,285 @@ struct ScreenCaptureSelectionCLI {
         }
         fflush(stdout)
     }
+}
+
+@MainActor
+func captureScrollRegion(
+    _ request: ScrollRegionRequest,
+    application: NSApplication,
+    startedAt: TimeInterval
+) async -> CaptureResponse {
+    let screens = NSScreen.screens
+    var infos: [DisplayScreenInfo] = []
+    for screen in screens {
+        guard let displayId = screenNumber(screen) else { continue }
+        infos.append(
+            DisplayScreenInfo(
+                displayId: displayId,
+                logicalSize: screen.frame.size,
+                scale: screen.backingScaleFactor
+            )
+        )
+    }
+    guard let screen = screens.first(where: { screenNumber($0) == request.displayId }) else {
+        return CaptureResponse(
+            id: request.id,
+            selectionPath: nil,
+            width: nil,
+            height: nil,
+            selectionX: nil,
+            selectionY: nil,
+            selectionWidth: nil,
+            selectionHeight: nil,
+            screenVisibleTop: nil,
+            screenVisibleBottom: nil,
+            action: "long",
+            error: "长截图显示器已断开",
+            overlayHeld: false
+        )
+    }
+    do {
+        let session = try await ScreenCaptureSession(screens: infos)
+        let initialCapture = try await session.capture(displayId: request.displayId)
+        let selection = NSRect(
+            x: request.selectionX,
+            y: request.selectionY,
+            width: request.selectionWidth,
+            height: request.selectionHeight
+        )
+        let captureRequest = CaptureRequest(
+            id: request.id,
+            outputPath: request.outputPath,
+            mode: "scroll",
+            startedAtMs: nil
+        )
+        var response = CaptureResponse(
+            id: request.id,
+            selectionPath: nil,
+            width: nil,
+            height: nil,
+            selectionX: nil,
+            selectionY: nil,
+            selectionWidth: nil,
+            selectionHeight: nil,
+            screenVisibleTop: nil,
+            screenVisibleBottom: nil,
+            action: "long",
+            error: nil,
+            overlayHeld: false
+        )
+        let controller = ScrollCaptureController(
+            request: captureRequest,
+            session: session,
+            displayId: request.displayId,
+            selection: selection,
+            screenFrame: screen.frame,
+            initialCapture: initialCapture
+        ) { result in
+            switch result {
+            case .success(let output):
+                response = CaptureResponse(
+                    id: request.id,
+                    selectionPath: output.path,
+                    width: output.width,
+                    height: output.height,
+                    selectionX: nil,
+                    selectionY: nil,
+                    selectionWidth: nil,
+                    selectionHeight: nil,
+                    screenVisibleTop: nil,
+                    screenVisibleBottom: nil,
+                    action: "long",
+                    error: nil,
+                    overlayHeld: false
+                )
+            case .failure(let error):
+                response = CaptureResponse(
+                    id: request.id,
+                    selectionPath: nil,
+                    width: nil,
+                    height: nil,
+                    selectionX: nil,
+                    selectionY: nil,
+                    selectionWidth: nil,
+                    selectionHeight: nil,
+                    screenVisibleTop: nil,
+                    screenVisibleBottom: nil,
+                    action: "long",
+                    error: error.localizedDescription,
+                    overlayHeld: false
+                )
+            }
+            application.stop(nil)
+            CFRunLoopStop(CFRunLoopGetMain())
+        }
+        trace(
+            String(
+                format: "scroll-region start display=%u selection=%.1f,%.1f %.1fx%.1f",
+                request.displayId,
+                request.selectionX,
+                request.selectionY,
+                request.selectionWidth,
+                request.selectionHeight
+            )
+        )
+        controller.start()
+        application.run()
+        traceTiming("scroll-region finished", since: startedAt)
+        return response
+    } catch {
+        return CaptureResponse(
+            id: request.id,
+            selectionPath: nil,
+            width: nil,
+            height: nil,
+            selectionX: nil,
+            selectionY: nil,
+            selectionWidth: nil,
+            selectionHeight: nil,
+            screenVisibleTop: nil,
+            screenVisibleBottom: nil,
+            action: "long",
+            error: error.localizedDescription,
+            overlayHeld: false
+        )
+    }
+}
+
+func captureFreezePreview(
+    _ request: FreezePreviewRequest,
+    startedAt: TimeInterval
+) async throws -> FreezePreviewResponse {
+    trace("freeze-preview start")
+    let screenStartedAt = ProcessInfo.processInfo.systemUptime
+    let screens = NSScreen.screens
+    var infos: [DisplayScreenInfo] = []
+    for screen in screens {
+        guard let displayId = screenNumber(screen) else { continue }
+        infos.append(
+            DisplayScreenInfo(
+                displayId: displayId,
+                logicalSize: screen.frame.size,
+                scale: screen.backingScaleFactor
+            )
+        )
+    }
+    guard !infos.isEmpty else {
+        throw CaptureFailure.screen("没有找到可截图的显示器")
+    }
+    let cursor = NSEvent.mouseLocation
+    let preferredDisplayId = screens.first {
+        NSMouseInRect(cursor, $0.frame, false)
+    }.flatMap(screenNumber)
+    let screenDurationMs = Int(
+        (ProcessInfo.processInfo.systemUptime - screenStartedAt) * 1000
+    )
+    trace(String(format: "freeze-preview screens elapsed_ms=%.1f", Double(screenDurationMs)))
+
+    let captureStartedAt = ProcessInfo.processInfo.systemUptime
+    let session = try await ScreenCaptureSession(screens: infos)
+    let displayIds = session.orderedDisplayIds(preferring: preferredDisplayId)
+    guard !displayIds.isEmpty else {
+        throw CaptureFailure.screen("没有找到活动显示器")
+    }
+    let captures = await withTaskGroup(
+        of: (CGDirectDisplayID, DisplayCapture?).self,
+        returning: [DisplayCapture].self
+    ) { group in
+        for displayId in displayIds {
+            group.addTask {
+                do {
+                    return (displayId, try await session.capture(displayId: displayId))
+                } catch {
+                    trace("freeze-preview display failed display=\(displayId): \(error)")
+                    return (displayId, nil)
+                }
+            }
+        }
+        var capturesByDisplay: [CGDirectDisplayID: DisplayCapture] = [:]
+        for await (displayId, capture) in group {
+            if let capture {
+                capturesByDisplay[displayId] = capture
+            }
+        }
+        return displayIds.compactMap { capturesByDisplay[$0] }
+    }
+    guard !captures.isEmpty else {
+        throw CaptureFailure.screen("所有显示器抓帧都失败")
+    }
+    let captureDurationMs = Int(
+        (ProcessInfo.processInfo.systemUptime - captureStartedAt) * 1000
+    )
+    trace(
+        String(
+            format: "freeze-preview captured displays=%d elapsed_ms=%.1f",
+            captures.count,
+            Double(captureDurationMs)
+        )
+    )
+
+    let writeStartedAt = ProcessInfo.processInfo.systemUptime
+    let outputDirectory = URL(fileURLWithPath: request.outputDir, isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: outputDirectory,
+        withIntermediateDirectories: true,
+        attributes: nil
+    )
+    let requestId = request.id
+    let displayResults = try await withThrowingTaskGroup(
+        of: FreezePreviewDisplay.self,
+        returning: [FreezePreviewDisplay].self
+    ) { group in
+        for capture in captures {
+            let screen = screens.first { screenNumber($0) == capture.displayId }
+            let bounds = CGDisplayBounds(capture.displayId)
+            group.addTask {
+                let imagePath = outputDirectory.appendingPathComponent(
+                    "\(requestId)-display-\(capture.displayId).png"
+                )
+                try writePNG(capture.image, to: imagePath)
+                return FreezePreviewDisplay(
+                    displayId: capture.displayId,
+                    imagePath: imagePath.path,
+                    logicalWidth: Double(capture.logicalSize.width),
+                    logicalHeight: Double(capture.logicalSize.height),
+                    scale: Double(screen?.backingScaleFactor ?? 1),
+                    positionX: Double(bounds.origin.x),
+                    positionY: Double(bounds.origin.y),
+                    appKitX: Double(screen?.frame.minX ?? bounds.origin.x),
+                    appKitY: Double(screen?.frame.minY ?? bounds.origin.y),
+                    appKitWidth: Double(screen?.frame.width ?? bounds.width),
+                    appKitHeight: Double(screen?.frame.height ?? bounds.height)
+                )
+            }
+        }
+        var results: [FreezePreviewDisplay] = []
+        for try await display in group {
+            results.append(display)
+        }
+        return results
+    }
+    let displays = captures.compactMap { capture in
+        displayResults.first { $0.displayId == capture.displayId }
+    }
+    let writeDurationMs = Int(
+        (ProcessInfo.processInfo.systemUptime - writeStartedAt) * 1000
+    )
+    trace(
+        String(
+            format: "freeze-preview written displays=%d elapsed_ms=%.1f",
+            displays.count,
+            Double(writeDurationMs)
+        )
+    )
+    return FreezePreviewResponse(
+        id: request.id,
+        displays: displays,
+        preferredDisplayId: preferredDisplayId,
+        durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
+        screenDurationMs: screenDurationMs,
+        captureDurationMs: captureDurationMs,
+        writeDurationMs: writeDurationMs,
+        error: nil
+    )
 }

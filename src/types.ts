@@ -107,13 +107,6 @@ export interface WindowPickerWindow {
   height: number;
 }
 
-export interface WindowPickerPayload {
-  windows: WindowPickerWindow[];
-  width: number;
-  height: number;
-  initialWindowId: number | null;
-}
-
 export type OcrMode = "paragraph" | "raw" | "code" | "translate";
 export type ResultMode = "ocr" | "translation";
 

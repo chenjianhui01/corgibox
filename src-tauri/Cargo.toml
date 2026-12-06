@@ -1,6 +1,6 @@
 [package]
 name = "corgibox"
-version = "0.1.14"
+version = "0.2.1"
 description = "柯基盒 macOS 效率工具"
 authors = ["chenjianhui01"]
 edition = "2021"
@@ -38,7 +38,7 @@ core-graphics = "0.25"
 core-foundation = "0.10"
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSImage", "NSPasteboard", "NSRunningApplication", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSPasteboard", "NSRunningApplication", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"] }
 
 [profile.release]

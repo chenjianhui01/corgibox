@@ -15,7 +15,6 @@ const windowApi = vi.hoisted(() => ({
 const editorApi = vi.hoisted(() => ({
   captureSaveFileName: vi.fn(),
   chooseCaptureSavePath: vi.fn(),
-  completeCaptureOverlay: vi.fn(),
   copyCaptureFile: vi.fn(),
   getCaptureAnnotations: vi.fn(),
   getEditorSession: vi.fn(),
@@ -50,7 +49,6 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("../lib/tauri", () => ({
   captureSaveFileName: editorApi.captureSaveFileName,
   chooseCaptureSavePath: editorApi.chooseCaptureSavePath,
-  completeCaptureOverlay: editorApi.completeCaptureOverlay,
   copyCaptureFile: editorApi.copyCaptureFile,
   getCaptureAnnotations: editorApi.getCaptureAnnotations,
   getCaptureImage: editorApi.getCaptureImage,
@@ -71,9 +69,6 @@ let editorPrepareListener:
         path: string;
         width: number;
         height: number;
-        inline: boolean;
-        toolbarAbove: boolean;
-        toolbarInside: boolean;
       };
     }) => void)
   | undefined;
@@ -91,8 +86,6 @@ describe("截图编辑器窗口拖动", () => {
     editorApi.getEditorSession.mockReset();
     editorApi.getEditorSession.mockResolvedValue(null);
     editorApi.chooseCaptureSavePath.mockReset();
-    editorApi.completeCaptureOverlay.mockReset();
-    editorApi.completeCaptureOverlay.mockResolvedValue(undefined);
     editorApi.captureSaveFileName.mockReset();
     editorApi.captureSaveFileName.mockReturnValue("20261116155640.png");
     editorApi.copyCaptureFile.mockReset();
@@ -200,9 +193,6 @@ describe("截图编辑器窗口拖动", () => {
       path: "/tmp/capture-actions.png",
       width: 800,
       height: 600,
-      inline: false,
-      toolbarAbove: false,
-      toolbarInside: false,
     });
     render(<CaptureEditor />);
     await screen.findByText("拖动画布可移动截图");
@@ -220,53 +210,25 @@ describe("截图编辑器窗口拖动", () => {
     );
   });
 
-  it("原位编辑会切换为选区覆盖布局", async () => {
+  it("长截图编辑器使用可滚动画布容器", async () => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       configurable: true,
       value: {},
     });
     editorApi.getEditorSession.mockResolvedValue({
-      id: "capture-inline",
-      path: "/tmp/capture-inline.png",
-      width: 800,
-      height: 600,
-      inline: true,
-      toolbarAbove: true,
-      toolbarInside: false,
+      id: "capture-tall",
+      path: "/tmp/capture-tall.png",
+      width: 1000,
+      height: 5000,
     });
-    render(<CaptureEditor />);
+    const { container } = render(<CaptureEditor />);
 
-    await screen.findByText("拖动鼠标进行标注");
-    expect(screen.getByRole("main")).toHaveClass(
-      "inline-editor",
-      "toolbar-above",
-    );
-    expect(screen.getByRole("button", { name: "矩形" })).toHaveClass(
-      "active",
-    );
-  });
-
-  it("空间不足时工具栏在选区内显示", async () => {
-    Object.defineProperty(window, "__TAURI_INTERNALS__", {
-      configurable: true,
-      value: {},
-    });
-    editorApi.getEditorSession.mockResolvedValue({
-      id: "capture-inline-compact",
-      path: "/tmp/capture-inline-compact.png",
-      width: 160,
-      height: 100,
-      inline: true,
-      toolbarAbove: false,
-      toolbarInside: true,
-    });
-    render(<CaptureEditor />);
-
-    await screen.findByText("拖动鼠标进行标注");
-    expect(screen.getByRole("main")).toHaveClass(
-      "inline-editor",
-      "toolbar-inside",
-    );
+    await screen.findByText("拖动画布可移动截图");
+    expect(
+      container.querySelector(
+        ".editor-scroll-area .annotation-canvas-stage canvas",
+      ),
+    ).not.toBeNull();
   });
 
   it("重新打开历史截图时加载已有结构化标注", async () => {
@@ -370,6 +332,9 @@ describe("截图编辑器窗口拖动", () => {
     });
     fireEvent.pointerUp(canvas, { pointerId: 1 });
 
+    const undo = screen.getByRole("button", { name: "撤销" });
+    const redo = screen.getByRole("button", { name: "重做" });
+    await waitFor(() => expect(undo).toBeEnabled());
     await waitFor(() =>
       expect(editorApi.saveCaptureAnnotations).toHaveBeenCalledWith(
         "capture-actions",
@@ -379,8 +344,6 @@ describe("截图编辑器窗口拖动", () => {
       ),
     );
 
-    const undo = screen.getByRole("button", { name: "撤销" });
-    const redo = screen.getByRole("button", { name: "重做" });
     expect(undo).toBeEnabled();
     expect(redo).toBeDisabled();
 
@@ -410,9 +373,6 @@ describe("截图编辑器窗口拖动", () => {
           path: "/tmp/next-capture.png",
           width: 800,
           height: 600,
-          inline: false,
-          toolbarAbove: false,
-          toolbarInside: false,
         },
       });
       await Promise.resolve();

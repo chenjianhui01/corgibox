@@ -10,6 +10,7 @@ mod settings;
 mod source_app;
 mod storage;
 mod translation;
+mod unified_capture_overlay;
 mod window_picker;
 mod windows;
 
@@ -26,6 +27,10 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+            } else if unified_capture_overlay::is_overlay_window_label(window.label())
+                && matches!(event, tauri::WindowEvent::Destroyed)
+            {
+                unified_capture_overlay::cleanup_after_window_destroyed(window.app_handle());
             }
         })
         .setup(|app| {
@@ -39,6 +44,7 @@ pub fn run() {
                 .map_err(|error| format!("database initialization failed: {error}"))?;
             let settings = settings::SettingsStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
+            unified_capture_overlay::cleanup_stale_previews(app.handle());
             let current_settings = settings.snapshot();
             match database.cleanup_startup_files() {
                 Ok(removed) if removed > 0 => {
@@ -98,15 +104,11 @@ pub fn run() {
             app.manage(windows::EditorSession::default());
             app.manage(windows::CaptureToastSession::default());
             app.manage(windows::OcrResultSession::default());
-            app.manage(window_picker::WindowPickerSession::default());
             app.manage(ocr::OcrService::default());
             app.manage(translation::TranslationService);
             app.manage(translation::TranslationTaskState::default());
             app.manage(native_selection::NativeSelectionState::default());
-            app.manage(native_selection::ResidentSelectionClient::start(
-                native_selection::find_helper(),
-                store.clone(),
-            ));
+            app.manage(unified_capture_overlay::UnifiedCaptureOverlayState::default());
             app.manage(settings);
             app.manage(database);
             app.manage(store);
@@ -115,10 +117,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
-            commands::capture_screenshot,
             commands::request_screen_capture_permission,
             commands::open_screen_capture_settings,
-            commands::latest_capture,
             commands::read_logs,
             commands::write_diagnostic_log,
             commands::list_activities,
@@ -145,13 +145,14 @@ pub fn run() {
             commands::open_logs_folder,
             commands::export_diagnostics,
             commands::show_window,
-            commands::open_window_picker,
-            commands::get_window_picker_session,
-            commands::capture_selected_window,
-            commands::cancel_window_picker,
-            native_selection::start_native_selection,
-            native_selection::complete_capture_overlay,
-            long_capture::start_long_capture,
+            native_selection::start_unified_capture,
+            unified_capture_overlay::get_unified_capture_overlay,
+            unified_capture_overlay::get_unified_window_candidates,
+            unified_capture_overlay::claim_unified_capture_overlay,
+            unified_capture_overlay::complete_unified_capture_selection,
+            unified_capture_overlay::start_unified_long_capture,
+            unified_capture_overlay::complete_unified_annotated_capture,
+            unified_capture_overlay::close_unified_capture_overlay,
             ocr::ocr_recognize_capture,
             ocr::ocr_get_session,
             ocr::ocr_update_text,
@@ -173,14 +174,10 @@ pub fn run() {
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
             ) {
-                if let Some(client) =
-                    app_handle.try_state::<native_selection::ResidentSelectionClient>()
-                {
-                    client.shutdown();
-                }
                 if let Some(service) = app_handle.try_state::<ocr::OcrService>() {
                     service.shutdown();
                 }
+                unified_capture_overlay::cleanup_on_exit(app_handle);
             }
         });
 }

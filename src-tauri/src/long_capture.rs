@@ -8,14 +8,6 @@ use std::fs;
 use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LongCaptureRequest {
-    id: String,
-    output_path: String,
-    mode: String,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LongCaptureResponse {
@@ -26,58 +18,76 @@ struct LongCaptureResponse {
     error: Option<String>,
 }
 
-#[tauri::command]
-pub fn start_long_capture(app: AppHandle) -> Result<(), String> {
-    start_background(app);
-    Ok(())
+#[derive(Debug, Clone, Copy)]
+pub struct LongCaptureRegion {
+    pub display_id: u32,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
-pub fn start_background(app: AppHandle) {
-    let state = app.state::<NativeSelectionState>().inner().clone();
-    let store = app.state::<LogStore>().inner().clone();
-    if !state.try_begin() {
-        let _ = store.append(
-            LogLevel::Info,
-            "long_capture",
-            "duplicate long capture request ignored while another selection is active",
-        );
-        return;
-    }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScrollRegionRequest {
+    id: String,
+    output_path: String,
+    display_id: u32,
+    selection_x: f64,
+    selection_y: f64,
+    selection_width: f64,
+    selection_height: f64,
+}
 
+pub fn start_background_from_region(
+    app: AppHandle,
+    region: LongCaptureRegion,
+    source_app: crate::source_app::SourceApp,
+    restore_main_window: bool,
+) {
+    let store = app.state::<LogStore>().inner().clone();
     tauri::async_runtime::spawn(async move {
-        let result = tauri::async_runtime::spawn_blocking({
-            let app = app.clone();
-            move || run_capture(&app)
+        let task_app = app.clone();
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            run_capture_from_region(&task_app, region, source_app)
         })
         .await;
-
         match result {
             Ok(Ok(record)) => {
                 let _ = app.emit("capture-completed", record);
             }
             Ok(Err(error)) => {
                 let _ = store.append(LogLevel::Warn, "long_capture", &error);
+                if restore_main_window {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                    }
+                }
                 let _ = app.emit("capture-failed", error);
             }
             Err(error) => {
                 let message = format!("长截图任务异常：{error}");
                 let _ = store.append(LogLevel::Error, "long_capture", &message);
+                if restore_main_window {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                    }
+                }
                 let _ = app.emit("capture-failed", message);
             }
         }
-        state.finish();
+        if let Some(state) = app.try_state::<NativeSelectionState>() {
+            state.finish();
+        }
     });
 }
 
-fn run_capture(app: &AppHandle) -> Result<CaptureRecord, String> {
-    if !capture::screen_capture_allowed() {
-        return Err(
-            "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒".to_string(),
-        );
-    }
-    let helper = find_helper().ok_or_else(|| {
-        "找不到原生截图选区模块，请先运行 scripts/build_screen_capture_selection.sh".to_string()
-    })?;
+fn run_capture_from_region(
+    app: &AppHandle,
+    region: LongCaptureRegion,
+    source_app: crate::source_app::SourceApp,
+) -> Result<CaptureRecord, String> {
+    let helper = find_helper().ok_or_else(|| "找不到长截图引擎".to_string())?;
     let timestamp = Utc::now();
     let id = format!(
         "capture-{}-{}",
@@ -91,57 +101,40 @@ fn run_capture(app: &AppHandle) -> Result<CaptureRecord, String> {
     let captures_dir = data_dir.join("captures");
     fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
     let output_path = captures_dir.join(format!("Screenshot-long-{id}.png"));
-    let icon_dir = data_dir.join("assets").join("source-icons");
-    let source_app_task =
-        std::thread::spawn(move || crate::source_app::current_source_app(&icon_dir));
-
-    let hidden_windows = ["main"]
-        .iter()
-        .filter_map(|label| {
-            app.get_webview_window(label).map(|window| {
-                let visible = window.is_visible().unwrap_or(false);
-                if visible {
-                    let _ = window.hide();
-                }
-                (window, visible)
-            })
-        })
-        .collect::<Vec<_>>();
-
-    let request = LongCaptureRequest {
+    let request = ScrollRegionRequest {
         id: id.clone(),
         output_path: output_path.display().to_string(),
-        mode: "scroll".to_string(),
+        display_id: region.display_id,
+        selection_x: region.x,
+        selection_y: region.y,
+        selection_width: region.width,
+        selection_height: region.height,
     };
     let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
-    let output = Command::new(&helper)
+    let output = Command::new(helper)
+        .arg("--scroll-region")
         .arg(payload)
         .output()
-        .map_err(|error| format!("无法启动长截图选择器：{error}"))?;
-
-    let store = app.state::<LogStore>();
-    for line in String::from_utf8_lossy(&output.stderr).lines() {
-        if !line.trim().is_empty() {
-            let _ = store.append(LogLevel::Info, "long_capture", line);
+        .map_err(|error| format!("无法启动长截图：{error}"))?;
+    if let Some(store) = app.try_state::<LogStore>() {
+        for line in String::from_utf8_lossy(&output.stderr).lines() {
+            if !line.trim().is_empty() {
+                let _ = store.append(LogLevel::Info, "long_capture", line);
+            }
         }
     }
-    let source_app = source_app_task.join().unwrap_or_default();
-
     if !output.status.success() {
-        restore_windows(&hidden_windows);
         return Err(format!(
-            "长截图选择器退出异常：{}",
+            "长截图引擎退出异常：{}",
             String::from_utf8_lossy(&output.stderr)
         ));
     }
     let response: LongCaptureResponse = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("长截图响应无效：{error}"))?;
     if response.id != id {
-        restore_windows(&hidden_windows);
         return Err("长截图响应 ID 不匹配".to_string());
     }
     if let Some(error) = response.error {
-        restore_windows(&hidden_windows);
         return Err(error);
     }
     let selected_path = response
@@ -149,34 +142,29 @@ fn run_capture(app: &AppHandle) -> Result<CaptureRecord, String> {
         .ok_or_else(|| "长截图没有返回图片".to_string())?;
     let (width, height) = image::image_dimensions(&selected_path)
         .map_err(|error| format!("无法读取长截图：{error}"))?;
-    let width = response.width.unwrap_or(width);
-    let height = response.height.unwrap_or(height);
     let record = CaptureRecord {
         id: id.clone(),
         path: selected_path,
         mode: "long".to_string(),
         captured_at: timestamp.to_rfc3339(),
-        width,
-        height,
+        width: response.width.unwrap_or(width),
+        height: response.height.unwrap_or(height),
         copied_to_clipboard: None,
         preview_data_url: String::new(),
     };
     let database = app.state::<Database>();
-    database
-        .insert_capture(NewCapture {
-            id: record.id.clone(),
-            path: record.path.clone(),
-            mode: record.mode.clone(),
-            width: record.width,
-            height: record.height,
-            copied_to_clipboard: false,
-            created_at: record.captured_at.clone(),
-            source_app_name: source_app.name,
-            source_app_bundle_id: source_app.bundle_id,
-            source_app_icon_path: source_app.icon_path,
-        })
-        .map_err(|error| format!("保存长截图历史失败：{error}"))?;
-
+    database.insert_capture(NewCapture {
+        id: record.id.clone(),
+        path: record.path.clone(),
+        mode: record.mode.clone(),
+        width: record.width,
+        height: record.height,
+        copied_to_clipboard: false,
+        created_at: record.captured_at.clone(),
+        source_app_name: source_app.name,
+        source_app_bundle_id: source_app.bundle_id,
+        source_app_icon_path: source_app.icon_path,
+    })?;
     crate::windows::show_capture_editor(
         app,
         &record.id,
@@ -186,44 +174,10 @@ fn run_capture(app: &AppHandle) -> Result<CaptureRecord, String> {
     )?;
     let store = app.state::<LogStore>().inner().clone();
     let database = app.state::<Database>().inner().clone();
-    let finalized = tauri::async_runtime::block_on(capture::finalize_capture_record(
+    tauri::async_runtime::block_on(capture::finalize_capture_record(
         app.clone(),
         store,
         database,
         record,
-    ))?;
-    let _ = app.state::<LogStore>().append(
-        LogLevel::Info,
-        "long_capture",
-        &format!(
-            "long capture completed id={} width={} height={}",
-            finalized.id, finalized.width, finalized.height
-        ),
-    );
-    Ok(finalized)
-}
-
-fn restore_windows(windows: &[(tauri::WebviewWindow, bool)]) {
-    for (window, visible) in windows {
-        if *visible {
-            let _ = window.show();
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::LongCaptureRequest;
-
-    #[test]
-    fn serializes_scroll_mode_for_the_native_helper() {
-        let value = serde_json::to_value(LongCaptureRequest {
-            id: "capture-1".to_string(),
-            output_path: "/tmp/long.png".to_string(),
-            mode: "scroll".to_string(),
-        })
-        .unwrap();
-        assert_eq!(value["mode"], "scroll");
-        assert_eq!(value["outputPath"], "/tmp/long.png");
-    }
+    ))
 }

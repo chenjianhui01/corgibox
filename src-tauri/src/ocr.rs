@@ -408,30 +408,12 @@ fn is_cjk(character: char) -> bool {
 }
 
 pub fn start_background_screenshot_ocr(app: AppHandle, silent: bool) {
-    tauri::async_runtime::spawn(async move {
-        let store = app.state::<LogStore>().inner().clone();
-        let database = app.state::<Database>().inner().clone();
-        let service = app.state::<OcrService>().inner().clone();
-        let task_app = app.clone();
-        let task_store = store.clone();
-        let task_database = database.clone();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            run_screenshot_ocr(&task_app, &task_store, &task_database, &service, silent)
-        })
-        .await;
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                let _ = store.append(LogLevel::Warn, "ocr", &error);
-                let _ = app.emit("capture-failed", &error);
-            }
-            Err(error) => {
-                let message = format!("OCR 截图任务异常：{error}");
-                let _ = store.append(LogLevel::Error, "ocr", &message);
-                let _ = app.emit("capture-failed", &message);
-            }
-        }
-    });
+    let intent = if silent {
+        crate::unified_capture_overlay::UnifiedCaptureIntent::SilentOcr
+    } else {
+        crate::unified_capture_overlay::UnifiedCaptureIntent::Ocr
+    };
+    crate::unified_capture_overlay::start_background(app, intent);
 }
 
 #[tauri::command]
@@ -439,6 +421,7 @@ pub fn start_screenshot_ocr(app: AppHandle, silent: Option<bool>) {
     start_background_screenshot_ocr(app, silent.unwrap_or(false));
 }
 
+#[allow(dead_code)]
 fn run_screenshot_ocr(
     app: &AppHandle,
     store: &LogStore,
@@ -588,6 +571,7 @@ pub async fn ocr_recognize_capture(
     options: Option<OcrOptions>,
     force: Option<bool>,
     auto_translate: Option<bool>,
+    silent: Option<bool>,
 ) -> Result<OcrResultPayload, String> {
     recognize_capture(
         app,
@@ -600,6 +584,7 @@ pub async fn ocr_recognize_capture(
         options,
         force,
         auto_translate,
+        silent,
     )
     .await
 }
@@ -620,6 +605,7 @@ pub fn start_background_capture_ocr(app: AppHandle, capture_id: String, auto_tra
             None,
             Some(true),
             Some(auto_translate),
+            Some(false),
         )
         .await;
         if let Err(error) = result {
@@ -648,6 +634,7 @@ async fn recognize_capture(
     options: Option<OcrOptions>,
     force: Option<bool>,
     auto_translate: Option<bool>,
+    silent: Option<bool>,
 ) -> Result<OcrResultPayload, String> {
     let capture = database.get_capture_image(&capture_id)?;
     if !force.unwrap_or(false) && image_path.is_none() && image_data_url.is_none() {
@@ -660,7 +647,7 @@ async fn recognize_capture(
                 false,
                 false,
             );
-            return crate::windows::show_ocr_result(&app, payload);
+            return present_ocr_result(&app, payload, silent.unwrap_or(false));
         }
     }
 
@@ -722,7 +709,48 @@ async fn recognize_capture(
         copied,
         auto_translate.unwrap_or(false),
     );
-    crate::windows::show_ocr_result(&app, payload)
+    present_ocr_result(&app, payload, silent.unwrap_or(false))
+}
+
+fn present_ocr_result(
+    app: &AppHandle,
+    mut payload: crate::windows::OcrResultPayload,
+    silent: bool,
+) -> Result<crate::windows::OcrResultPayload, String> {
+    if silent {
+        payload.copied_to_clipboard =
+            !payload.text.trim().is_empty() && copy_text(&payload.text).is_ok();
+        let _ = app.emit("ocr-completed", &payload.document_id);
+        Ok(payload)
+    } else {
+        crate::windows::show_ocr_result(app, payload)
+    }
+}
+
+pub fn start_background_capture_ocr_silent(app: AppHandle, capture_id: String) {
+    tauri::async_runtime::spawn(async move {
+        let store = app.state::<LogStore>().inner().clone();
+        let database = app.state::<Database>().inner().clone();
+        let service = app.state::<OcrService>().inner().clone();
+        let result = recognize_capture(
+            app.clone(),
+            store.clone(),
+            database,
+            service,
+            capture_id,
+            None,
+            None,
+            None,
+            Some(true),
+            Some(false),
+            Some(true),
+        )
+        .await;
+        if let Err(error) = result {
+            let _ = store.append(LogLevel::Warn, "ocr", &error);
+            let _ = app.emit("capture-failed", error);
+        }
+    });
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-use crate::capture::{self, CaptureMode, CaptureRecord};
+use crate::capture;
 use crate::logging::{LogEntry, LogLevel, LogStore};
 use crate::storage::{
     ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, ClipboardPreview, Database,
@@ -37,97 +37,6 @@ pub fn app_info(store: State<'_, LogStore>) -> AppInfo {
 }
 
 #[tauri::command]
-pub async fn capture_screenshot(
-    app: AppHandle,
-    store: State<'_, LogStore>,
-    database: State<'_, Database>,
-    mode: String,
-) -> Result<CaptureRecord, String> {
-    let mode = CaptureMode::parse(&mode)?;
-    let store = store.inner().clone();
-    let database = database.inner().clone();
-    let capture_app = app.clone();
-    let capture_store = store.clone();
-    let capture_database = database.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        capture::run_capture(&capture_app, &capture_store, &capture_database, mode)
-    })
-    .await
-    .map_err(|error| format!("截图任务异常：{error}"))??;
-
-    let result = capture::finalize_capture_record(app.clone(), store, database, result).await?;
-    let _ = app.emit("capture-completed", &result);
-    Ok(result)
-}
-
-#[tauri::command]
-pub async fn open_window_picker(app: AppHandle) -> Result<(), String> {
-    let picker_app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || crate::window_picker::open(&picker_app))
-        .await
-        .map_err(|error| format!("窗口选择任务异常：{error}"))??;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn get_window_picker_session(
-    state: State<'_, crate::window_picker::WindowPickerSession>,
-) -> Option<crate::window_picker::WindowPickerPayload> {
-    crate::window_picker::session_payload(&state)
-}
-
-#[tauri::command]
-pub async fn capture_selected_window(
-    app: AppHandle,
-    store: State<'_, LogStore>,
-    database: State<'_, Database>,
-    id: u32,
-) -> Result<CaptureRecord, String> {
-    let window = crate::window_picker::selected_window(&app, id)
-        .ok_or_else(|| "所选窗口已失效".to_string())?;
-    crate::window_picker::hide_for_capture(&app);
-    let store = store.inner().clone();
-    let database = database.inner().clone();
-    let capture_app = app.clone();
-    let capture_store = store.clone();
-    let capture_database = database.clone();
-    let capture_result = tauri::async_runtime::spawn_blocking(move || {
-        capture::run_window_capture_by_id(&capture_app, &capture_store, &capture_database, &window)
-    })
-    .await
-    .map_err(|error| format!("窗口截图任务异常：{error}"));
-    let record = match capture_result {
-        Ok(Ok(record)) => record,
-        Ok(Err(error)) => {
-            let _ = store.append(LogLevel::Warn, "capture", &error);
-            crate::window_picker::cancel(&app);
-            let _ = app.emit("capture-failed", &error);
-            return Err(error);
-        }
-        Err(error) => {
-            let _ = store.append(LogLevel::Error, "capture", &error);
-            crate::window_picker::cancel(&app);
-            let _ = app.emit("capture-failed", &error);
-            return Err(error);
-        }
-    };
-    let finalized = capture::finalize_capture_record(app.clone(), store.clone(), database, record)
-        .await
-        .inspect_err(|error| {
-            let _ = store.append(LogLevel::Warn, "capture", error);
-        });
-    crate::window_picker::finish_capture(&app);
-    let result = finalized?;
-    let _ = app.emit("capture-completed", &result);
-    Ok(result)
-}
-
-#[tauri::command]
-pub fn cancel_window_picker(app: AppHandle) {
-    crate::window_picker::cancel(&app);
-}
-
-#[tauri::command]
 pub fn request_screen_capture_permission() -> Result<bool, String> {
     Ok(capture::request_screen_capture_access())
 }
@@ -148,11 +57,6 @@ pub fn open_screen_capture_settings() -> Result<(), String> {
     result
         .map(|_| ())
         .map_err(|error| format!("无法打开屏幕录制设置：{error}"))
-}
-
-#[tauri::command]
-pub fn latest_capture(app: AppHandle) -> Result<Option<CaptureRecord>, String> {
-    capture::latest_capture(&app)
 }
 
 #[tauri::command]

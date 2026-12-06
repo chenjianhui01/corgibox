@@ -8,7 +8,6 @@ import type {
   ActivityQuery,
   ActivityRecord,
   AnnotationShape,
-  CaptureMode,
   CaptureImage,
   CaptureRecord,
   ClipboardPreview,
@@ -20,7 +19,7 @@ import type {
   TranslationDirection,
   TranslationModelConfig,
   TranslationStyle,
-  WindowPickerPayload,
+  WindowPickerWindow,
 } from "../types";
 
 export const defaultAppSettings: AppSettings = {
@@ -88,55 +87,13 @@ export async function updateAppSettings(
   return invoke<AppSettings>("update_app_settings", { settings });
 }
 
-export async function captureScreenshot(
-  mode: CaptureMode,
-): Promise<CaptureRecord> {
-  if (!isTauri()) {
-    throw new Error("请在柯基盒桌面应用中使用截图功能");
-  }
-  return invoke<CaptureRecord>("capture_screenshot", { mode });
-}
-
-export async function startNativeSelection(
-  mode: CaptureMode,
+export async function startUnifiedCapture(
+  mode: UnifiedCaptureIntent,
 ): Promise<void> {
   if (!isTauri()) {
     throw new Error("请在柯基盒桌面应用中使用截图功能");
   }
-  await invoke("start_native_selection", { mode });
-}
-
-export async function completeCaptureOverlay(id: string): Promise<void> {
-  if (!isTauri()) {
-    return;
-  }
-  await invoke("complete_capture_overlay", { id });
-}
-
-export async function startLongCapture(): Promise<void> {
-  if (!isTauri()) {
-    throw new Error("请在柯基盒桌面应用中使用长截图功能");
-  }
-  await invoke("start_long_capture");
-}
-
-export async function openWindowPicker(): Promise<void> {
-  await invoke("open_window_picker");
-}
-
-export async function getWindowPickerSession(): Promise<WindowPickerPayload | null> {
-  if (!isTauri()) {
-    return null;
-  }
-  return invoke<WindowPickerPayload | null>("get_window_picker_session");
-}
-
-export async function captureSelectedWindow(id: number): Promise<void> {
-  await invoke("capture_selected_window", { id });
-}
-
-export async function cancelWindowPicker(): Promise<void> {
-  await invoke("cancel_window_picker");
+  await invoke("start_unified_capture", { mode });
 }
 
 export async function ocrRecognizeCapture(options: {
@@ -260,13 +217,6 @@ export async function openScreenCaptureSettings(): Promise<void> {
   await invoke("open_screen_capture_settings");
 }
 
-export async function loadLatestCapture(): Promise<CaptureRecord | null> {
-  if (!isTauri()) {
-    return null;
-  }
-  return invoke<CaptureRecord | null>("latest_capture");
-}
-
 export async function listActivities(
   query: ActivityQuery = {},
 ): Promise<ActivityRecord[]> {
@@ -326,16 +276,120 @@ export interface EditorSession {
   path: string;
   width: number;
   height: number;
-  inline: boolean;
-  toolbarAbove: boolean;
-  toolbarInside: boolean;
 }
+
+export interface UnifiedCaptureOverlayPayload {
+  id: string;
+  displayId: number;
+  imagePath: string;
+  logicalWidth: number;
+  logicalHeight: number;
+  scale: number;
+}
+
+export interface UnifiedCaptureSelection {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type UnifiedCaptureAction =
+  | "copy"
+  | "edit"
+  | "long"
+  | "ocr"
+  | "pin"
+  | "save"
+  | "silent-ocr"
+  | "translate";
+
+export type UnifiedCaptureIntent =
+  | "region"
+  | "window"
+  | "fullscreen"
+  | "long"
+  | "ocr"
+  | "silent-ocr";
 
 export async function getEditorSession(): Promise<EditorSession | null> {
   if (!isTauri()) {
     return null;
   }
   return invoke<EditorSession | null>("get_editor_session");
+}
+
+export async function getUnifiedCaptureOverlay(
+  displayId: number,
+): Promise<UnifiedCaptureOverlayPayload | null> {
+  if (!isTauri()) {
+    return null;
+  }
+  return invoke<UnifiedCaptureOverlayPayload | null>(
+    "get_unified_capture_overlay",
+    { displayId },
+  );
+}
+
+export async function claimUnifiedCaptureOverlay(
+  id: string,
+  displayId: number,
+): Promise<boolean> {
+  return invoke<boolean>("claim_unified_capture_overlay", { id, displayId });
+}
+
+export async function getUnifiedWindowCandidates(
+  id: string,
+  displayId: number,
+): Promise<WindowPickerWindow[]> {
+  return invoke<WindowPickerWindow[]>("get_unified_window_candidates", {
+    id,
+    displayId,
+  });
+}
+
+export async function completeUnifiedCaptureSelection(
+  id: string,
+  displayId: number,
+  selection: UnifiedCaptureSelection,
+  action: UnifiedCaptureAction,
+): Promise<CaptureRecord> {
+  return invoke<CaptureRecord>("complete_unified_capture_selection", {
+    id,
+    displayId,
+    selection,
+    action,
+  });
+}
+
+export async function startUnifiedLongCapture(
+  id: string,
+  displayId: number,
+  selection: UnifiedCaptureSelection,
+): Promise<void> {
+  await invoke("start_unified_long_capture", { id, displayId, selection });
+}
+
+export async function completeUnifiedAnnotatedCapture(
+  id: string,
+  displayId: number,
+  action: UnifiedCaptureAction,
+  bytes: Uint8Array,
+): Promise<CaptureRecord> {
+  return invoke<CaptureRecord>("complete_unified_annotated_capture", bytes, {
+    headers: {
+      "x-capture-id": id,
+      "x-display-id": String(displayId),
+      "x-capture-action": action,
+    },
+  });
+}
+
+export async function closeUnifiedCaptureOverlay(): Promise<void> {
+  if (!isTauri()) {
+    return;
+  }
+  await invoke("close_unified_capture_overlay");
 }
 
 export async function storeEditorSnapshot(

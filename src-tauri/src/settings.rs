@@ -1,7 +1,5 @@
-use crate::capture::{self, CaptureMode};
 use crate::clipboard::ClipboardMonitorState;
 use crate::logging::{LogLevel, LogStore};
-use crate::ocr;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -290,20 +288,30 @@ fn register_shortcut(
 
 fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
     match action {
-        ShortcutAction::RegionCapture => {
-            crate::native_selection::start_background(app.clone(), CaptureMode::Region)
-        }
-        ShortcutAction::WindowCapture => {
-            capture::start_background_capture(app.clone(), CaptureMode::Window)
-        }
-        ShortcutAction::FullscreenCapture => {
-            capture::start_background_capture(app.clone(), CaptureMode::Fullscreen)
-        }
-        ShortcutAction::LongCapture => crate::long_capture::start_background(app.clone()),
-        ShortcutAction::ScreenshotOcr => ocr::start_background_screenshot_ocr(app.clone(), false),
-        ShortcutAction::SilentScreenshotOcr => {
-            ocr::start_background_screenshot_ocr(app.clone(), true)
-        }
+        ShortcutAction::RegionCapture => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::Region,
+        ),
+        ShortcutAction::WindowCapture => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::Window,
+        ),
+        ShortcutAction::FullscreenCapture => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::Fullscreen,
+        ),
+        ShortcutAction::LongCapture => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::Long,
+        ),
+        ShortcutAction::ScreenshotOcr => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::Ocr,
+        ),
+        ShortcutAction::SilentScreenshotOcr => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::SilentOcr,
+        ),
     }
 }
 

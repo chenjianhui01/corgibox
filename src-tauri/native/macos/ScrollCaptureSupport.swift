@@ -1227,6 +1227,7 @@ final class ScrollCaptureController {
         hud.show()
         selectionOutline.show()
         installManualMonitors()
+        applicationUnderScreenRect(globalSelection)?.activate(options: [])
     }
 
     private func installManualMonitors() {

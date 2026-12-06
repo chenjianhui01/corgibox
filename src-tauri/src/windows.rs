@@ -2,8 +2,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewUrl,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
 };
 
 const EDITOR_TOOLBAR_HEIGHT: f64 = 58.0;
@@ -22,9 +21,6 @@ pub struct EditorPayload {
     pub path: String,
     pub width: u32,
     pub height: u32,
-    pub inline: bool,
-    pub toolbar_above: bool,
-    pub toolbar_inside: bool,
 }
 
 #[derive(Default)]
@@ -118,16 +114,7 @@ pub fn show_capture_editor(
         window.hide().map_err(|error| error.to_string())?;
     }
 
-    let image_scale = (EDITOR_MAX_WIDTH / width.max(1) as f64)
-        .min((EDITOR_MAX_HEIGHT - EDITOR_TOOLBAR_WRAP_HEIGHT) / height.max(1) as f64)
-        .min(1.0);
-    let display_width = (width as f64 * image_scale).max(EDITOR_MIN_WIDTH);
-    let toolbar_height = if display_width < 720.0 {
-        EDITOR_TOOLBAR_WRAP_HEIGHT
-    } else {
-        EDITOR_TOOLBAR_HEIGHT
-    };
-    let display_height = (height as f64 * image_scale).max(150.0) + toolbar_height;
+    let (display_width, display_height) = editor_window_size(width, height);
     window
         .set_size(LogicalSize::new(display_width, display_height))
         .map_err(|error| error.to_string())?;
@@ -138,9 +125,6 @@ pub fn show_capture_editor(
         path: path.to_string(),
         width,
         height,
-        inline: false,
-        toolbar_above: false,
-        toolbar_inside: false,
     };
     *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
     window.show().map_err(|error| error.to_string())?;
@@ -149,52 +133,19 @@ pub fn show_capture_editor(
         .map_err(|error| error.to_string())
 }
 
-pub fn show_capture_editor_inline(
-    app: &AppHandle,
-    id: &str,
-    path: &str,
-    width: u32,
-    height: u32,
-    x: f64,
-    y: f64,
-    logical_width: f64,
-    logical_height: f64,
-    screen_visible_top: f64,
-    screen_visible_bottom: f64,
-) -> Result<(), String> {
-    let (window_y, window_height, toolbar_above, toolbar_inside) = inline_editor_placement(
-        y,
-        logical_width,
-        logical_height,
-        screen_visible_top,
-        screen_visible_bottom,
-    )?;
-    let window = app
-        .get_webview_window("editor")
-        .ok_or_else(|| "editor window not found".to_string())?;
-    if window.is_visible().unwrap_or(false) {
-        window.hide().map_err(|error| error.to_string())?;
-    }
-    window
-        .set_size(LogicalSize::new(logical_width, window_height))
-        .map_err(|error| error.to_string())?;
-    window
-        .set_position(LogicalPosition::new(x, window_y))
-        .map_err(|error| error.to_string())?;
-    let payload = EditorPayload {
-        id: id.to_string(),
-        path: path.to_string(),
-        width,
-        height,
-        inline: true,
-        toolbar_above,
-        toolbar_inside,
+fn editor_window_size(width: u32, height: u32) -> (f64, f64) {
+    let width = width.max(1) as f64;
+    let height = height.max(1) as f64;
+    let width_scale = (EDITOR_MAX_WIDTH / width).min(1.0);
+    let display_width = (width * width_scale).max(EDITOR_MIN_WIDTH);
+    let display_image_height = height * (display_width / width);
+    let toolbar_height = if display_width < 720.0 {
+        EDITOR_TOOLBAR_WRAP_HEIGHT
+    } else {
+        EDITOR_TOOLBAR_HEIGHT
     };
-    *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
-    window.show().map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
-    app.emit_to("editor", "editor-prepare", payload)
-        .map_err(|error| error.to_string())
+    let natural_height = display_image_height.max(150.0) + toolbar_height;
+    (display_width, natural_height.min(EDITOR_MAX_HEIGHT))
 }
 
 pub fn show_capture_toast(
@@ -255,28 +206,6 @@ pub fn get_capture_toast(
     session: tauri::State<'_, CaptureToastSession>,
 ) -> Option<CaptureToastPayload> {
     session.0.lock().unwrap().clone()
-}
-
-fn inline_editor_placement(
-    selection_y: f64,
-    logical_width: f64,
-    logical_height: f64,
-    screen_visible_top: f64,
-    screen_visible_bottom: f64,
-) -> Result<(f64, f64, bool, bool), String> {
-    let toolbar_height = if logical_width < 720.0 { 104.0 } else { 64.0 };
-    let gap = 6.0;
-    let required_space = toolbar_height + gap;
-    let space_below = screen_visible_bottom - (selection_y + logical_height);
-    let space_above = selection_y - screen_visible_top;
-    let window_height = logical_height + required_space;
-    if space_below >= required_space {
-        Ok((selection_y, window_height, false, false))
-    } else if space_above >= required_space {
-        Ok((selection_y - required_space, window_height, true, false))
-    } else {
-        Ok((selection_y, logical_height, false, true))
-    }
 }
 
 pub fn show_ocr_result(
@@ -465,7 +394,7 @@ fn centered_position(
 
 #[cfg(test)]
 mod tests {
-    use super::{centered_position, inline_editor_placement, pinned_window_size};
+    use super::{centered_position, editor_window_size, pinned_window_size};
 
     #[test]
     fn centers_editor_on_monitor() {
@@ -499,32 +428,14 @@ mod tests {
     }
 
     #[test]
-    fn places_inline_toolbar_below_without_covering_image() {
-        let (window_y, window_height, toolbar_above, toolbar_inside) =
-            inline_editor_placement(100.0, 800.0, 400.0, 25.0, 1055.0).unwrap();
-        assert_eq!(window_y, 100.0);
-        assert_eq!(window_height, 470.0);
-        assert!(!toolbar_above);
-        assert!(!toolbar_inside);
+    fn caps_tall_editor_window_and_leaves_image_scrollable() {
+        assert_eq!(editor_window_size(1000, 5000), (960.0, 700.0));
+        assert_eq!(editor_window_size(400, 4000), (400.0, 700.0));
     }
 
     #[test]
-    fn moves_inline_toolbar_above_when_bottom_space_is_short() {
-        let (window_y, window_height, toolbar_above, toolbar_inside) =
-            inline_editor_placement(900.0, 800.0, 100.0, 25.0, 1055.0).unwrap();
-        assert_eq!(window_y, 830.0);
-        assert_eq!(window_height, 170.0);
-        assert!(toolbar_above);
-        assert!(!toolbar_inside);
-    }
-
-    #[test]
-    fn places_toolbar_inside_when_outer_space_is_unavailable() {
-        let (window_y, window_height, toolbar_above, toolbar_inside) =
-            inline_editor_placement(25.0, 800.0, 1030.0, 25.0, 1055.0).unwrap();
-        assert_eq!(window_y, 25.0);
-        assert_eq!(window_height, 1030.0);
-        assert!(!toolbar_above);
-        assert!(toolbar_inside);
+    fn keeps_short_editor_window_compact() {
+        assert_eq!(editor_window_size(800, 600), (800.0, 658.0));
+        assert_eq!(editor_window_size(300, 200), (360.0, 344.0));
     }
 }

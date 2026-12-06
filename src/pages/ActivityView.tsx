@@ -7,6 +7,7 @@ import {
   Copy,
   Crop,
   Eye,
+  GalleryVerticalEnd,
   Heart,
   ListChecks,
   Pencil,
@@ -14,7 +15,6 @@ import {
   ScanText,
   Search,
   Square,
-  StretchVertical,
   Trash2,
   X,
 } from "lucide-react";
@@ -29,7 +29,6 @@ import {
 import { ClipboardPreviewDialog } from "../components/ClipboardPreviewDialog";
 import { Toast } from "../components/Toast";
 import {
-  captureScreenshot,
   confirmAction,
   copyActivity,
   deleteActivity,
@@ -39,14 +38,12 @@ import {
   listActivityPage,
   openCaptureEditor,
   openScreenCaptureSettings,
-  openWindowPicker,
   ocrRecognizeCapture,
   pinCapture,
   requestScreenCapturePermission,
   showScreenCapturePermissionDialog,
-  startLongCapture,
-  startNativeSelection,
   startScreenshotOcr,
+  startUnifiedCapture,
   toggleActivityFavorite,
   toggleActivityPinned,
 } from "../lib/tauri";
@@ -375,22 +372,13 @@ export function ActivityView({
         : "正在截图，请拖动选择区域…",
     );
     try {
-      if (mode === "window") {
-        await openWindowPicker();
-        return;
-      }
-      if (mode !== "fullscreen") {
-        await startNativeSelection(mode);
-        setStatus("请拖动框选截图区域…");
-        return;
-      }
-      const capture = await captureScreenshot(mode);
+      await startUnifiedCapture(mode);
       setStatus(
-        capture.copiedToClipboard === true
-          ? "截图已保存并复制到剪贴板"
-          : capture.copiedToClipboard === false
-            ? "截图已保存，但复制到剪贴板失败"
-            : "截图已保存",
+        mode === "window"
+          ? "请选择要截取的窗口…"
+          : mode === "fullscreen"
+            ? "正在准备全屏截图…"
+            : "请拖动框选截图区域…",
       );
     } catch (error) {
       const message = String(error);
@@ -411,7 +399,7 @@ export function ActivityView({
     setPermissionDenied(false);
     setStatus("请选择滚动区域，确认后向下滚动拼接…");
     try {
-      await startLongCapture();
+      await startUnifiedCapture("long");
     } catch (error) {
       const message = String(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
@@ -657,7 +645,7 @@ export function ActivityView({
             disabled={busyMode !== null}
             onClick={() => void handleLongCapture()}
           >
-            <StretchVertical size={16} />
+            <GalleryVerticalEnd size={16} />
             长截图
           </button>
           <button
