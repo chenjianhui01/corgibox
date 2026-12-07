@@ -359,9 +359,16 @@ export interface UnifiedCaptureOverlayPayload {
   id: string;
   displayId: number;
   imagePath: string;
+  previewPath: string;
+  frameReady: boolean;
   logicalWidth: number;
   logicalHeight: number;
   scale: number;
+}
+
+export interface UnifiedCaptureFrameReadyEvent {
+  id: string;
+  displayId: number;
 }
 
 export interface UnifiedCaptureSelection {
@@ -406,6 +413,13 @@ export async function getUnifiedCaptureOverlay(
     "get_unified_capture_overlay",
     { displayId },
   );
+}
+
+export async function markUnifiedCaptureOverlayPainted(
+  id: string,
+  displayId: number,
+): Promise<void> {
+  await invoke("notify_unified_capture_overlay_painted", { id, displayId });
 }
 
 export async function claimUnifiedCaptureOverlay(

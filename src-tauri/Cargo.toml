@@ -1,6 +1,6 @@
 [package]
 name = "corgibox"
-version = "0.2.2"
+version = "0.2.3"
 description = "柯基盒 macOS 效率工具"
 authors = ["chenjianhui01"]
 edition = "2021"
@@ -47,4 +47,5 @@ objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"]
 codegen-units = 1
 lto = "thin"
 opt-level = "s"
+panic = "abort"
 strip = "symbols"

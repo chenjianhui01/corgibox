@@ -33,8 +33,10 @@ import {
   completeUnifiedCaptureSelection,
   getUnifiedCaptureOverlay,
   getUnifiedWindowCandidates,
+  markUnifiedCaptureOverlayPainted,
   startUnifiedLongCapture,
   type UnifiedCaptureAction,
+  type UnifiedCaptureFrameReadyEvent,
   type UnifiedCaptureIntent,
   type UnifiedCaptureOverlayPayload,
   writeDiagnosticLog,
@@ -121,8 +123,10 @@ export function CaptureOverlayV2({
   const claiming = useRef(false);
   const annotationRef = useRef<AnnotationCanvasHandle>(null);
   const mountedAt = useRef(performance.now());
+  const payloadId = useRef("");
   const [payload, setPayload] =
     useState<UnifiedCaptureOverlayPayload | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [activeAction, setActiveAction] = useState<UnifiedCaptureAction | null>(
@@ -156,6 +160,8 @@ export function CaptureOverlayV2({
     }
     void getUnifiedCaptureOverlay(displayId)
       .then((nextPayload) => {
+        payloadId.current = nextPayload?.id ?? "";
+        setPreviewReady(!nextPayload?.previewPath);
         setPayload(nextPayload);
         void writeDiagnosticLog(
           "capture",
@@ -170,6 +176,89 @@ export function CaptureOverlayV2({
         );
       });
   }, [displayId]);
+
+  useEffect(() => {
+    if (!payload) {
+      return;
+    }
+    let disposed = false;
+    const firstFrame = window.requestAnimationFrame(() => {
+      const secondFrame = window.requestAnimationFrame(() => {
+        if (!disposed) {
+          void markUnifiedCaptureOverlayPainted(payload.id, displayId).catch(
+            (error: unknown) => {
+              void writeDiagnosticLog(
+                "capture",
+                `overlay-v2 painted notification failed: ${String(error)}`,
+                "error",
+              );
+            },
+          );
+        }
+      });
+      if (disposed) {
+        window.cancelAnimationFrame(secondFrame);
+      }
+    });
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(firstFrame);
+    };
+  }, [displayId, payload?.id]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<UnifiedCaptureFrameReadyEvent>(
+      "capture-overlay-v2-frame-ready",
+      (event) => {
+        if (
+          disposed ||
+          event.payload.id !== payloadId.current ||
+          event.payload.displayId !== displayId
+        ) {
+          return;
+        }
+        setPayload((current) =>
+          current && current.id === event.payload.id
+            ? { ...current, frameReady: true }
+            : current,
+        );
+      },
+    ).then((dispose) => {
+      if (disposed) {
+        dispose();
+      } else {
+        unlisten = dispose;
+      }
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [displayId]);
+
+  useEffect(() => {
+    if (!payload || payload.frameReady) {
+      return;
+    }
+    let disposed = false;
+    const timer = window.setInterval(() => {
+      void getUnifiedCaptureOverlay(displayId)
+        .then((nextPayload) => {
+          if (!disposed && nextPayload?.frameReady) {
+            setPayload(nextPayload);
+          }
+        })
+        .catch(() => {
+          // The helper readiness event remains the primary synchronization path.
+        });
+    }, 50);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [displayId, payload]);
 
   useEffect(() => {
     if (!payload || !frameReady) {
@@ -488,9 +577,26 @@ export function CaptureOverlayV2({
         startPoint.current = null;
       }}
     >
-      {payload && (
+      {payload?.previewPath && (
         <img
-          className="capture-overlay-v2-frame"
+          className={`capture-overlay-v2-frame is-preview${previewReady ? " preview-ready" : ""}`}
+          src={convertFileSrc(payload.previewPath)}
+          alt=""
+          draggable={false}
+          onLoad={() => setPreviewReady(true)}
+          onError={() => {
+            setPreviewReady(true);
+            void writeDiagnosticLog(
+              "capture",
+              "overlay-v2 frozen preview failed to load",
+              "error",
+            );
+          }}
+        />
+      )}
+      {payload?.frameReady && (
+        <img
+          className="capture-overlay-v2-frame is-final"
           src={convertFileSrc(payload.imagePath)}
           alt=""
           draggable={false}

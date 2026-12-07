@@ -1,13 +1,16 @@
 use chrono::Utc;
 use image::GenericImageView;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::{InvokeBody, Request};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, PhysicalSize};
 use tauri_plugin_dialog::DialogExt;
@@ -69,6 +72,8 @@ pub struct UnifiedCaptureOverlayPayload {
     pub id: String,
     pub display_id: u32,
     pub image_path: String,
+    pub preview_path: String,
+    pub frame_ready: bool,
     pub logical_width: f64,
     pub logical_height: f64,
     pub scale: f64,
@@ -145,6 +150,47 @@ struct AppKitFrame {
 #[derive(Default)]
 pub struct UnifiedCaptureOverlayState(Arc<Mutex<Option<UnifiedCaptureOverlaySession>>>);
 
+#[derive(Default)]
+pub struct UnifiedCaptureOverlayPaintState(Arc<Mutex<Option<(String, Sender<u32>)>>>);
+
+impl UnifiedCaptureOverlayPaintState {
+    fn register(&self, id: &str) -> mpsc::Receiver<u32> {
+        let (sender, receiver) = mpsc::channel();
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((id.to_string(), sender));
+        receiver
+    }
+
+    fn mark(&self, id: &str, display_id: u32) -> bool {
+        let guard = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some((session_id, sender)) = guard.as_ref() else {
+            return false;
+        };
+        if session_id != id {
+            return false;
+        }
+        sender.send(display_id).is_ok()
+    }
+
+    fn clear(&self, id: &str) {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard
+            .as_ref()
+            .is_some_and(|(session_id, _)| session_id == id)
+        {
+            *guard = None;
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct PixelCrop {
     x: u32,
@@ -158,6 +204,8 @@ struct PixelCrop {
 struct FreezeHelperDisplay {
     display_id: u32,
     image_path: String,
+    #[serde(default)]
+    preview_path: String,
     logical_width: f64,
     logical_height: f64,
     scale: f64,
@@ -180,10 +228,105 @@ struct FreezeHelperResponse {
     displays: Vec<FreezeHelperDisplay>,
     preferred_display_id: Option<u32>,
     duration_ms: u64,
+    ready: bool,
     screen_duration_ms: Option<u64>,
     capture_duration_ms: Option<u64>,
     write_duration_ms: Option<u64>,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayFrameReadyEvent {
+    id: String,
+    display_id: u32,
+}
+
+fn start_freeze_helper(
+    helper: PathBuf,
+    request: String,
+) -> tauri::async_runtime::Receiver<Result<FreezeHelperResponse, String>> {
+    let (sender, receiver) = tauri::async_runtime::channel(4);
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = (|| -> Result<(), String> {
+            let mut child = Command::new(helper)
+                .arg("--freeze-preview")
+                .arg(request)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| format!("无法启动冻结抓帧：{error}"))?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| "冻结抓帧 helper 没有标准输出".to_string())?;
+            let stderr = child.stderr.take();
+            let mut ready_received = false;
+            for line in BufReader::new(stdout).lines() {
+                let line = line.map_err(|error| format!("读取冻结抓帧响应失败：{error}"))?;
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let response = serde_json::from_str::<FreezeHelperResponse>(&line)
+                    .map_err(|error| format!("冻结抓帧响应无效：{error}"))?;
+                let is_ready = response.ready;
+                if sender.blocking_send(Ok(response)).is_err() {
+                    let _ = child.kill();
+                    return Ok(());
+                }
+                if is_ready {
+                    ready_received = true;
+                    break;
+                }
+            }
+
+            let status = child
+                .wait()
+                .map_err(|error| format!("等待冻结抓帧 helper 失败：{error}"))?;
+            let stderr_text = stderr
+                .map(|mut stderr| {
+                    let mut output = String::new();
+                    let _ = stderr.read_to_string(&mut output);
+                    output
+                })
+                .unwrap_or_default();
+            if !status.success() {
+                return Err(format!("冻结抓帧 helper 退出异常：{}", stderr_text.trim()));
+            }
+            if !ready_received {
+                return Err("冻结抓帧 helper 未返回完成状态".to_string());
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = sender.blocking_send(Err(error));
+        }
+    });
+    receiver
+}
+
+fn wait_for_overlay_paint(
+    receiver: mpsc::Receiver<u32>,
+    expected: usize,
+    timeout: Duration,
+) -> HashSet<u32> {
+    let deadline = Instant::now() + timeout;
+    let mut painted = HashSet::with_capacity(expected);
+    while painted.len() < expected {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match receiver.recv_timeout(remaining) {
+            Ok(display_id) => {
+                painted.insert(display_id);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
+                break;
+            }
+        }
+    }
+    painted
 }
 
 pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
@@ -261,36 +404,15 @@ async fn show_overlay(
     })
     .to_string();
     let helper_started = Instant::now();
-    let helper_result = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(helper)
-            .arg("--freeze-preview")
-            .arg(request)
-            .output()
-    })
-    .await
-    .map_err(|error| format!("冻结抓帧任务异常：{error}"))?
-    .map_err(|error| format!("无法启动冻结抓帧：{error}"));
-    let output = match helper_result {
-        Ok(output) if output.status.success() => output,
-        Ok(output) => {
+    let mut receiver = start_freeze_helper(helper, request);
+    let response = receiver
+        .recv()
+        .await
+        .ok_or_else(|| "冻结抓帧 helper 没有返回结果".to_string())?
+        .map_err(|error| {
             remove_files(&data_dir);
-            return Err(format!(
-                "冻结抓帧 helper 退出异常：{}",
-                String::from_utf8_lossy(&output.stderr)
-            ));
-        }
-        Err(error) => {
-            remove_files(&data_dir);
-            return Err(error);
-        }
-    };
-    let response: FreezeHelperResponse = match serde_json::from_slice(&output.stdout) {
-        Ok(response) => response,
-        Err(error) => {
-            remove_files(&data_dir);
-            return Err(format!("冻结抓帧响应无效：{error}"));
-        }
-    };
+            error
+        })?;
     if let Some(error) = response.error {
         remove_files(&data_dir);
         return Err(error);
@@ -299,15 +421,19 @@ async fn show_overlay(
         remove_files(&data_dir);
         return Err("冻结抓帧响应 ID 不匹配".to_string());
     }
+    let preferred_display_id = response.preferred_display_id;
+    let initial_ready = response.ready;
     let displays = response
         .displays
         .into_iter()
-        .map(|display| build_overlay_display(id.clone(), display))
+        .map(|display| build_overlay_display(id.clone(), display, initial_ready))
         .collect::<Result<Vec<_>, _>>()?;
     if displays.is_empty() {
         remove_files(&data_dir);
         return Err("冻结抓帧没有返回显示器".to_string());
     }
+    let paint_receiver = app.state::<UnifiedCaptureOverlayPaintState>().register(&id);
+    let expected_paints = displays.len();
     let source_app = source_app_task
         .await
         .map_err(|error| format!("读取截图来源应用失败：{error}"))?;
@@ -316,14 +442,14 @@ async fn show_overlay(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 frozen displays={} backend_ms={} helper_ms={} helper_total_ms={} screen_ms={} capture_ms={} write_ms={}",
+                "overlay-v2 captured displays={} backend_ms={} helper_ms={} helper_total_ms={} screen_ms={} capture_ms={} ready={}",
                 displays.len(),
                 started_at.elapsed().as_millis(),
                 helper_started.elapsed().as_millis(),
                 response.duration_ms,
                 response.screen_duration_ms.unwrap_or_default(),
                 response.capture_duration_ms.unwrap_or_default(),
-                response.write_duration_ms.unwrap_or_default()
+                initial_ready,
             ),
         );
         let _ = store.append(
@@ -384,11 +510,25 @@ async fn show_overlay(
         windows.push((display.payload.display_id, window));
     }
 
+    #[cfg(target_os = "macos")]
+    for (_, window) in &windows {
+        set_overlay_window_alpha(&app, window, 0.0)?;
+    }
     for (_, window) in &windows {
         window.show().map_err(|error| error.to_string())?;
     }
-    let focus_display_id = response
-        .preferred_display_id
+    let paint_wait_started = Instant::now();
+    let painted = tauri::async_runtime::spawn_blocking(move || {
+        wait_for_overlay_paint(paint_receiver, expected_paints, Duration::from_secs(1))
+    })
+    .await
+    .map_err(|error| format!("等待覆盖层首帧绘制失败：{error}"))?;
+    app.state::<UnifiedCaptureOverlayPaintState>().clear(&id);
+    #[cfg(target_os = "macos")]
+    for (_, window) in &windows {
+        set_overlay_window_alpha(&app, window, 1.0)?;
+    }
+    let focus_display_id = preferred_display_id
         .filter(|id| windows.iter().any(|(display_id, _)| display_id == id))
         .or_else(|| windows.first().map(|(display_id, _)| *display_id));
     if let Some((_, window)) = windows
@@ -402,19 +542,126 @@ async fn show_overlay(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 shown backend_ms={} displays={} preferred={}",
+                "overlay-v2 shown backend_ms={} displays={} painted={} paint_wait_ms={} preferred={}",
                 started_at.elapsed().as_millis(),
                 windows.len(),
+                painted.len(),
+                paint_wait_started.elapsed().as_millis(),
                 focus_display_id.unwrap_or_default(),
             ),
         );
     }
+    if !initial_ready {
+        tauri::async_runtime::spawn(handle_freeze_ready(
+            app.clone(),
+            id.clone(),
+            receiver,
+            helper_started,
+            started_at,
+        ));
+    }
     Ok(())
+}
+
+async fn handle_freeze_ready(
+    app: AppHandle,
+    id: String,
+    mut receiver: tauri::async_runtime::Receiver<Result<FreezeHelperResponse, String>>,
+    helper_started: Instant,
+    started_at: Instant,
+) {
+    let response = match receiver.recv().await {
+        Some(Ok(response)) => response,
+        Some(Err(error)) => {
+            fail_deferred_freeze(&app, &id, &error);
+            return;
+        }
+        None => {
+            fail_deferred_freeze(&app, &id, "冻结抓帧 helper 未返回完成结果");
+            return;
+        }
+    };
+    if let Some(error) = response.error {
+        fail_deferred_freeze(&app, &id, &error);
+        return;
+    }
+    if response.id != id {
+        fail_deferred_freeze(&app, &id, "冻结抓帧完成响应 ID 不匹配");
+        return;
+    }
+    if !response.ready {
+        fail_deferred_freeze(&app, &id, "冻结抓帧完成响应状态无效");
+        return;
+    }
+
+    let display_ids = if let Some(state) = app.try_state::<UnifiedCaptureOverlayState>() {
+        let mut session = lock_session(&state);
+        match session.as_mut().filter(|session| session.id == id) {
+            Some(session) => {
+                let mut display_ids = Vec::with_capacity(session.displays.len());
+                for display in &mut session.displays {
+                    display.payload.frame_ready = true;
+                    display_ids.push(display.payload.display_id);
+                }
+                Some(display_ids)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let Some(display_ids) = display_ids else {
+        for display in response.displays {
+            remove_file(&display.image_path);
+            remove_file(&display.preview_path);
+        }
+        return;
+    };
+    for display_id in &display_ids {
+        let _ = app.emit_to(
+            overlay_window_label(*display_id),
+            "capture-overlay-v2-frame-ready",
+            OverlayFrameReadyEvent {
+                id: id.clone(),
+                display_id: *display_id,
+            },
+        );
+    }
+    if let Some(store) = app.try_state::<LogStore>() {
+        let _ = store.append(
+            LogLevel::Info,
+            "capture",
+            &format!(
+                "overlay-v2 frame ready displays={} backend_ms={} helper_ms={} helper_total_ms={} write_ms={}",
+                display_ids.len(),
+                started_at.elapsed().as_millis(),
+                helper_started.elapsed().as_millis(),
+                response.duration_ms,
+                response.write_duration_ms.unwrap_or_default(),
+            ),
+        );
+    }
+}
+
+fn fail_deferred_freeze(app: &AppHandle, id: &str, error: &str) {
+    if let Some(store) = app.try_state::<LogStore>() {
+        let _ = store.append(
+            LogLevel::Warn,
+            "capture",
+            &format!("unified capture overlay v2 deferred failure id={id}: {error}"),
+        );
+    }
+    cleanup_overlay(app, true);
+    if let Some(state) = app.try_state::<NativeSelectionState>() {
+        state.finish();
+    }
 }
 
 fn build_overlay_display(
     id: String,
     display: FreezeHelperDisplay,
+    frame_ready: bool,
 ) -> Result<UnifiedCaptureOverlayDisplay, String> {
     if !display.position_x.is_finite()
         || !display.position_y.is_finite()
@@ -430,6 +677,7 @@ fn build_overlay_display(
         || display.appkit_height <= 0.0
     {
         remove_file(&display.image_path);
+        remove_file(&display.preview_path);
         return Err(format!("显示器 {} 的冻结尺寸无效", display.display_id));
     }
     #[cfg(not(target_os = "macos"))]
@@ -439,6 +687,8 @@ fn build_overlay_display(
             id,
             display_id: display.display_id,
             image_path: display.image_path,
+            preview_path: display.preview_path,
+            frame_ready,
             logical_width: display.logical_width,
             logical_height: display.logical_height,
             scale: display.scale,
@@ -522,6 +772,27 @@ fn configure_macos_window(
     receiver
         .recv_timeout(Duration::from_secs(2))
         .map_err(|error| format!("配置覆盖层原生窗口超时：{error}"))
+}
+
+#[cfg(target_os = "macos")]
+fn set_overlay_window_alpha(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    alpha: f64,
+) -> Result<(), String> {
+    use objc2_app_kit::NSWindow;
+
+    let window_ptr = window.ns_window().map_err(|error| error.to_string())? as usize;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let ns_window = unsafe { &*(window_ptr as *const NSWindow) };
+        ns_window.setAlphaValue(alpha);
+        let _ = sender.send(());
+    })
+    .map_err(|error| error.to_string())?;
+    receiver
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|error| format!("设置覆盖层透明度超时：{error}"))
 }
 
 async fn complete_selection_inner(
@@ -841,6 +1112,19 @@ pub fn get_unified_capture_overlay(
 }
 
 #[tauri::command]
+pub fn notify_unified_capture_overlay_painted(
+    state: State<'_, UnifiedCaptureOverlayPaintState>,
+    id: String,
+    display_id: u32,
+) -> Result<(), String> {
+    if state.mark(&id, display_id) {
+        Ok(())
+    } else {
+        Err("截图覆盖层首帧通知已失效".to_string())
+    }
+}
+
+#[tauri::command]
 pub fn get_unified_window_candidates(
     app: AppHandle,
     id: String,
@@ -1132,18 +1416,37 @@ pub fn cleanup_after_window_destroyed(app: &AppHandle) {
     }
 }
 
-pub fn cleanup_stale_previews(app: &AppHandle) {
+pub fn cleanup_stale_previews(app: &AppHandle, before: SystemTime) {
     let Ok(data_dir) = app.path().app_data_dir() else {
         return;
     };
     let preview_dir = data_dir.join("frozen-v2");
-    if preview_dir.exists() {
-        if let Err(error) = fs::remove_dir_all(&preview_dir) {
+    let Ok(entries) = fs::read_dir(&preview_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let stale = fs::symlink_metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .map(|modified| modified < before)
+            .unwrap_or(false);
+        if !stale {
+            continue;
+        }
+        let result = if path.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(error) = result {
             if let Some(store) = app.try_state::<LogStore>() {
                 let _ = store.append(
                     LogLevel::Warn,
                     "capture",
-                    &format!("stale overlay-v2 preview cleanup failed: {error}"),
+                    &format!(
+                        "stale overlay-v2 preview cleanup failed path={}: {error}",
+                        path.display()
+                    ),
                 );
             }
         }
@@ -1331,6 +1634,7 @@ mod tests {
             FreezeHelperDisplay {
                 display_id: 2,
                 image_path: "/tmp/display-2.png".to_string(),
+                preview_path: "/tmp/display-2-preview.png".to_string(),
                 logical_width: 1280.0,
                 logical_height: 720.0,
                 scale: 2.0,
@@ -1341,6 +1645,7 @@ mod tests {
                 appkit_width: 1280.0,
                 appkit_height: 720.0,
             },
+            true,
         )
         .unwrap();
 

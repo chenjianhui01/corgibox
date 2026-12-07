@@ -108,19 +108,7 @@ pub fn show_capture_editor(
     width: u32,
     height: u32,
 ) -> Result<(), String> {
-    let window = app
-        .get_webview_window("editor")
-        .ok_or_else(|| "editor window not found".to_string())?;
-    if window.is_visible().unwrap_or(false) {
-        window.hide().map_err(|error| error.to_string())?;
-    }
-
     let (display_width, display_height) = editor_window_size(width, height);
-    window
-        .set_size(LogicalSize::new(display_width, display_height))
-        .map_err(|error| error.to_string())?;
-
-    center_on_cursor_monitor(app, &window, display_width, display_height)?;
     let payload = EditorPayload {
         id: id.to_string(),
         path: path.to_string(),
@@ -128,6 +116,35 @@ pub fn show_capture_editor(
         height,
     };
     *app.state::<EditorSession>().0.lock().unwrap() = Some(payload.clone());
+
+    let window = match app.get_webview_window("editor") {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(
+            app,
+            "editor",
+            WebviewUrl::App("index.html?window=editor".into()),
+        )
+        .title("截图标注")
+        .inner_size(display_width, display_height)
+        .min_inner_size(64.0, 48.0)
+        .resizable(true)
+        .decorations(false)
+        .always_on_top(true)
+        .transparent(true)
+        .skip_taskbar(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()
+        .map_err(|error| format!("创建截图编辑器失败：{error}"))?,
+    };
+    if window.is_visible().unwrap_or(false) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+
+    window
+        .set_size(LogicalSize::new(display_width, display_height))
+        .map_err(|error| error.to_string())?;
+    center_on_cursor_monitor(app, &window, display_width, display_height)?;
     window.show().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())?;
     app.emit_to("editor", "editor-prepare", payload)
@@ -157,9 +174,6 @@ pub fn show_capture_toast(
     action_label: Option<&str>,
     action: Option<&str>,
 ) -> Result<(), String> {
-    let Some(window) = app.get_webview_window("capture-toast") else {
-        return Ok(());
-    };
     let payload = CaptureToastPayload {
         id: format!(
             "capture-toast-{}",
@@ -175,6 +189,26 @@ pub fn show_capture_toast(
         action: action.map(str::to_string),
     };
     *app.state::<CaptureToastSession>().0.lock().unwrap() = Some(payload.clone());
+    let window = match app.get_webview_window("capture-toast") {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(
+            app,
+            "capture-toast",
+            WebviewUrl::App("index.html?window=capture-toast".into()),
+        )
+        .title("柯基盒操作提示")
+        .inner_size(380.0, 92.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|error| format!("创建操作提示窗失败：{error}"))?,
+    };
 
     let cursor = app.cursor_position().ok();
     let monitor = cursor
@@ -213,10 +247,6 @@ pub fn show_ocr_result(
     app: &AppHandle,
     payload: OcrResultPayload,
 ) -> Result<OcrResultPayload, String> {
-    let window = app
-        .get_webview_window("ocr-result")
-        .ok_or_else(|| "ocr result window not found".to_string())?;
-    let was_visible = window.is_visible().unwrap_or(false);
     let translation_mode = payload.result_mode == "translation";
     let (display_width, display_height, title) = if translation_mode {
         (1040.0, 700.0, "截图翻译")
@@ -225,6 +255,28 @@ pub fn show_ocr_result(
     };
 
     *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
+    let window = match app.get_webview_window("ocr-result") {
+        Some(window) => window,
+        None => WebviewWindowBuilder::new(
+            app,
+            "ocr-result",
+            WebviewUrl::App("index.html?window=ocr-result".into()),
+        )
+        .title(title)
+        .inner_size(display_width, display_height)
+        .min_inner_size(720.0, 480.0)
+        .resizable(true)
+        .decorations(false)
+        .always_on_top(true)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .accept_first_mouse(true)
+        .visible(false)
+        .build()
+        .map_err(|error| format!("创建 OCR 结果窗口失败：{error}"))?,
+    };
+    let was_visible = window.is_visible().unwrap_or(false);
     app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
         .map_err(|error| error.to_string())?;
     window.set_title(title).map_err(|error| error.to_string())?;

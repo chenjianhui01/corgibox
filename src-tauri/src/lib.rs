@@ -15,6 +15,7 @@ mod window_picker;
 mod windows;
 
 use logging::LogStore;
+use std::time::{Duration, Instant, SystemTime};
 use storage::Database;
 use tauri::Manager;
 
@@ -22,6 +23,64 @@ const AUTOSTART_ARGUMENT: &str = "--autostart";
 
 fn launched_for_autostart(args: &[String]) -> bool {
     args.iter().any(|argument| argument == AUTOSTART_ARGUMENT)
+}
+
+fn schedule_startup_maintenance(
+    app: tauri::AppHandle,
+    database: Database,
+    settings: settings::AppSettings,
+    store: LogStore,
+    maintenance: settings::HistoryMaintenanceStore,
+    before: SystemTime,
+) {
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        let started = Instant::now();
+        unified_capture_overlay::cleanup_stale_previews(&app, before);
+        match database.cleanup_startup_files_before(before) {
+            Ok(removed) if removed > 0 => {
+                let _ = store.append(
+                    logging::LogLevel::Info,
+                    "storage",
+                    &format!("removed {removed} startup orphaned files"),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let _ = store.append(
+                    logging::LogLevel::Warn,
+                    "storage",
+                    &format!("startup file cleanup failed: {error}"),
+                );
+            }
+        }
+        match database.backfill_missing_previews(500) {
+            Ok(generated) if generated > 0 => {
+                let _ = store.append(
+                    logging::LogLevel::Info,
+                    "storage",
+                    &format!("generated {generated} missing preview images"),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let _ = store.append(
+                    logging::LogLevel::Warn,
+                    "storage",
+                    &format!("preview backfill failed: {error}"),
+                );
+            }
+        }
+        settings::schedule_automatic_cleanup(database, settings, store.clone(), maintenance);
+        let _ = store.append(
+            logging::LogLevel::Info,
+            "storage",
+            &format!(
+                "startup maintenance completed duration_ms={}",
+                started.elapsed().as_millis()
+            ),
+        );
+    });
 }
 
 pub fn run() {
@@ -66,6 +125,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let startup_cutoff = SystemTime::now();
             let launch_args = std::env::args().collect::<Vec<_>>();
             let autostart_launch = launched_for_autostart(&launch_args);
             #[cfg(target_os = "macos")]
@@ -79,31 +139,7 @@ pub fn run() {
             let settings = settings::SettingsStore::load(data_dir.clone());
             let history_maintenance = settings::HistoryMaintenanceStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
-            unified_capture_overlay::cleanup_stale_previews(app.handle());
             let current_settings = settings.snapshot();
-            match database.cleanup_startup_files() {
-                Ok(removed) if removed > 0 => {
-                    let _ = store.append(
-                        logging::LogLevel::Info,
-                        "storage",
-                        &format!("removed {removed} orphaned capture files"),
-                    );
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    let _ = store.append(
-                        logging::LogLevel::Warn,
-                        "storage",
-                        &format!("startup file cleanup failed: {error}"),
-                    );
-                }
-            }
-            settings::schedule_automatic_cleanup(
-                database.clone(),
-                current_settings.clone(),
-                store.clone(),
-                history_maintenance.clone(),
-            );
             settings::start_automatic_cleanup_scheduler(
                 settings.clone(),
                 database.clone(),
@@ -112,25 +148,8 @@ pub fn run() {
             );
             let maintenance_database = database.clone();
             let maintenance_store = store.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                match maintenance_database.backfill_missing_previews(500) {
-                    Ok(generated) if generated > 0 => {
-                        let _ = maintenance_store.append(
-                            logging::LogLevel::Info,
-                            "storage",
-                            &format!("generated {generated} missing preview images"),
-                        );
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        let _ = maintenance_store.append(
-                            logging::LogLevel::Warn,
-                            "storage",
-                            &format!("preview backfill failed: {error}"),
-                        );
-                    }
-                }
-            });
+            let maintenance_settings = current_settings.clone();
+            let maintenance_history = history_maintenance.clone();
             if let Err(error) = settings::install_shortcuts(app.handle(), &current_settings) {
                 let _ = store.append(logging::LogLevel::Warn, "permission", &error);
             } else {
@@ -152,10 +171,11 @@ pub fn run() {
             app.manage(windows::CaptureToastSession::default());
             app.manage(windows::OcrResultSession::default());
             app.manage(ocr::OcrService::default());
-            app.manage(translation::TranslationService);
+            app.manage(translation::TranslationService::new()?);
             app.manage(translation::TranslationTaskState::default());
             app.manage(native_selection::NativeSelectionState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayState::default());
+            app.manage(unified_capture_overlay::UnifiedCaptureOverlayPaintState::default());
             app.manage(settings);
             app.manage(history_maintenance);
             app.manage(database);
@@ -178,6 +198,14 @@ pub fn run() {
                     );
                 }
             }
+            schedule_startup_maintenance(
+                app.handle().clone(),
+                maintenance_database,
+                maintenance_settings,
+                maintenance_store,
+                maintenance_history,
+                startup_cutoff,
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -217,6 +245,7 @@ pub fn run() {
             commands::show_window,
             native_selection::start_unified_capture,
             unified_capture_overlay::get_unified_capture_overlay,
+            unified_capture_overlay::notify_unified_capture_overlay_painted,
             unified_capture_overlay::get_unified_window_candidates,
             unified_capture_overlay::claim_unified_capture_overlay,
             unified_capture_overlay::complete_unified_capture_selection,

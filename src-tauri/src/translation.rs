@@ -26,8 +26,21 @@ const KEYCHAIN_ACCOUNT: &str = "database-encryption-key";
 const ENCRYPTED_PREFIX: &str = "v1:";
 const CANCELLED_ERROR: &str = "TRANSLATION_CANCELLED";
 
-#[derive(Clone, Default)]
-pub struct TranslationService;
+#[derive(Clone)]
+pub struct TranslationService {
+    client: reqwest::Client,
+}
+
+impl TranslationService {
+    pub fn new() -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|error| format!("初始化翻译 HTTP 客户端失败：{error}"))?;
+        Ok(Self { client })
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct TranslationTaskState {
@@ -128,12 +141,12 @@ impl TranslationService {
         };
 
         let started = Instant::now();
-        let response = reqwest::Client::new()
+        let response = self
+            .client
             .post(endpoint)
             .header("x-api-key", api_key)
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
-            .timeout(REQUEST_TIMEOUT)
             .json(&body)
             .send()
             .await

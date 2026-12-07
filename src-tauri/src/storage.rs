@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const PREVIEW_MAX_WIDTH: u32 = 320;
 const PREVIEW_MAX_HEIGHT: u32 = 240;
@@ -1338,7 +1338,8 @@ impl Database {
         Ok(generated)
     }
 
-    pub fn cleanup_startup_files(&self) -> Result<usize, String> {
+    pub fn cleanup_startup_files_before(&self, before: SystemTime) -> Result<usize, String> {
+        let _maintenance = self.maintenance.lock().unwrap();
         let referenced = self.referenced_files()?;
         let app_data_dir = self
             .assets_dir
@@ -1354,9 +1355,9 @@ impl Database {
             app_data_dir.join("editor").join("snapshots"),
             app_data_dir.join("pins"),
         ] {
-            removed += remove_orphaned_files(&directory, &referenced);
+            removed += remove_orphaned_files(&directory, &referenced, before);
         }
-        removed += remove_directory_contents(&app_data_dir.join("frozen"));
+        removed += remove_directory_contents(&app_data_dir.join("frozen"), before);
         Ok(removed)
     }
 
@@ -1508,7 +1509,7 @@ impl Database {
             self.assets_dir.join("annotations"),
             self.assets_dir.join("previews"),
         ] {
-            removed_files += remove_orphaned_files(&directory, &referenced);
+            removed_files += remove_orphaned_files(&directory, &referenced, SystemTime::now());
         }
         self.checkpoint_database()?;
         let after = directory_size(app_data_dir);
@@ -1784,27 +1785,45 @@ fn directory_size(path: &Path) -> u64 {
         .sum()
 }
 
-fn remove_orphaned_files(directory: &Path, referenced: &HashSet<PathBuf>) -> usize {
+fn modified_before(path: &Path, before: SystemTime) -> bool {
+    fs::symlink_metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .map(|modified| modified < before)
+        .unwrap_or(false)
+}
+
+fn remove_orphaned_files(
+    directory: &Path,
+    referenced: &HashSet<PathBuf>,
+    before: SystemTime,
+) -> usize {
     let Ok(entries) = fs::read_dir(directory) else {
         return 0;
     };
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() && !referenced.contains(&path) && fs::remove_file(&path).is_ok() {
+        if path.is_file()
+            && modified_before(&path, before)
+            && !referenced.contains(&path)
+            && fs::remove_file(&path).is_ok()
+        {
             removed += 1;
         }
     }
     removed
 }
 
-fn remove_directory_contents(directory: &Path) -> usize {
+fn remove_directory_contents(directory: &Path, before: SystemTime) -> usize {
     let Ok(entries) = fs::read_dir(directory) else {
         return 0;
     };
     let mut removed = 0;
     for entry in entries.flatten() {
         let path = entry.path();
+        if !modified_before(&path, before) {
+            continue;
+        }
         let result = if path.is_dir() {
             fs::remove_dir_all(&path)
         } else {
@@ -2300,10 +2319,26 @@ mod tests {
         })
         .unwrap();
 
-        db.cleanup_startup_files().unwrap();
+        db.cleanup_startup_files_before(SystemTime::now() + Duration::from_millis(10))
+            .unwrap();
 
         assert!(referenced_path.exists());
         assert!(!orphan_path.exists());
+    }
+
+    #[test]
+    fn startup_cleanup_preserves_files_created_after_the_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let captures_dir = dir.path().join("captures");
+        fs::create_dir_all(&captures_dir).unwrap();
+        let cutoff = SystemTime::now() - Duration::from_secs(1);
+        let new_file = captures_dir.join("new-during-startup.png");
+        fs::write(&new_file, b"new").unwrap();
+
+        db.cleanup_startup_files_before(cutoff).unwrap();
+
+        assert!(new_file.exists());
     }
 
     #[test]

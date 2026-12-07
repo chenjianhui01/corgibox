@@ -48,6 +48,7 @@ struct ScrollRegionRequest: Decodable {
 struct FreezePreviewDisplay: Encodable {
     let displayId: UInt32
     let imagePath: String
+    let previewPath: String
     let logicalWidth: Double
     let logicalHeight: Double
     let scale: Double
@@ -64,6 +65,7 @@ struct FreezePreviewResponse: Encodable {
     let displays: [FreezePreviewDisplay]
     let preferredDisplayId: UInt32?
     let durationMs: Int
+    let ready: Bool
     let screenDurationMs: Int?
     let captureDurationMs: Int?
     let writeDurationMs: Int?
@@ -210,6 +212,27 @@ func writePNG(_ image: CGImage, to url: URL) throws {
     CGImageDestinationAddImage(destination, image, nil)
     guard CGImageDestinationFinalize(destination) else {
         throw CaptureFailure.image("无法写入 PNG 文件")
+    }
+}
+
+func writePreviewJPEG(_ image: CGImage, to url: URL) throws {
+    guard let destination = CGImageDestinationCreateWithURL(
+        url as CFURL,
+        UTType.jpeg.identifier as CFString,
+        1,
+        nil
+    ) else {
+        throw CaptureFailure.image("无法创建冻结预览文件")
+    }
+    CGImageDestinationAddImage(
+        destination,
+        image,
+        [
+            kCGImageDestinationLossyCompressionQuality: 0.9,
+        ] as CFDictionary
+    )
+    guard CGImageDestinationFinalize(destination) else {
+        throw CaptureFailure.image("无法写入冻结预览文件")
     }
 }
 
@@ -1739,6 +1762,7 @@ struct ScreenCaptureSelectionCLI {
                         durationMs: Int(
                             (ProcessInfo.processInfo.systemUptime - startedAt) * 1000
                         ),
+                        ready: false,
                         screenDurationMs: nil,
                         captureDurationMs: nil,
                         writeDurationMs: nil,
@@ -2076,7 +2100,6 @@ func captureFreezePreview(
         )
     )
 
-    let writeStartedAt = ProcessInfo.processInfo.systemUptime
     let outputDirectory = URL(fileURLWithPath: request.outputDir, isDirectory: true)
     try FileManager.default.createDirectory(
         at: outputDirectory,
@@ -2084,31 +2107,62 @@ func captureFreezePreview(
         attributes: nil
     )
     let requestId = request.id
+    let preliminaryDisplays = try captures.compactMap { capture -> FreezePreviewDisplay? in
+        guard let screen = screens.first(where: { screenNumber($0) == capture.displayId }) else {
+            return nil
+        }
+        let bounds = CGDisplayBounds(capture.displayId)
+        let imagePath = outputDirectory.appendingPathComponent(
+            "\(requestId)-display-\(capture.displayId).png"
+        )
+        let previewPath = outputDirectory.appendingPathComponent(
+            "\(requestId)-display-\(capture.displayId)-preview.jpg"
+        )
+        try writePreviewJPEG(capture.image, to: previewPath)
+        return FreezePreviewDisplay(
+            displayId: capture.displayId,
+            imagePath: imagePath.path,
+            previewPath: previewPath.path,
+            logicalWidth: Double(capture.logicalSize.width),
+            logicalHeight: Double(capture.logicalSize.height),
+            scale: Double(screen.backingScaleFactor),
+            positionX: Double(bounds.origin.x),
+            positionY: Double(bounds.origin.y),
+            appKitX: Double(screen.frame.minX),
+            appKitY: Double(screen.frame.minY),
+            appKitWidth: Double(screen.frame.width),
+            appKitHeight: Double(screen.frame.height)
+        )
+    }
+    guard preliminaryDisplays.count == captures.count else {
+        throw CaptureFailure.screen("显示器元数据不完整")
+    }
+    ScreenCaptureSelectionCLI.emitFreezePreview(
+        FreezePreviewResponse(
+            id: request.id,
+            displays: preliminaryDisplays,
+            preferredDisplayId: preferredDisplayId,
+            durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
+            ready: false,
+            screenDurationMs: screenDurationMs,
+            captureDurationMs: captureDurationMs,
+            writeDurationMs: nil,
+            error: nil
+        )
+    )
+
+    let writeStartedAt = ProcessInfo.processInfo.systemUptime
     let displayResults = try await withThrowingTaskGroup(
         of: FreezePreviewDisplay.self,
         returning: [FreezePreviewDisplay].self
     ) { group in
-        for capture in captures {
-            let screen = screens.first { screenNumber($0) == capture.displayId }
-            let bounds = CGDisplayBounds(capture.displayId)
+        for display in preliminaryDisplays {
+            guard let capture = captures.first(where: { $0.displayId == display.displayId }) else {
+                continue
+            }
             group.addTask {
-                let imagePath = outputDirectory.appendingPathComponent(
-                    "\(requestId)-display-\(capture.displayId).png"
-                )
-                try writePNG(capture.image, to: imagePath)
-                return FreezePreviewDisplay(
-                    displayId: capture.displayId,
-                    imagePath: imagePath.path,
-                    logicalWidth: Double(capture.logicalSize.width),
-                    logicalHeight: Double(capture.logicalSize.height),
-                    scale: Double(screen?.backingScaleFactor ?? 1),
-                    positionX: Double(bounds.origin.x),
-                    positionY: Double(bounds.origin.y),
-                    appKitX: Double(screen?.frame.minX ?? bounds.origin.x),
-                    appKitY: Double(screen?.frame.minY ?? bounds.origin.y),
-                    appKitWidth: Double(screen?.frame.width ?? bounds.width),
-                    appKitHeight: Double(screen?.frame.height ?? bounds.height)
-                )
+                try writePNG(capture.image, to: URL(fileURLWithPath: display.imagePath))
+                return display
             }
         }
         var results: [FreezePreviewDisplay] = []
@@ -2135,6 +2189,7 @@ func captureFreezePreview(
         displays: displays,
         preferredDisplayId: preferredDisplayId,
         durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
+        ready: true,
         screenDurationMs: screenDurationMs,
         captureDurationMs: captureDurationMs,
         writeDurationMs: writeDurationMs,

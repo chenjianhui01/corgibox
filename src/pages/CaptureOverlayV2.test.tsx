@@ -9,15 +9,27 @@ const captureApi = vi.hoisted(() => ({
   completeUnifiedCaptureSelection: vi.fn(),
   getUnifiedCaptureOverlay: vi.fn(),
   getUnifiedWindowCandidates: vi.fn(),
+  markUnifiedCaptureOverlayPainted: vi.fn(),
   startUnifiedLongCapture: vi.fn(),
   writeDiagnosticLog: vi.fn(),
+}));
+const eventApi = vi.hoisted(() => ({
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: () => "asset://localhost/frozen.png",
 }));
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn().mockResolvedValue(() => {}),
+  listen: vi.fn(
+    async (
+      event: string,
+      handler: (event: { payload: unknown }) => void,
+    ) => {
+      eventApi.listeners.set(event, handler);
+      return () => eventApi.listeners.delete(event);
+    },
+  ),
 }));
 vi.mock("../lib/tauri", () => captureApi);
 
@@ -56,13 +68,18 @@ describe("统一截图覆盖层", () => {
     captureApi.getUnifiedCaptureOverlay.mockReset();
     captureApi.getUnifiedWindowCandidates.mockReset();
     captureApi.getUnifiedWindowCandidates.mockResolvedValue([]);
+    captureApi.markUnifiedCaptureOverlayPainted.mockReset();
+    captureApi.markUnifiedCaptureOverlayPainted.mockResolvedValue(undefined);
     captureApi.startUnifiedLongCapture.mockReset();
     captureApi.startUnifiedLongCapture.mockResolvedValue(undefined);
     captureApi.writeDiagnosticLog.mockReset();
+    eventApi.listeners.clear();
     captureApi.getUnifiedCaptureOverlay.mockResolvedValue({
       id: "freeze-1",
       displayId: 1,
       imagePath: "/tmp/frozen.png",
+      previewPath: "/tmp/frozen-preview.png",
+      frameReady: true,
       logicalWidth: 1440,
       logicalHeight: 900,
       scale: 2,
@@ -128,16 +145,16 @@ describe("统一截图覆盖层", () => {
     vi.unstubAllGlobals();
   });
 
-  it("冻结画面就绪前也保留全屏灰色遮罩", async () => {
+  it("显示灰色遮罩并在冻结画面加载后进入可交互状态", async () => {
     const { container } = render(<CaptureOverlayV2 displayId={1} />);
 
     await waitFor(() => {
-      expect(container.querySelector("img")).not.toBeNull();
+      expect(container.querySelector("img.is-final")).not.toBeNull();
     });
     expect(container.querySelector(".capture-overlay-v2-dim")).not.toBeNull();
     expect(captureApi.getUnifiedCaptureOverlay).toHaveBeenCalledWith(1);
 
-    fireEvent.load(container.querySelector("img")!);
+    fireEvent.load(container.querySelector("img.is-final")!);
 
     expect(container.querySelector(".capture-overlay-v2")).toHaveClass(
       "is-ready",
@@ -145,10 +162,50 @@ describe("统一截图覆盖层", () => {
     expect(container.querySelector(".capture-overlay-v2-dim")).not.toBeNull();
   });
 
+  it("收到冻结画面完成事件后再加载图片", async () => {
+    captureApi.getUnifiedCaptureOverlay.mockResolvedValueOnce({
+      id: "freeze-1",
+      displayId: 1,
+      imagePath: "/tmp/frozen.png",
+      previewPath: "/tmp/frozen-preview.png",
+      frameReady: false,
+      logicalWidth: 1440,
+      logicalHeight: 900,
+      scale: 2,
+    });
+    const { container } = render(<CaptureOverlayV2 displayId={1} />);
+
+    await waitFor(() => {
+      expect(container.querySelector(".capture-overlay-v2-dim")).not.toBeNull();
+      expect(eventApi.listeners.has("capture-overlay-v2-frame-ready")).toBe(
+        true,
+      );
+    });
+    expect(container.querySelector("img.is-final")).toBeNull();
+    await waitFor(() => {
+      expect(captureApi.markUnifiedCaptureOverlayPainted).toHaveBeenCalledWith(
+        "freeze-1",
+        1,
+      );
+    });
+
+    act(() => {
+      eventApi.listeners.get("capture-overlay-v2-frame-ready")?.({
+        payload: { id: "freeze-1", displayId: 1 },
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector("img.is-final")).not.toBeNull();
+    });
+  });
+
   it("在覆盖层内编辑并导出标注后的截图", async () => {
     const { container } = render(<CaptureOverlayV2 displayId={1} />);
-    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
-    fireEvent.load(container.querySelector("img")!);
+    await waitFor(() =>
+      expect(container.querySelector("img.is-final")).not.toBeNull(),
+    );
+    fireEvent.load(container.querySelector("img.is-final")!);
 
     const root = container.querySelector(".capture-overlay-v2")!;
     vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
@@ -230,8 +287,10 @@ describe("统一截图覆盖层", () => {
     const { container } = render(
       <CaptureOverlayV2 displayId={1} intent="fullscreen" />,
     );
-    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
-    fireEvent.load(container.querySelector("img")!);
+    await waitFor(() =>
+      expect(container.querySelector("img.is-final")).not.toBeNull(),
+    );
+    fireEvent.load(container.querySelector("img.is-final")!);
 
     await waitFor(() =>
       expect(captureApi.claimUnifiedCaptureOverlay).toHaveBeenCalledWith(
@@ -247,8 +306,10 @@ describe("统一截图覆盖层", () => {
 
   it("区域截图选区完成后可以再次点击长截图", async () => {
     const { container } = render(<CaptureOverlayV2 displayId={1} />);
-    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
-    fireEvent.load(container.querySelector("img")!);
+    await waitFor(() =>
+      expect(container.querySelector("img.is-final")).not.toBeNull(),
+    );
+    fireEvent.load(container.querySelector("img.is-final")!);
     const root = container.querySelector(".capture-overlay-v2")!;
     vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
       x: 0,
@@ -296,8 +357,10 @@ describe("统一截图覆盖层", () => {
     const { container } = render(
       <CaptureOverlayV2 displayId={1} intent="ocr" />,
     );
-    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
-    fireEvent.load(container.querySelector("img")!);
+    await waitFor(() =>
+      expect(container.querySelector("img.is-final")).not.toBeNull(),
+    );
+    fireEvent.load(container.querySelector("img.is-final")!);
     const root = container.querySelector(".capture-overlay-v2")!;
     vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
       x: 0,

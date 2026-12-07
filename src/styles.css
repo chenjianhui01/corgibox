@@ -132,7 +132,22 @@ html.capture-overlay-v2-root #root {
   width: 100%;
   height: 100%;
   object-fit: fill;
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 80ms linear;
+}
+
+.capture-overlay-v2.is-ready .capture-overlay-v2-frame {
+  opacity: 1;
+}
+
+.capture-overlay-v2-frame.is-preview {
+  opacity: 0;
+  transition: opacity 80ms linear;
+}
+
+.capture-overlay-v2-frame.is-preview.preview-ready {
+  opacity: 1;
 }
 
 .capture-overlay-v2-dim {

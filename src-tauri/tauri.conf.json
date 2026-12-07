@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CorgiBox",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "identifier": "com.chenjianhui01.corgibox",
   "build": {
     "beforeDevCommand": "./scripts/build_vision_ocr.sh && ./scripts/build_screen_capture_selection.sh && pnpm dev",
@@ -20,54 +20,6 @@
         "minWidth": 880,
         "minHeight": 600,
         "center": true,
-        "visible": false
-      },
-      {
-        "label": "editor",
-        "title": "截图标注",
-        "url": "index.html?window=editor",
-        "width": 720,
-        "height": 480,
-        "minWidth": 64,
-        "minHeight": 48,
-        "resizable": true,
-        "decorations": false,
-        "alwaysOnTop": true,
-        "transparent": true,
-        "skipTaskbar": true,
-        "acceptFirstMouse": true,
-        "visible": false
-      },
-      {
-        "label": "ocr-result",
-        "title": "OCR 结果",
-        "url": "index.html?window=ocr-result",
-        "width": 1040,
-        "height": 700,
-        "minWidth": 720,
-        "minHeight": 480,
-        "resizable": true,
-        "decorations": false,
-        "alwaysOnTop": true,
-        "transparent": true,
-        "shadow": false,
-        "skipTaskbar": true,
-        "acceptFirstMouse": true,
-        "visible": false
-      },
-      {
-        "label": "capture-toast",
-        "title": "柯基盒操作提示",
-        "url": "index.html?window=capture-toast",
-        "width": 380,
-        "height": 92,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "shadow": false,
-        "focus": false,
         "visible": false
       }
     ],
