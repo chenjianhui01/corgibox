@@ -80,7 +80,55 @@ export interface CaptureImage {
   dataUrl: string;
 }
 
+export interface StorageSummary {
+  totalBytes: number;
+  databaseBytes: number;
+  captureBytes: number;
+  clipboardBytes: number;
+  annotationBytes: number;
+  previewBytes: number;
+  logBytes: number;
+  transientBytes: number;
+  otherBytes: number;
+  activityCount: number;
+  captureCount: number;
+  clipboardCount: number;
+  ocrCount: number;
+}
+
+export interface HistoryCleanupPreview {
+  activityCount: number;
+  captureCount: number;
+  clipboardCount: number;
+  estimatedBytes: number;
+  cutoff: string;
+}
+
+export interface HistoryCleanupResult {
+  deletedActivities: number;
+  deletedCaptures: number;
+  deletedClipboardItems: number;
+  releasedBytes: number;
+  cutoff: string;
+}
+
+export interface OrphanCleanupResult {
+  removedFiles: number;
+  releasedBytes: number;
+}
+
+export interface HistoryMaintenanceStatus {
+  lastRunAt: string | null;
+  success: boolean | null;
+  deletedActivities: number;
+  releasedBytes: number;
+  cutoff: string | null;
+  message: string | null;
+}
+
 export type AnnotationTool = "move" | "rect" | "arrow" | "pen" | "mosaic" | "text";
+export type EditorTool = AnnotationTool | "select";
+export type AnnotationShapeTool = Exclude<AnnotationTool, "move">;
 
 export interface AnnotationPoint {
   x: number;
@@ -88,7 +136,7 @@ export interface AnnotationPoint {
 }
 
 export interface AnnotationShape {
-  tool: AnnotationTool;
+  tool: AnnotationShapeTool;
   color: string;
   lineWidth: number;
   fontSize?: number;
@@ -188,5 +236,9 @@ export interface TranslationModelConfig {
 export interface AppSettings {
   clipboardIntervalMs: ClipboardIntervalMs;
   clipboardPaused: boolean;
+  historyAutoCleanupDays: number;
+  historyStorageWarningBytes: number;
+  historyPreserveFavorites: boolean;
+  historyPreservePinned: boolean;
   shortcuts: ShortcutSettings;
 }

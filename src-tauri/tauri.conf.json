@@ -20,7 +20,7 @@
         "minWidth": 880,
         "minHeight": 600,
         "center": true,
-        "visible": true
+        "visible": false
       },
       {
         "label": "editor",

@@ -190,6 +190,15 @@ describe("统一截图覆盖层", () => {
         container.querySelector(".capture-overlay-v2-editor-canvas canvas"),
       ).not.toBeNull(),
     );
+    await waitFor(() =>
+      expect(
+        container.querySelector(".capture-overlay-v2-editor-canvas"),
+      ).toHaveClass("is-ready"),
+    );
+    expect(screen.getByRole("button", { name: "选择标注" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "删除选中标注" }),
+    ).toBeDisabled();
     const lineWidth = screen.getByRole("slider", { name: "粗细" });
     expect(lineWidth).toHaveStyle({ "--range-progress": "20.0%" });
     fireEvent.change(lineWidth, { target: { value: "12" } });

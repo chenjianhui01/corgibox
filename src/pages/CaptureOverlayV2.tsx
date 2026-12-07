@@ -6,6 +6,7 @@ import {
   GalleryVerticalEnd,
   Languages,
   LoaderCircle,
+  MousePointer2,
   Pencil,
   Pin,
   Redo2,
@@ -14,6 +15,7 @@ import {
   Square,
   Type,
   Undo2,
+  Trash2,
   X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -39,7 +41,7 @@ import {
 } from "../lib/tauri";
 import type {
   AnnotationShape,
-  AnnotationTool,
+  EditorTool,
   WindowPickerWindow,
 } from "../types";
 
@@ -47,10 +49,11 @@ type Point = { x: number; y: number };
 type Selection = { x: number; y: number; width: number; height: number };
 
 const EDITOR_TOOLS: Array<{
-  id: Exclude<AnnotationTool, "move">;
+  id: EditorTool;
   label: string;
   icon: typeof Square;
 }> = [
+  { id: "select", label: "选择标注", icon: MousePointer2 },
   { id: "rect", label: "矩形", icon: Square },
   { id: "arrow", label: "箭头", icon: ArrowUpRight },
   { id: "pen", label: "画笔", icon: Pencil },
@@ -132,8 +135,7 @@ export function CaptureOverlayV2({
   const [activeWindowId, setActiveWindowId] = useState<number | null>(null);
   const [hasEditor, setHasEditor] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [editorTool, setEditorTool] =
-    useState<Exclude<AnnotationTool, "move">>("rect");
+  const [editorTool, setEditorTool] = useState<EditorTool>("rect");
   const [annotationColor, setAnnotationColor] = useState("#ff3b30");
   const [annotationLineWidth, setAnnotationLineWidth] = useState(4);
   const [annotationFontSize, setAnnotationFontSize] =
@@ -143,6 +145,7 @@ export function CaptureOverlayV2({
   );
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
+  const [hasSelectedAnnotation, setHasSelectedAnnotation] = useState(false);
   const [annotationReady, setAnnotationReady] = useState(false);
   const [actionError, setActionError] = useState("");
 
@@ -545,19 +548,20 @@ export function CaptureOverlayV2({
           />
           {hasEditor && annotationSource && (
             <div
-              className={`capture-overlay-v2-editor-canvas${editing ? " is-editing" : ""}`}
+              className={`capture-overlay-v2-editor-canvas${editing ? " is-editing" : ""}${annotationReady ? " is-ready" : ""}`}
               style={{
                 left: selection.x,
                 top: selection.y,
                 width: selection.width,
                 height: selection.height,
-                pointerEvents: editing ? "auto" : "none",
+                pointerEvents: editing && annotationReady ? "auto" : "none",
               }}
             >
               <AnnotationCanvas
                 ref={annotationRef}
                 source={annotationSource}
                 tool={editorTool}
+                active={editing}
                 color={annotationColor}
                 lineWidth={annotationLineWidth}
                 fontSize={annotationFontSize}
@@ -571,6 +575,7 @@ export function CaptureOverlayV2({
                   setEditing(false);
                 }}
                 onReady={() => setAnnotationReady(true)}
+                onSelectionChange={setHasSelectedAnnotation}
                 onShapesChange={setAnnotationShapes}
               />
             </div>
@@ -609,7 +614,7 @@ export function CaptureOverlayV2({
                     <Icon size={16} />
                   </button>
                 ))}
-                {editorTool !== "mosaic" && (
+                {editorTool !== "select" && editorTool !== "mosaic" && (
                   <label
                     className="capture-overlay-v2-color"
                     data-tooltip="标注颜色"
@@ -624,7 +629,7 @@ export function CaptureOverlayV2({
                     />
                   </label>
                 )}
-                {editorTool === "text" ? (
+                {editorTool !== "select" && editorTool === "text" ? (
                   <label className="capture-overlay-v2-property">
                     字号
                     <input
@@ -648,7 +653,7 @@ export function CaptureOverlayV2({
                       }
                     />
                   </label>
-                ) : (
+                ) : editorTool !== "select" ? (
                   <label className="capture-overlay-v2-property">
                     {editorTool === "mosaic" ? "范围" : "粗细"}
                     <input
@@ -673,8 +678,17 @@ export function CaptureOverlayV2({
                       }
                     />
                   </label>
-                )}
+                ) : null}
                 <span className="capture-overlay-v2-toolbar-divider" />
+                <button
+                  type="button"
+                  aria-label="删除选中标注"
+                  data-tooltip="删除选中标注"
+                  disabled={!hasSelectedAnnotation || activeAction !== null}
+                  onClick={() => annotationRef.current?.deleteSelected()}
+                >
+                  <Trash2 size={16} />
+                </button>
                 <button
                   type="button"
                   aria-label="撤销"

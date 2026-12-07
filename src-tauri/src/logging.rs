@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const LOG_ARCHIVES: usize = 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -23,6 +27,7 @@ pub struct LogEntry {
 #[derive(Debug, Clone)]
 pub struct LogStore {
     path: PathBuf,
+    write_lock: Arc<Mutex<()>>,
 }
 
 impl LogStore {
@@ -30,6 +35,7 @@ impl LogStore {
         let _ = fs::create_dir_all(&dir);
         Self {
             path: dir.join("corgibox.log"),
+            write_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -38,9 +44,11 @@ impl LogStore {
     }
 
     pub fn append(&self, level: LogLevel, module: &str, message: &str) -> std::io::Result<()> {
+        let _write_lock = self.write_lock.lock().unwrap();
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;
         }
+        rotate_if_needed(&self.path, MAX_LOG_BYTES)?;
 
         let entry = LogEntry {
             timestamp: Utc::now(),
@@ -74,11 +82,47 @@ impl LogStore {
     }
 
     pub fn clear(&self) -> std::io::Result<()> {
-        if self.path.exists() {
-            fs::remove_file(&self.path)?;
+        let _write_lock = self.write_lock.lock().unwrap();
+        for path in std::iter::once(self.path.clone())
+            .chain((1..=LOG_ARCHIVES).map(|index| rotated_log_path(&self.path, index)))
+        {
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
         }
         Ok(())
     }
+}
+
+fn rotated_log_path(path: &Path, index: usize) -> PathBuf {
+    let mut value = path.as_os_str().to_os_string();
+    value.push(format!(".{index}"));
+    PathBuf::from(value)
+}
+
+fn rotate_if_needed(path: &Path, max_bytes: u64) -> std::io::Result<()> {
+    let size = fs::metadata(path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if size < max_bytes {
+        return Ok(());
+    }
+    let oldest = rotated_log_path(path, LOG_ARCHIVES);
+    if oldest.exists() {
+        fs::remove_file(oldest)?;
+    }
+    for index in (1..LOG_ARCHIVES).rev() {
+        let source = rotated_log_path(path, index);
+        let target = rotated_log_path(path, index + 1);
+        if source.exists() {
+            fs::rename(source, target)?;
+        }
+    }
+    let first = rotated_log_path(path, 1);
+    if first.exists() {
+        fs::remove_file(&first)?;
+    }
+    fs::rename(path, first)
 }
 
 fn redact_value(value: &mut String, start: usize) {
@@ -148,5 +192,23 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[1].module, "ocr");
         assert_eq!(entries[1].level, LogLevel::Error);
+    }
+
+    #[test]
+    fn rotates_and_clears_log_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corgibox.log");
+        fs::write(&path, b"0123456789").unwrap();
+
+        rotate_if_needed(&path, 5).unwrap();
+
+        assert!(!path.exists());
+        assert_eq!(fs::read(rotated_log_path(&path, 1)).unwrap(), b"0123456789");
+
+        let store = LogStore::new(dir.path().to_path_buf());
+        store.append(LogLevel::Info, "test", "new entry").unwrap();
+        store.clear().unwrap();
+        assert!(!path.exists());
+        assert!(!rotated_log_path(&path, 1).exists());
     }
 }

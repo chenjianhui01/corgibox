@@ -7,6 +7,7 @@ import {
   Download,
   Hand,
   Languages,
+  MousePointer2,
   Pencil,
   Pin,
   Redo2,
@@ -14,6 +15,7 @@ import {
   Square,
   Type,
   Undo2,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -45,11 +47,11 @@ import {
 } from "../lib/tauri";
 import type {
   AnnotationShape as Shape,
-  AnnotationTool,
   CaptureImage,
+  EditorTool,
 } from "../types";
 
-type Tool = AnnotationTool;
+type Tool = EditorTool;
 
 type EditorSource = {
   id: string;
@@ -60,6 +62,7 @@ type EditorSource = {
 
 const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
   { id: "move", label: "移动截图", icon: Hand },
+  { id: "select", label: "选择标注", icon: MousePointer2 },
   { id: "rect", label: "矩形", icon: Square },
   { id: "arrow", label: "箭头", icon: ArrowUpRight },
   { id: "pen", label: "画笔", icon: Pencil },
@@ -81,6 +84,9 @@ function toolStatus(tool: Tool) {
   if (tool === "move") {
     return "拖动画布可移动截图";
   }
+  if (tool === "select") {
+    return "点击标注对象进行选择，拖动可移动";
+  }
   return tool === "mosaic" ? "拖动鼠标涂抹马赛克" : "拖动鼠标进行标注";
 }
 
@@ -99,6 +105,7 @@ export function CaptureEditor() {
   const [shapes, setShapes] = useState<Shape[]>([]);
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
+  const [hasSelectedShape, setHasSelectedShape] = useState(false);
   const [tool, setTool] = useState<Tool>("move");
   const toolRef = useRef<Tool>("move");
   const [color, setColor] = useState(DEFAULT_ANNOTATION_COLOR);
@@ -478,6 +485,8 @@ export function CaptureEditor() {
     await getCurrentWindow().hide();
   };
 
+  const showAnnotationProperties = tool !== "move" && tool !== "select";
+
   return (
     <main className="editor-page" onPointerDown={handleBackgroundPointerDown}>
       <section className="editor-stage">
@@ -501,6 +510,7 @@ export function CaptureEditor() {
                 .catch((error) => setStatus(`移动窗口失败：${String(error)}`))
             }
             onReady={handleAnnotationReady}
+            onSelectionChange={setHasSelectedShape}
             onShapesChange={setShapes}
             onStatus={setStatus}
           />
@@ -541,76 +551,88 @@ export function CaptureEditor() {
             </button>
           ))}
         </div>
-        <div className="editor-properties">
-          {tool !== "mosaic" && (
-            <label>
-              颜色
-              <input
-                type="color"
-                value={color}
-                onChange={(event) => setColor(event.target.value)}
-              />
-            </label>
-          )}
-          {tool === "text" ? (
-            <label className="editor-font-size">
-              字号
-              <input
-                type="range"
-                min={MIN_FONT_SIZE}
-                max={MAX_FONT_SIZE}
-                step="2"
-                value={fontSize}
-                style={
-                  {
-                    "--range-progress": rangeProgress(
-                      fontSize,
-                      MIN_FONT_SIZE,
-                      MAX_FONT_SIZE,
-                    ),
-                  } as CSSProperties
-                }
-                onChange={(event) => setFontSize(Number(event.target.value))}
-              />
-              <output>{fontSize}px</output>
-            </label>
-          ) : (
-            <label className={tool === "mosaic" ? "" : "editor-line-width"}>
-              {tool === "mosaic" ? "范围" : "粗细"}
-              <span className="editor-range-control">
-                {tool !== "mosaic" && (
-                  <span
-                    className="editor-line-weight-icon thin"
-                    data-line-weight="thin"
-                    aria-hidden="true"
-                  />
-                )}
+        {showAnnotationProperties && (
+          <div className="editor-properties">
+            {tool !== "mosaic" && (
+              <label>
+                颜色
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(event) => setColor(event.target.value)}
+                />
+              </label>
+            )}
+            {tool === "text" ? (
+              <label className="editor-font-size">
+                字号
                 <input
                   type="range"
-                  min="2"
-                  max="12"
-                  value={lineWidth}
+                  min={MIN_FONT_SIZE}
+                  max={MAX_FONT_SIZE}
+                  step="2"
+                  value={fontSize}
                   style={
                     {
-                      "--range-progress": rangeProgress(lineWidth, 2, 12),
+                      "--range-progress": rangeProgress(
+                        fontSize,
+                        MIN_FONT_SIZE,
+                        MAX_FONT_SIZE,
+                      ),
                     } as CSSProperties
                   }
-                  onChange={(event) =>
-                    setLineWidth(Number(event.target.value))
-                  }
+                  onChange={(event) => setFontSize(Number(event.target.value))}
                 />
-                {tool !== "mosaic" && (
-                  <span
-                    className="editor-line-weight-icon thick"
-                    data-line-weight="thick"
-                    aria-hidden="true"
+                <output>{fontSize}px</output>
+              </label>
+            ) : (
+              <label className={tool === "mosaic" ? "" : "editor-line-width"}>
+                {tool === "mosaic" ? "范围" : "粗细"}
+                <span className="editor-range-control">
+                  {tool !== "mosaic" && (
+                    <span
+                      className="editor-line-weight-icon thin"
+                      data-line-weight="thin"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <input
+                    type="range"
+                    min="2"
+                    max="12"
+                    value={lineWidth}
+                    style={
+                      {
+                        "--range-progress": rangeProgress(lineWidth, 2, 12),
+                      } as CSSProperties
+                    }
+                    onChange={(event) =>
+                      setLineWidth(Number(event.target.value))
+                    }
                   />
-                )}
-              </span>
-            </label>
-          )}
-        </div>
+                  {tool !== "mosaic" && (
+                    <span
+                      className="editor-line-weight-icon thick"
+                      data-line-weight="thick"
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+              </label>
+            )}
+          </div>
+        )}
         <div className="editor-actions">
+          <button
+            className="icon-button"
+            aria-label="删除选中标注"
+            title="删除选中标注"
+            data-tooltip="删除选中标注"
+            disabled={!hasSelectedShape}
+            onClick={() => annotationRef.current?.deleteSelected()}
+          >
+            <Trash2 size={17} />
+          </button>
           <button
             className="icon-button"
             aria-label="撤销"

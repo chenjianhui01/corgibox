@@ -1,12 +1,15 @@
 use crate::clipboard::ClipboardMonitorState;
 use crate::logging::{LogLevel, LogStore};
+use crate::storage::Database;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, State};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const CLIPBOARD_INTERVAL_NORMAL_MS: u64 = 1_000;
@@ -156,6 +159,10 @@ fn is_function_key(key: Code) -> bool {
 pub struct AppSettings {
     pub clipboard_interval_ms: u64,
     pub clipboard_paused: bool,
+    pub history_auto_cleanup_days: u64,
+    pub history_storage_warning_bytes: u64,
+    pub history_preserve_favorites: bool,
+    pub history_preserve_pinned: bool,
     pub shortcuts: ShortcutSettings,
 }
 
@@ -164,6 +171,10 @@ impl Default for AppSettings {
         Self {
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
             clipboard_paused: false,
+            history_auto_cleanup_days: 0,
+            history_storage_warning_bytes: 2 * 1024 * 1024 * 1024,
+            history_preserve_favorites: true,
+            history_preserve_pinned: true,
             shortcuts: ShortcutSettings::default(),
         }
     }
@@ -177,9 +188,22 @@ impl AppSettings {
         ) {
             return Err("剪贴板监控间隔仅支持 1000 毫秒或 500 毫秒".to_string());
         }
+        if !matches!(self.history_auto_cleanup_days, 0 | 30 | 90 | 180 | 365) {
+            return Err("自动清理历史仅支持关闭、30、90、180 或 365 天".to_string());
+        }
+        if !matches!(
+            self.history_storage_warning_bytes,
+            0 | 1_073_741_824 | 2_147_483_648 | 5_368_709_120
+        ) {
+            return Err("存储预警上限仅支持关闭、1GB、2GB 或 5GB".to_string());
+        }
         Ok(Self {
             clipboard_interval_ms: self.clipboard_interval_ms,
             clipboard_paused: self.clipboard_paused,
+            history_auto_cleanup_days: self.history_auto_cleanup_days,
+            history_storage_warning_bytes: self.history_storage_warning_bytes,
+            history_preserve_favorites: self.history_preserve_favorites,
+            history_preserve_pinned: self.history_preserve_pinned,
             shortcuts: self.shortcuts.normalize()?,
         })
     }
@@ -217,6 +241,51 @@ impl SettingsStore {
         fs::write(&self.path, bytes).map_err(|error| format!("无法保存设置：{error}"))?;
         *self.settings.lock().unwrap() = settings;
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMaintenanceStatus {
+    pub last_run_at: Option<String>,
+    pub success: Option<bool>,
+    pub deleted_activities: usize,
+    pub released_bytes: u64,
+    pub cutoff: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct HistoryMaintenanceStore {
+    path: PathBuf,
+    status: Arc<Mutex<HistoryMaintenanceStatus>>,
+}
+
+impl HistoryMaintenanceStore {
+    pub fn load(app_data_dir: PathBuf) -> Self {
+        let path = app_data_dir.join("history-maintenance.json");
+        let status = fs::read_to_string(&path)
+            .ok()
+            .and_then(|value| serde_json::from_str::<HistoryMaintenanceStatus>(&value).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            status: Arc::new(Mutex::new(status)),
+        }
+    }
+
+    pub fn snapshot(&self) -> HistoryMaintenanceStatus {
+        self.status.lock().unwrap().clone()
+    }
+
+    fn record(&self, status: HistoryMaintenanceStatus) {
+        if let Some(parent) = self.path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&status) {
+            let _ = fs::write(&self.path, bytes);
+        }
+        *self.status.lock().unwrap() = status;
     }
 }
 
@@ -325,6 +394,8 @@ pub async fn update_app_settings(
     app: AppHandle,
     store: State<'_, SettingsStore>,
     clipboard: State<'_, ClipboardMonitorState>,
+    database: State<'_, Database>,
+    maintenance: State<'_, HistoryMaintenanceStore>,
     log: State<'_, LogStore>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
@@ -354,6 +425,12 @@ pub async fn update_app_settings(
 
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
     clipboard.set_paused(normalized.clipboard_paused);
+    schedule_automatic_cleanup(
+        database.inner().clone(),
+        normalized.clone(),
+        log.clone(),
+        maintenance.inner().clone(),
+    );
     let _ = log.append(
         LogLevel::Info,
         "settings",
@@ -363,6 +440,125 @@ pub async fn update_app_settings(
         ),
     );
     Ok(normalized)
+}
+
+pub fn schedule_automatic_cleanup(
+    database: Database,
+    settings: AppSettings,
+    log: LogStore,
+    maintenance: HistoryMaintenanceStore,
+) {
+    if settings.history_auto_cleanup_days == 0 {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            database.cleanup_history_before(
+                settings.history_auto_cleanup_days as u32,
+                settings.history_preserve_favorites,
+                settings.history_preserve_pinned,
+            )
+        })
+        .await;
+        let run_at = chrono::Utc::now().to_rfc3339();
+        match result {
+            Ok(Ok(result)) => {
+                maintenance.record(HistoryMaintenanceStatus {
+                    last_run_at: Some(run_at),
+                    success: Some(true),
+                    deleted_activities: result.deleted_activities,
+                    released_bytes: result.released_bytes,
+                    cutoff: Some(result.cutoff.clone()),
+                    message: None,
+                });
+                if result.deleted_activities > 0 {
+                    let _ = log.append(
+                        LogLevel::Info,
+                        "storage",
+                        &format!(
+                            "automatic history cleanup deleted={} released_bytes={} cutoff={}",
+                            result.deleted_activities, result.released_bytes, result.cutoff
+                        ),
+                    );
+                }
+            }
+            Ok(Err(error)) => {
+                maintenance.record(HistoryMaintenanceStatus {
+                    last_run_at: Some(run_at),
+                    success: Some(false),
+                    message: Some(error.clone()),
+                    ..Default::default()
+                });
+                let _ = log.append(
+                    LogLevel::Warn,
+                    "storage",
+                    &format!("automatic history cleanup failed: {error}"),
+                );
+            }
+            Err(error) => {
+                let message = error.to_string();
+                maintenance.record(HistoryMaintenanceStatus {
+                    last_run_at: Some(run_at),
+                    success: Some(false),
+                    message: Some(message.clone()),
+                    ..Default::default()
+                });
+                let _ = log.append(
+                    LogLevel::Warn,
+                    "storage",
+                    &format!("automatic history cleanup task failed: {message}"),
+                );
+            }
+        }
+    });
+}
+
+pub fn start_automatic_cleanup_scheduler(
+    settings: SettingsStore,
+    database: Database,
+    log: LogStore,
+    maintenance: HistoryMaintenanceStore,
+) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+        schedule_automatic_cleanup(
+            database.clone(),
+            settings.snapshot(),
+            log.clone(),
+            maintenance.clone(),
+        );
+    });
+}
+
+#[tauri::command]
+pub fn get_history_maintenance_status(
+    maintenance: State<'_, HistoryMaintenanceStore>,
+) -> HistoryMaintenanceStatus {
+    maintenance.snapshot()
+}
+
+#[tauri::command]
+pub fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| format!("读取开机自启状态失败：{error}"))
+}
+
+#[tauri::command]
+pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager
+            .enable()
+            .map_err(|error| format!("开启开机自启失败：{error}"))?;
+    } else {
+        manager
+            .disable()
+            .map_err(|error| format!("关闭开机自启失败：{error}"))?;
+    }
+    manager
+        .is_enabled()
+        .map_err(|error| format!("更新后读取开机自启状态失败：{error}"))
 }
 
 #[cfg(test)]
@@ -377,6 +573,13 @@ mod tests {
         assert_eq!(settings.shortcuts.window_capture, "F2");
         assert_eq!(settings.shortcuts.long_capture, "Control+Alt+L");
         assert!(!settings.clipboard_paused);
+        assert_eq!(settings.history_auto_cleanup_days, 0);
+        assert_eq!(
+            settings.history_storage_warning_bytes,
+            2 * 1024 * 1024 * 1024
+        );
+        assert!(settings.history_preserve_favorites);
+        assert!(settings.history_preserve_pinned);
     }
 
     #[test]
@@ -397,6 +600,44 @@ mod tests {
             ..Default::default()
         };
         assert!(settings.normalize().is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_automatic_history_retention() {
+        let settings = AppSettings {
+            history_auto_cleanup_days: 7,
+            ..Default::default()
+        };
+        assert!(settings.normalize().is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_storage_warning_limit() {
+        let settings = AppSettings {
+            history_storage_warning_bytes: 1234,
+            ..Default::default()
+        };
+        assert!(settings.normalize().is_err());
+    }
+
+    #[test]
+    fn persists_last_automatic_cleanup_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HistoryMaintenanceStore::load(dir.path().to_path_buf());
+        store.record(HistoryMaintenanceStatus {
+            last_run_at: Some("2026-12-07T01:00:00Z".to_string()),
+            success: Some(true),
+            deleted_activities: 8,
+            released_bytes: 1024,
+            cutoff: Some("2026-09-08T00:00:00Z".to_string()),
+            message: None,
+        });
+
+        let reloaded = HistoryMaintenanceStore::load(dir.path().to_path_buf());
+        let status = reloaded.snapshot();
+        assert_eq!(status.deleted_activities, 8);
+        assert_eq!(status.released_bytes, 1024);
+        assert_eq!(status.success, Some(true));
     }
 
     #[test]
@@ -424,6 +665,7 @@ mod tests {
                 region_capture: "Control+Shift+1".to_string(),
                 ..Default::default()
             },
+            ..Default::default()
         };
         store.commit(next.clone()).unwrap();
 

@@ -7,6 +7,7 @@ use tauri::{
 
 const EDITOR_TOOLBAR_HEIGHT: f64 = 58.0;
 const EDITOR_TOOLBAR_WRAP_HEIGHT: f64 = 104.0;
+const EDITOR_TOOLBAR_WRAP_WIDTH: f64 = 880.0;
 const EDITOR_MAX_WIDTH: f64 = 960.0;
 const EDITOR_MAX_HEIGHT: f64 = 700.0;
 const EDITOR_MIN_WIDTH: f64 = 360.0;
@@ -139,7 +140,7 @@ fn editor_window_size(width: u32, height: u32) -> (f64, f64) {
     let width_scale = (EDITOR_MAX_WIDTH / width).min(1.0);
     let display_width = (width * width_scale).max(EDITOR_MIN_WIDTH);
     let display_image_height = height * (display_width / width);
-    let toolbar_height = if display_width < 720.0 {
+    let toolbar_height = if display_width < EDITOR_TOOLBAR_WRAP_WIDTH {
         EDITOR_TOOLBAR_WRAP_HEIGHT
     } else {
         EDITOR_TOOLBAR_HEIGHT
@@ -435,7 +436,7 @@ mod tests {
 
     #[test]
     fn keeps_short_editor_window_compact() {
-        assert_eq!(editor_window_size(800, 600), (800.0, 658.0));
+        assert_eq!(editor_window_size(800, 600), (800.0, 700.0));
         assert_eq!(editor_window_size(300, 200), (360.0, 344.0));
     }
 }

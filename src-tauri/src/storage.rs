@@ -1,4 +1,5 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use chrono::{Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -15,6 +16,7 @@ pub struct Database {
     connection: Arc<Mutex<Connection>>,
     read_connection: Arc<Mutex<Connection>>,
     assets_dir: PathBuf,
+    maintenance: Arc<Mutex<()>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -120,6 +122,60 @@ pub struct CaptureImage {
     pub data_url: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageSummary {
+    pub total_bytes: u64,
+    pub database_bytes: u64,
+    pub capture_bytes: u64,
+    pub clipboard_bytes: u64,
+    pub annotation_bytes: u64,
+    pub preview_bytes: u64,
+    pub log_bytes: u64,
+    pub transient_bytes: u64,
+    pub other_bytes: u64,
+    pub activity_count: u64,
+    pub capture_count: u64,
+    pub clipboard_count: u64,
+    pub ocr_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryCleanupPreview {
+    pub activity_count: usize,
+    pub capture_count: usize,
+    pub clipboard_count: usize,
+    pub estimated_bytes: u64,
+    pub cutoff: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryCleanupResult {
+    pub deleted_activities: usize,
+    pub deleted_captures: usize,
+    pub deleted_clipboard_items: usize,
+    pub released_bytes: u64,
+    pub cutoff: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrphanCleanupResult {
+    pub removed_files: usize,
+    pub released_bytes: u64,
+}
+
+#[derive(Debug)]
+struct CleanupCandidates {
+    ids: Vec<String>,
+    capture_count: usize,
+    clipboard_count: usize,
+    estimated_bytes: u64,
+    cutoff: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct SavedClipboardImage {
     pub path: String,
@@ -199,6 +255,7 @@ impl Database {
             connection: connection.clone(),
             read_connection: connection.clone(),
             assets_dir: app_data_dir.join("assets"),
+            maintenance: Arc::new(Mutex::new(())),
         };
         initializer.initialize()?;
         #[cfg(unix)]
@@ -220,6 +277,7 @@ impl Database {
             connection,
             read_connection: Arc::new(Mutex::new(read_connection)),
             assets_dir: app_data_dir.join("assets"),
+            maintenance: initializer.maintenance,
         })
     }
 
@@ -234,6 +292,7 @@ impl Database {
             connection: connection.clone(),
             read_connection: connection,
             assets_dir,
+            maintenance: Arc::new(Mutex::new(())),
         };
         db.initialize()?;
         Ok(db)
@@ -1301,6 +1360,279 @@ impl Database {
         Ok(removed)
     }
 
+    pub fn storage_summary(&self) -> Result<StorageSummary, String> {
+        let app_data_dir = self
+            .assets_dir
+            .parent()
+            .ok_or_else(|| "应用数据目录无效".to_string())?;
+        let total_bytes = directory_size(app_data_dir);
+        let database_bytes = ["history.db", "history.db-wal", "history.db-shm"]
+            .iter()
+            .map(|name| file_size(&app_data_dir.join(name)))
+            .sum();
+        let capture_bytes = directory_size(&app_data_dir.join("captures"));
+        let clipboard_bytes = directory_size(&self.assets_dir.join("clipboard"));
+        let annotation_bytes = directory_size(&self.assets_dir.join("annotations"));
+        let preview_bytes = directory_size(&self.assets_dir.join("previews"));
+        let log_bytes = directory_size(&app_data_dir.join("logs"));
+        let transient_bytes = [
+            app_data_dir.join("ocr").join("inputs"),
+            app_data_dir.join("editor").join("snapshots"),
+            app_data_dir.join("pins"),
+            app_data_dir.join("frozen"),
+            self.assets_dir.join("source-icons"),
+        ]
+        .iter()
+        .map(|path| directory_size(path))
+        .sum::<u64>();
+        let categorized = database_bytes
+            + capture_bytes
+            + clipboard_bytes
+            + annotation_bytes
+            + preview_bytes
+            + log_bytes
+            + transient_bytes;
+        let other_bytes = total_bytes.saturating_sub(categorized);
+        let connection = self.read_connection.lock().unwrap();
+        let (activity_count, capture_count, clipboard_count) = connection
+            .query_row(
+                "SELECT
+                    COUNT(*),
+                    COALESCE(SUM(CASE WHEN kind = 'capture' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN kind = 'clipboard' THEN 1 ELSE 0 END), 0)
+                 FROM activities",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)? as u64,
+                        row.get::<_, i64>(1)? as u64,
+                        row.get::<_, i64>(2)? as u64,
+                    ))
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let ocr_count = connection
+            .query_row("SELECT COUNT(*) FROM ocr_documents", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|error| error.to_string())? as u64;
+        Ok(StorageSummary {
+            total_bytes,
+            database_bytes,
+            capture_bytes,
+            clipboard_bytes,
+            annotation_bytes,
+            preview_bytes,
+            log_bytes,
+            transient_bytes,
+            other_bytes,
+            activity_count,
+            capture_count,
+            clipboard_count,
+            ocr_count,
+        })
+    }
+
+    pub fn preview_history_cleanup_kind(
+        &self,
+        days: u32,
+        preserve_favorites: bool,
+        preserve_pinned: bool,
+        kind: Option<&str>,
+    ) -> Result<HistoryCleanupPreview, String> {
+        let _maintenance = self.maintenance.lock().unwrap();
+        let candidates =
+            self.collect_cleanup_candidates(days, preserve_favorites, preserve_pinned, kind)?;
+        Ok(HistoryCleanupPreview {
+            activity_count: candidates.ids.len(),
+            capture_count: candidates.capture_count,
+            clipboard_count: candidates.clipboard_count,
+            estimated_bytes: candidates.estimated_bytes,
+            cutoff: candidates.cutoff,
+        })
+    }
+
+    pub fn cleanup_history_before(
+        &self,
+        days: u32,
+        preserve_favorites: bool,
+        preserve_pinned: bool,
+    ) -> Result<HistoryCleanupResult, String> {
+        self.cleanup_history_before_kind(days, preserve_favorites, preserve_pinned, None)
+    }
+
+    pub fn cleanup_history_before_kind(
+        &self,
+        days: u32,
+        preserve_favorites: bool,
+        preserve_pinned: bool,
+        kind: Option<&str>,
+    ) -> Result<HistoryCleanupResult, String> {
+        let _maintenance = self.maintenance.lock().unwrap();
+        let candidates =
+            self.collect_cleanup_candidates(days, preserve_favorites, preserve_pinned, kind)?;
+        if candidates.ids.is_empty() {
+            return Ok(HistoryCleanupResult {
+                deleted_activities: 0,
+                deleted_captures: 0,
+                deleted_clipboard_items: 0,
+                released_bytes: 0,
+                cutoff: candidates.cutoff,
+            });
+        }
+        let deleted_activities = self.delete_activities(&candidates.ids)?;
+        self.checkpoint_database()?;
+        Ok(HistoryCleanupResult {
+            deleted_activities,
+            deleted_captures: candidates.capture_count,
+            deleted_clipboard_items: candidates.clipboard_count,
+            released_bytes: candidates.estimated_bytes,
+            cutoff: candidates.cutoff,
+        })
+    }
+
+    pub fn cleanup_storage_orphans(&self) -> Result<OrphanCleanupResult, String> {
+        let _maintenance = self.maintenance.lock().unwrap();
+        let app_data_dir = self
+            .assets_dir
+            .parent()
+            .ok_or_else(|| "应用数据目录无效".to_string())?;
+        let before = directory_size(app_data_dir);
+        let referenced = self.referenced_files()?;
+        let mut removed_files = 0;
+        // Runtime cleanup only touches stable history-owned files. Pins, frozen frames,
+        // editor snapshots and OCR input files may still be used by open windows.
+        for directory in [
+            app_data_dir.join("captures"),
+            self.assets_dir.join("clipboard"),
+            self.assets_dir.join("annotations"),
+            self.assets_dir.join("previews"),
+        ] {
+            removed_files += remove_orphaned_files(&directory, &referenced);
+        }
+        self.checkpoint_database()?;
+        let after = directory_size(app_data_dir);
+        Ok(OrphanCleanupResult {
+            removed_files,
+            released_bytes: before.saturating_sub(after),
+        })
+    }
+
+    fn collect_cleanup_candidates(
+        &self,
+        days: u32,
+        preserve_favorites: bool,
+        preserve_pinned: bool,
+        kind: Option<&str>,
+    ) -> Result<CleanupCandidates, String> {
+        if !(1..=3650).contains(&days) {
+            return Err("保留天数必须在 1 到 3650 天之间".to_string());
+        }
+        if kind.is_some_and(|value| !matches!(value, "capture" | "clipboard")) {
+            return Err("历史清理类型仅支持 capture 或 clipboard".to_string());
+        }
+        let cutoff = (Utc::now() - ChronoDuration::days(days as i64)).to_rfc3339();
+        let connection = self.read_connection.lock().unwrap();
+        let mut activity_statement = connection
+            .prepare(
+                "SELECT id, kind
+                 FROM activities
+                 WHERE datetime(created_at) < datetime(?1)
+                   AND (?2 = 0 OR favorite = 0)
+                   AND (?3 = 0 OR pinned = 0)
+                   AND (?4 IS NULL OR kind = ?4)",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = activity_statement
+            .query_map(
+                params![
+                    &cutoff,
+                    preserve_favorites as i64,
+                    preserve_pinned as i64,
+                    kind
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .map_err(|error| error.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| error.to_string())?;
+        let mut capture_statement = connection
+            .prepare(
+                "SELECT path, annotated_path, preview_path, editor_base_path
+                 FROM capture_details
+                 WHERE activity_id = ?1",
+            )
+            .map_err(|error| error.to_string())?;
+        let mut clipboard_statement = connection
+            .prepare(
+                "SELECT path, preview_path
+                 FROM clipboard_details
+                 WHERE activity_id = ?1",
+            )
+            .map_err(|error| error.to_string())?;
+        let mut ids = Vec::with_capacity(rows.len());
+        let mut files = HashSet::new();
+        let mut capture_count = 0;
+        let mut clipboard_count = 0;
+        for (id, kind) in rows {
+            ids.push(id.clone());
+            if kind == "capture" {
+                capture_count += 1;
+                let row = capture_statement
+                    .query_row(params![id], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, Option<String>>(3)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(|error| error.to_string())?;
+                if let Some((path, annotated_path, preview_path, editor_base_path)) = row {
+                    for path in [Some(path), annotated_path, preview_path, editor_base_path]
+                        .into_iter()
+                        .flatten()
+                    {
+                        files.insert(PathBuf::from(path));
+                    }
+                }
+            } else if kind == "clipboard" {
+                clipboard_count += 1;
+                let row = clipboard_statement
+                    .query_row(params![id], |row| {
+                        Ok((
+                            row.get::<_, Option<String>>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(|error| error.to_string())?;
+                if let Some((path, preview_path)) = row {
+                    for path in [path, preview_path].into_iter().flatten() {
+                        files.insert(PathBuf::from(path));
+                    }
+                }
+            }
+        }
+        let estimated_bytes = files.iter().map(|path| file_size(path)).sum();
+        Ok(CleanupCandidates {
+            ids,
+            capture_count,
+            clipboard_count,
+            estimated_bytes,
+            cutoff,
+        })
+    }
+
+    fn checkpoint_database(&self) -> Result<(), String> {
+        self.connection
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .map_err(|error| format!("压缩数据库日志失败：{error}"))
+    }
+
     fn referenced_files(&self) -> Result<HashSet<PathBuf>, String> {
         let connection = self.connection.lock().unwrap();
         let mut referenced = HashSet::new();
@@ -1419,6 +1751,37 @@ fn remove_file_if_exists(path: &Path) {
     if path.is_file() {
         let _ = fs::remove_file(path);
     }
+}
+
+fn file_size(path: &Path) -> u64 {
+    fs::symlink_metadata(path)
+        .map(|metadata| {
+            if metadata.file_type().is_file() {
+                metadata.len()
+            } else {
+                0
+            }
+        })
+        .unwrap_or(0)
+}
+
+fn directory_size(path: &Path) -> u64 {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if metadata.file_type().is_file() {
+        return metadata.len();
+    }
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| directory_size(&entry.path()))
+        .sum()
 }
 
 fn remove_orphaned_files(directory: &Path, referenced: &HashSet<PathBuf>) -> usize {
@@ -1941,6 +2304,65 @@ mod tests {
 
         assert!(referenced_path.exists());
         assert!(!orphan_path.exists());
+    }
+
+    #[test]
+    fn runtime_orphan_cleanup_preserves_active_pin_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let captures_dir = dir.path().join("captures");
+        let pins_dir = dir.path().join("pins");
+        fs::create_dir_all(&captures_dir).unwrap();
+        fs::create_dir_all(&pins_dir).unwrap();
+        let orphan_capture = create_test_png_named(&captures_dir, "orphan.png");
+        let active_pin = create_test_png_named(&pins_dir, "active-pin.png");
+
+        let result = db.cleanup_storage_orphans().unwrap();
+
+        assert!(result.removed_files >= 1);
+        assert!(!Path::new(&orphan_capture).exists());
+        assert!(Path::new(&active_pin).exists());
+    }
+
+    #[test]
+    fn cleans_old_history_but_preserves_favorites_and_pinned_items() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let old_date = (Utc::now() - ChronoDuration::days(120)).to_rfc3339();
+        let new_date = Utc::now().to_rfc3339();
+        let plain_path = create_test_png_named(dir.path(), "old-plain.png");
+        let favorite_path = create_test_png_named(dir.path(), "old-favorite.png");
+        let pinned_path = create_test_png_named(dir.path(), "old-pinned.png");
+        let recent_path = create_test_png_named(dir.path(), "recent.png");
+        insert_test_capture(&db, "old-plain", &plain_path, &old_date);
+        insert_test_capture(&db, "old-favorite", &favorite_path, &old_date);
+        insert_test_capture(&db, "old-pinned", &pinned_path, &old_date);
+        insert_test_capture(&db, "recent", &recent_path, &new_date);
+        db.toggle_favorite("old-favorite").unwrap();
+        db.toggle_pinned("old-pinned").unwrap();
+
+        let preview = db
+            .preview_history_cleanup_kind(90, true, true, Some("capture"))
+            .unwrap();
+        assert_eq!(preview.activity_count, 1);
+        assert_eq!(preview.capture_count, 1);
+
+        let result = db
+            .cleanup_history_before_kind(90, true, true, Some("capture"))
+            .unwrap();
+        assert_eq!(result.deleted_activities, 1);
+        assert_eq!(result.deleted_captures, 1);
+        assert!(!Path::new(&plain_path).exists());
+        assert!(Path::new(&favorite_path).exists());
+        assert!(Path::new(&pinned_path).exists());
+        assert!(Path::new(&recent_path).exists());
+        assert!(db.get_activity("old-favorite").is_ok());
+        assert!(db.get_activity("old-pinned").is_ok());
+        assert!(db.get_activity("recent").is_ok());
+        assert!(db.get_activity("old-plain").is_err());
+        assert!(db
+            .preview_history_cleanup_kind(90, true, true, Some("unknown"))
+            .is_err());
     }
 
     #[test]

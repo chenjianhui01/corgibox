@@ -200,7 +200,7 @@ html.capture-overlay-v2-root #root {
   position: absolute;
   z-index: 4;
   overflow: hidden;
-  background: #111;
+  background: transparent;
 }
 
 .capture-overlay-v2-editor-canvas canvas {
@@ -208,7 +208,16 @@ html.capture-overlay-v2-root #root {
   width: 100%;
   height: 100%;
   border: 0;
+  opacity: 0;
   box-shadow: none;
+}
+
+.capture-overlay-v2-editor-canvas.is-ready {
+  background: #111;
+}
+
+.capture-overlay-v2-editor-canvas.is-ready canvas {
+  opacity: 1;
 }
 
 .capture-overlay-v2-toolbar {
@@ -1628,6 +1637,276 @@ select:focus-visible {
   color: var(--success);
 }
 
+.storage-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.settings-status {
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 34%, var(--border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
+  color: var(--success);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.settings-status.is-error {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+}
+
+.storage-status {
+  margin-top: 10px;
+}
+
+.storage-summary {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.72fr) minmax(0, 2fr);
+  gap: 10px;
+}
+
+.storage-total,
+.storage-breakdown,
+.storage-cleanup-card,
+.storage-maintenance-actions {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+
+.storage-total {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  padding: 16px;
+}
+
+.storage-total span,
+.storage-total small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.storage-total strong {
+  font-family: "SFMono-Regular", "SF Mono", monospace;
+  font-size: 25px;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-breakdown {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow: hidden;
+}
+
+.storage-breakdown-item {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.storage-breakdown-item:nth-child(4n) {
+  border-right: 0;
+}
+
+.storage-breakdown-item:nth-last-child(-n + 4) {
+  border-bottom: 0;
+}
+
+.storage-breakdown-item span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.storage-breakdown-item strong {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-controls {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.storage-warning {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+  padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, var(--background));
+  color: var(--danger);
+}
+
+.storage-warning strong {
+  font-size: 11px;
+}
+
+.storage-warning span {
+  color: color-mix(in srgb, var(--danger) 76%, var(--muted));
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.storage-cleanup-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px 15px;
+}
+
+.storage-cleanup-card > div:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.storage-cleanup-card strong {
+  font-size: 12px;
+}
+
+.storage-last-maintenance {
+  display: grid;
+  gap: 3px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+}
+
+.storage-last-maintenance span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.storage-last-maintenance.is-error {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--border));
+}
+
+.storage-last-maintenance.is-error strong,
+.storage-last-maintenance.is-error span {
+  color: var(--danger);
+}
+
+.storage-cleanup-card span,
+.storage-checkbox {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.storage-cleanup-options {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.storage-cleanup-options > label:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.storage-cleanup-options .settings-select {
+  min-width: 105px;
+}
+
+.storage-cleanup-options .settings-select select {
+  min-height: 32px;
+  padding: 5px 30px 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+}
+
+.storage-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.storage-checkbox input {
+  accent-color: var(--accent);
+}
+
+.storage-action-button {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.storage-action-button.danger {
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+  background: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  color: var(--danger);
+}
+
+.storage-action-button:disabled {
+  cursor: default;
+  opacity: 0.58;
+}
+
+.storage-maintenance-actions {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+  .storage-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .storage-breakdown {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .storage-breakdown-item:nth-child(4n) {
+    border-right: 1px solid var(--border);
+  }
+
+  .storage-breakdown-item:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .storage-breakdown-item:nth-last-child(-n + 4) {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .storage-breakdown-item:nth-last-child(-n + 2) {
+    border-bottom: 0;
+  }
+}
+
 .translation-settings-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(180px, 0.8fr);
@@ -2175,6 +2454,10 @@ html.editor-window body {
   cursor: grabbing;
 }
 
+.annotation-canvas-stage canvas.select-cursor {
+  cursor: pointer;
+}
+
 .editor-stage canvas.editor-canvas-loading {
   opacity: 0;
   pointer-events: none;
@@ -2543,7 +2826,7 @@ html.editor-window body {
   padding: 5px 10px;
 }
 
-@media (max-width: 719px) {
+@media (max-width: 879px) {
   .editor-bottom-bar {
     flex-wrap: wrap;
     align-content: center;

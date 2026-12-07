@@ -11,11 +11,16 @@ import type {
   CaptureImage,
   CaptureRecord,
   ClipboardPreview,
+  HistoryMaintenanceStatus,
+  HistoryCleanupPreview,
+  HistoryCleanupResult,
   LogEntry,
   LogLevel,
   OcrOptions,
   OcrResultPayload,
   OcrTranslationPayload,
+  OrphanCleanupResult,
+  StorageSummary,
   TranslationDirection,
   TranslationModelConfig,
   TranslationStyle,
@@ -25,6 +30,10 @@ import type {
 export const defaultAppSettings: AppSettings = {
   clipboardIntervalMs: 1000,
   clipboardPaused: false,
+  historyAutoCleanupDays: 0,
+  historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
+  historyPreserveFavorites: true,
+  historyPreservePinned: true,
   shortcuts: {
     regionCapture: "F1",
     regionCaptureAlt: "Control+Alt+A",
@@ -85,6 +94,74 @@ export async function updateAppSettings(
     return settings;
   }
   return invoke<AppSettings>("update_app_settings", { settings });
+}
+
+export async function getAutostartEnabled(): Promise<boolean> {
+  if (!isTauri()) {
+    return false;
+  }
+  return invoke<boolean>("get_autostart_enabled");
+}
+
+export async function setAutostartEnabled(enabled: boolean): Promise<boolean> {
+  if (!isTauri()) {
+    return enabled;
+  }
+  return invoke<boolean>("set_autostart_enabled", { enabled });
+}
+
+export async function getHistoryMaintenanceStatus(): Promise<HistoryMaintenanceStatus> {
+  if (!isTauri()) {
+    return {
+      lastRunAt: null,
+      success: null,
+      deletedActivities: 0,
+      releasedBytes: 0,
+      cutoff: null,
+      message: null,
+    };
+  }
+  return invoke<HistoryMaintenanceStatus>("get_history_maintenance_status");
+}
+
+export async function getStorageSummary(): Promise<StorageSummary> {
+  return invoke<StorageSummary>("get_storage_summary");
+}
+
+export async function previewHistoryCleanup(
+  days: number,
+  preserveFavorites: boolean,
+  preservePinned: boolean,
+  kind: "capture" | "clipboard" | null = null,
+): Promise<HistoryCleanupPreview> {
+  return invoke<HistoryCleanupPreview>("preview_history_cleanup", {
+    days,
+    preserveFavorites,
+    preservePinned,
+    kind,
+  });
+}
+
+export async function cleanupHistoryBefore(
+  days: number,
+  preserveFavorites: boolean,
+  preservePinned: boolean,
+  kind: "capture" | "clipboard" | null = null,
+): Promise<HistoryCleanupResult> {
+  return invoke<HistoryCleanupResult>("cleanup_history_before", {
+    days,
+    preserveFavorites,
+    preservePinned,
+    kind,
+  });
+}
+
+export async function cleanupStorageOrphans(): Promise<OrphanCleanupResult> {
+  return invoke<OrphanCleanupResult>("cleanup_storage_orphans");
+}
+
+export async function openDataFolder(): Promise<void> {
+  await invoke("open_data_folder");
 }
 
 export async function startUnifiedCapture(

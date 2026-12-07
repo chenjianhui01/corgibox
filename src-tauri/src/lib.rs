@@ -17,8 +17,40 @@ mod windows;
 use logging::LogStore;
 use storage::Database;
 use tauri::Manager;
+
+const AUTOSTART_ARGUMENT: &str = "--autostart";
+
+fn launched_for_autostart(args: &[String]) -> bool {
+    args.iter().any(|argument| argument == AUTOSTART_ARGUMENT)
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            let store = app.try_state::<LogStore>();
+            if launched_for_autostart(&args) {
+                if let Some(store) = store {
+                    let _ = store.append(
+                        logging::LogLevel::Info,
+                        "app",
+                        "secondary autostart launch ignored while CorgiBox is running",
+                    );
+                }
+                return;
+            }
+            if let Some(store) = store {
+                let _ = store.append(
+                    logging::LogLevel::Info,
+                    "app",
+                    "secondary launch requested; showing existing main window",
+                );
+            }
+            let _ = windows::show_application_window(app, "main");
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARGUMENT]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .on_window_event(|window, event| {
@@ -34,6 +66,8 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            let launch_args = std::env::args().collect::<Vec<_>>();
+            let autostart_launch = launched_for_autostart(&launch_args);
             #[cfg(target_os = "macos")]
             app.handle()
                 .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
@@ -42,7 +76,8 @@ pub fn run() {
             let store = LogStore::new(data_dir.join("logs"));
             let database = Database::open(data_dir.clone())
                 .map_err(|error| format!("database initialization failed: {error}"))?;
-            let settings = settings::SettingsStore::load(data_dir);
+            let settings = settings::SettingsStore::load(data_dir.clone());
+            let history_maintenance = settings::HistoryMaintenanceStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
             unified_capture_overlay::cleanup_stale_previews(app.handle());
             let current_settings = settings.snapshot();
@@ -63,6 +98,18 @@ pub fn run() {
                     );
                 }
             }
+            settings::schedule_automatic_cleanup(
+                database.clone(),
+                current_settings.clone(),
+                store.clone(),
+                history_maintenance.clone(),
+            );
+            settings::start_automatic_cleanup_scheduler(
+                settings.clone(),
+                database.clone(),
+                store.clone(),
+                history_maintenance.clone(),
+            );
             let maintenance_database = database.clone();
             let maintenance_store = store.clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -110,9 +157,27 @@ pub fn run() {
             app.manage(native_selection::NativeSelectionState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayState::default());
             app.manage(settings);
+            app.manage(history_maintenance);
             app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
+            if autostart_launch {
+                if let Some(store) = app.try_state::<LogStore>() {
+                    let _ = store.append(
+                        logging::LogLevel::Info,
+                        "app",
+                        "autostart launch: main window kept hidden",
+                    );
+                }
+            } else if let Err(error) = windows::show_application_window(app.handle(), "main") {
+                if let Some(store) = app.try_state::<LogStore>() {
+                    let _ = store.append(
+                        logging::LogLevel::Warn,
+                        "app",
+                        &format!("failed to show main window on normal launch: {error}"),
+                    );
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -127,6 +192,11 @@ pub fn run() {
             commands::toggle_activity_pinned,
             commands::delete_activity,
             commands::delete_activities,
+            commands::get_storage_summary,
+            commands::preview_history_cleanup,
+            commands::cleanup_history_before,
+            commands::cleanup_storage_orphans,
+            commands::open_data_folder,
             commands::copy_activity,
             commands::get_clipboard_preview,
             commands::get_capture_image,
@@ -166,6 +236,9 @@ pub fn run() {
             translation::translation_copy_text,
             settings::get_app_settings,
             settings::update_app_settings,
+            settings::get_history_maintenance_status,
+            settings::get_autostart_enabled,
+            settings::set_autostart_enabled,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build CorgiBox")
@@ -180,4 +253,24 @@ pub fn run() {
                 unified_capture_overlay::cleanup_on_exit(app_handle);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{launched_for_autostart, AUTOSTART_ARGUMENT};
+
+    #[test]
+    fn detects_silent_autostart_argument() {
+        assert!(launched_for_autostart(&[
+            "/Applications/CorgiBox.app/Contents/MacOS/corgibox".to_string(),
+            AUTOSTART_ARGUMENT.to_string(),
+        ]));
+    }
+
+    #[test]
+    fn normal_launch_shows_main_window() {
+        assert!(!launched_for_autostart(&[
+            "/Applications/CorgiBox.app/Contents/MacOS/corgibox".to_string(),
+        ]));
+    }
 }

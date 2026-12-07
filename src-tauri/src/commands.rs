@@ -2,6 +2,7 @@ use crate::capture;
 use crate::logging::{LogEntry, LogLevel, LogStore};
 use crate::storage::{
     ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, ClipboardPreview, Database,
+    HistoryCleanupPreview, HistoryCleanupResult, OrphanCleanupResult, StorageSummary,
 };
 use arboard::Clipboard;
 use serde::Serialize;
@@ -132,6 +133,83 @@ pub fn delete_activity(database: State<'_, Database>, id: String) -> Result<(), 
 #[tauri::command]
 pub fn delete_activities(database: State<'_, Database>, ids: Vec<String>) -> Result<usize, String> {
     database.delete_activities(&ids)
+}
+
+#[tauri::command]
+pub async fn get_storage_summary(database: State<'_, Database>) -> Result<StorageSummary, String> {
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || database.storage_summary())
+        .await
+        .map_err(|error| format!("存储统计任务异常：{error}"))?
+}
+
+#[tauri::command]
+pub async fn preview_history_cleanup(
+    database: State<'_, Database>,
+    days: u32,
+    preserve_favorites: bool,
+    preserve_pinned: bool,
+    kind: Option<String>,
+) -> Result<HistoryCleanupPreview, String> {
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        database.preview_history_cleanup_kind(
+            days,
+            preserve_favorites,
+            preserve_pinned,
+            kind.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("历史清理预览任务异常：{error}"))?
+}
+
+#[tauri::command]
+pub async fn cleanup_history_before(
+    database: State<'_, Database>,
+    days: u32,
+    preserve_favorites: bool,
+    preserve_pinned: bool,
+    kind: Option<String>,
+) -> Result<HistoryCleanupResult, String> {
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        database.cleanup_history_before_kind(
+            days,
+            preserve_favorites,
+            preserve_pinned,
+            kind.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("历史清理任务异常：{error}"))?
+}
+
+#[tauri::command]
+pub async fn cleanup_storage_orphans(
+    database: State<'_, Database>,
+) -> Result<OrphanCleanupResult, String> {
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || database.cleanup_storage_orphans())
+        .await
+        .map_err(|error| format!("孤儿文件清理任务异常：{error}"))?
+}
+
+#[tauri::command]
+pub fn open_data_folder(app: AppHandle) -> Result<(), String> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open").arg(&directory).spawn();
+    #[cfg(target_os = "windows")]
+    let result = Command::new("explorer").arg(&directory).spawn();
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    let result = Command::new("xdg-open").arg(&directory).spawn();
+    result
+        .map(|_| ())
+        .map_err(|error| format!("无法打开数据目录：{error}"))
 }
 
 #[tauri::command]

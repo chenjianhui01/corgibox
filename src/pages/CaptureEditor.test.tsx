@@ -286,6 +286,7 @@ describe("截图编辑器窗口拖动", () => {
   it("粗细滑块两端显示细线和粗线图标", () => {
     render(<CaptureEditor />);
 
+    fireEvent.click(screen.getByRole("button", { name: "矩形" }));
     expect(document.querySelector('[data-line-weight="thin"]')).toBeInTheDocument();
     expect(document.querySelector('[data-line-weight="thick"]')).toBeInTheDocument();
     expect(
@@ -298,6 +299,7 @@ describe("截图编辑器窗口拖动", () => {
   it("新截图标注默认使用红色", () => {
     render(<CaptureEditor />);
 
+    fireEvent.click(screen.getByRole("button", { name: "矩形" }));
     expect(screen.getByLabelText("颜色")).toHaveValue("#ff3b30");
   });
 
@@ -351,6 +353,53 @@ describe("截图编辑器窗口拖动", () => {
     await waitFor(() => expect(redo).toBeEnabled());
     fireEvent.click(redo);
     await waitFor(() => expect(undo).toBeEnabled());
+  });
+
+  it("选择已有标注后可以点击删除", async () => {
+    editorApi.getCaptureAnnotations.mockResolvedValue([
+      {
+        tool: "rect",
+        color: "#e8833a",
+        lineWidth: 4,
+        points: [
+          { x: 20, y: 20 },
+          { x: 200, y: 160 },
+        ],
+      },
+    ]);
+    await renderLoadedEditor();
+    const deleteButton = screen.getByRole("button", {
+      name: "删除选中标注",
+    });
+    expect(deleteButton).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "选择标注" }));
+    const canvas = document.querySelector(
+      ".editor-stage canvas",
+    ) as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(canvas, {
+      button: 0,
+      pointerId: 1,
+      clientX: 100,
+      clientY: 80,
+    });
+    fireEvent.pointerUp(canvas, { pointerId: 1 });
+
+    await waitFor(() => expect(deleteButton).toBeEnabled());
+    fireEvent.click(deleteButton);
+    await waitFor(() => expect(deleteButton).toBeDisabled());
+    expect(screen.getByRole("button", { name: "撤销" })).toBeEnabled();
   });
 
   it("新截图载入时恢复移动截图工具", async () => {
