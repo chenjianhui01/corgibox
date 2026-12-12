@@ -25,9 +25,31 @@ pub async fn finalize_capture_record(
     database: Database,
     record: CaptureRecord,
 ) -> Result<CaptureRecord, String> {
-    tauri::async_runtime::spawn_blocking(move || finalize_capture(&app, &store, &database, record))
-        .await
-        .map_err(|error| format!("截图后处理任务异常：{error}"))?
+    finalize_capture_record_inner(app, store, database, record, None).await
+}
+
+pub async fn finalize_capture_record_with_image(
+    app: AppHandle,
+    store: LogStore,
+    database: Database,
+    record: CaptureRecord,
+    image: image::DynamicImage,
+) -> Result<CaptureRecord, String> {
+    finalize_capture_record_inner(app, store, database, record, Some(image)).await
+}
+
+async fn finalize_capture_record_inner(
+    app: AppHandle,
+    store: LogStore,
+    database: Database,
+    record: CaptureRecord,
+    image: Option<image::DynamicImage>,
+) -> Result<CaptureRecord, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        finalize_capture(&app, &store, &database, record, image)
+    })
+    .await
+    .map_err(|error| format!("截图后处理任务异常：{error}"))?
 }
 
 fn finalize_capture(
@@ -35,25 +57,23 @@ fn finalize_capture(
     store: &LogStore,
     database: &Database,
     mut record: CaptureRecord,
+    image: Option<image::DynamicImage>,
 ) -> Result<CaptureRecord, String> {
     let finalize_started = Instant::now();
     let image_started = Instant::now();
-    let image = image::open(&record.path).map_err(|error| format!("无法读取截图：{error}"))?;
+    let image = match image {
+        Some(image) => image,
+        None => image::open(&record.path).map_err(|error| format!("无法读取截图：{error}"))?,
+    };
     let image_ms = image_started.elapsed().as_millis();
 
     let clipboard_started = Instant::now();
-    let (copied_to_clipboard, clipboard_hash) = copy_image_to_clipboard(&image, store);
+    let copied_to_clipboard = copy_capture_image_to_clipboard(app, store, &image);
     let clipboard_ms = clipboard_started.elapsed().as_millis();
     record.copied_to_clipboard = Some(copied_to_clipboard);
     database
         .set_capture_copied_to_clipboard(&record.id, copied_to_clipboard)
         .map_err(|error| format!("更新截图状态失败：{error}"))?;
-    if let Some(hash) = clipboard_hash {
-        if let Some(state) = app.try_state::<ClipboardMonitorState>() {
-            state.suppress_hash(hash);
-        }
-    }
-
     let preview_started = Instant::now();
     database.save_capture_preview(&record.id, &image)?;
     record.preview_data_url.clear();
@@ -71,6 +91,20 @@ fn finalize_capture(
         ),
     );
     Ok(record)
+}
+
+pub fn copy_capture_image_to_clipboard(
+    app: &AppHandle,
+    store: &LogStore,
+    image: &image::DynamicImage,
+) -> bool {
+    let (copied, hash) = copy_image_to_clipboard(image, store);
+    if let Some(hash) = hash {
+        if let Some(state) = app.try_state::<ClipboardMonitorState>() {
+            state.suppress_hash(hash);
+        }
+    }
+    copied
 }
 
 #[cfg(target_os = "macos")]

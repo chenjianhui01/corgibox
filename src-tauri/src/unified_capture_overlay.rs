@@ -3,10 +3,10 @@ use image::GenericImageView;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Sender};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc::{self, Sender as StdSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::ipc::{InvokeBody, Request};
@@ -151,7 +151,86 @@ struct AppKitFrame {
 pub struct UnifiedCaptureOverlayState(Arc<Mutex<Option<UnifiedCaptureOverlaySession>>>);
 
 #[derive(Default)]
-pub struct UnifiedCaptureOverlayPaintState(Arc<Mutex<Option<(String, Sender<u32>)>>>);
+pub struct UnifiedCaptureOverlayPaintState(Arc<Mutex<Option<(String, StdSender<u32>)>>>);
+
+struct ResidentFreezeHelper {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl ResidentFreezeHelper {
+    fn spawn(helper: &Path) -> Result<Self, String> {
+        let mut child = Command::new(helper)
+            .arg("--resident-freeze")
+            .env("CORGIBOX_PARENT_PID", std::process::id().to_string())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("无法启动常驻冻结抓帧：{error}"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "常驻冻结抓帧没有标准输入".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "常驻冻结抓帧没有标准输出".to_string())?;
+        Ok(Self {
+            child,
+            stdin,
+            stdout: BufReader::new(stdout),
+        })
+    }
+
+    fn request(
+        &mut self,
+        request: &str,
+        sender: &tauri::async_runtime::Sender<Result<FreezeHelperResponse, String>>,
+    ) -> Result<(), String> {
+        writeln!(self.stdin, "{request}")
+            .and_then(|_| self.stdin.flush())
+            .map_err(|error| format!("发送冻结抓帧请求失败：{error}"))?;
+        let first = self.read_response()?;
+        let first_ready = first.ready;
+        sender
+            .blocking_send(Ok(first))
+            .map_err(|_| "冻结抓帧接收端已关闭".to_string())?;
+        if !first_ready {
+            match self.read_response() {
+                Ok(response) => {
+                    let _ = sender.blocking_send(Ok(response));
+                }
+                Err(error) => {
+                    let _ = sender.blocking_send(Err(error));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read_response(&mut self) -> Result<FreezeHelperResponse, String> {
+        let mut line = String::new();
+        self.stdout
+            .read_line(&mut line)
+            .map_err(|error| format!("读取冻结抓帧响应失败：{error}"))?;
+        if line.trim().is_empty() {
+            return Err("常驻冻结抓帧进程已退出".to_string());
+        }
+        serde_json::from_str(line.trim()).map_err(|error| format!("冻结抓帧响应无效：{error}"))
+    }
+}
+
+impl Drop for ResidentFreezeHelper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[derive(Default)]
+pub struct ResidentFreezeHelperState(Arc<Mutex<Option<ResidentFreezeHelper>>>);
 
 impl UnifiedCaptureOverlayPaintState {
     fn register(&self, id: &str) -> mpsc::Receiver<u32> {
@@ -199,6 +278,11 @@ struct PixelCrop {
     height: u32,
 }
 
+struct PreparedCapture {
+    record: CaptureRecord,
+    image: image::DynamicImage,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FreezeHelperDisplay {
@@ -243,63 +327,50 @@ struct OverlayFrameReadyEvent {
 }
 
 fn start_freeze_helper(
+    app: AppHandle,
     helper: PathBuf,
     request: String,
 ) -> tauri::async_runtime::Receiver<Result<FreezeHelperResponse, String>> {
     let (sender, receiver) = tauri::async_runtime::channel(4);
     tauri::async_runtime::spawn_blocking(move || {
-        let result = (|| -> Result<(), String> {
-            let mut child = Command::new(helper)
-                .arg("--freeze-preview")
-                .arg(request)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|error| format!("无法启动冻结抓帧：{error}"))?;
-            let stdout = child
-                .stdout
-                .take()
-                .ok_or_else(|| "冻结抓帧 helper 没有标准输出".to_string())?;
-            let stderr = child.stderr.take();
-            let mut ready_received = false;
-            for line in BufReader::new(stdout).lines() {
-                let line = line.map_err(|error| format!("读取冻结抓帧响应失败：{error}"))?;
-                if line.trim().is_empty() {
-                    continue;
-                }
-                let response = serde_json::from_str::<FreezeHelperResponse>(&line)
-                    .map_err(|error| format!("冻结抓帧响应无效：{error}"))?;
-                let is_ready = response.ready;
-                if sender.blocking_send(Ok(response)).is_err() {
-                    let _ = child.kill();
-                    return Ok(());
-                }
-                if is_ready {
-                    ready_received = true;
-                    break;
+        let state = app.state::<ResidentFreezeHelperState>();
+        let mut guard = state
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let reused = guard.is_some();
+        if let Some(store) = app.try_state::<LogStore>() {
+            let _ = store.append(
+                LogLevel::Info,
+                "capture",
+                &format!("overlay-v2 freeze helper reused={reused}"),
+            );
+        }
+        if guard.is_none() {
+            match ResidentFreezeHelper::spawn(&helper) {
+                Ok(helper) => *guard = Some(helper),
+                Err(error) => {
+                    let _ = sender.blocking_send(Err(error));
+                    return;
                 }
             }
+        }
+        let first_result = guard
+            .as_mut()
+            .expect("resident freeze helper initialized")
+            .request(&request, &sender);
+        if first_result.is_ok() {
+            return;
+        }
 
-            let status = child
-                .wait()
-                .map_err(|error| format!("等待冻结抓帧 helper 失败：{error}"))?;
-            let stderr_text = stderr
-                .map(|mut stderr| {
-                    let mut output = String::new();
-                    let _ = stderr.read_to_string(&mut output);
-                    output
-                })
-                .unwrap_or_default();
-            if !status.success() {
-                return Err(format!("冻结抓帧 helper 退出异常：{}", stderr_text.trim()));
-            }
-            if !ready_received {
-                return Err("冻结抓帧 helper 未返回完成状态".to_string());
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            let _ = sender.blocking_send(Err(error));
+        *guard = None;
+        let retry = ResidentFreezeHelper::spawn(&helper).and_then(|mut helper| {
+            let result = helper.request(&request, &sender);
+            *guard = Some(helper);
+            result
+        });
+        if let Err(error) = retry {
+            let _ = sender.blocking_send(Err(format!("常驻冻结抓帧失败：{error}")));
         }
     });
     receiver
@@ -404,7 +475,7 @@ async fn show_overlay(
     })
     .to_string();
     let helper_started = Instant::now();
-    let mut receiver = start_freeze_helper(helper, request);
+    let mut receiver = start_freeze_helper(app.clone(), helper, request);
     let response = receiver
         .recv()
         .await
@@ -462,7 +533,7 @@ async fn show_overlay(
             ),
         );
     }
-    close_all_overlay_windows(&app);
+    hide_all_overlay_windows(&app);
     set_session(
         &app,
         id.clone(),
@@ -473,6 +544,7 @@ async fn show_overlay(
     );
 
     let mut windows = Vec::with_capacity(displays.len());
+    let mut reused_windows = 0;
     for display in &displays {
         let label = overlay_window_label(display.payload.display_id);
         let url = format!(
@@ -480,22 +552,41 @@ async fn show_overlay(
             display.payload.display_id,
             intent.query_value()
         );
-        let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
-            .title(format!(
-                "CorgiBox Capture Overlay V2 Display {}",
-                display.payload.display_id
-            ))
-            .inner_size(
-                display.payload.logical_width,
-                display.payload.logical_height,
-            )
-            .decorations(false)
-            .transparent(true)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .visible(false)
-            .build()
-            .map_err(|error| error.to_string())?;
+        let title = format!(
+            "CorgiBox Capture Overlay V2 Display {}",
+            display.payload.display_id
+        );
+        let window = if let Some(window) = app.get_webview_window(&label) {
+            reused_windows += 1;
+            let mut next_url = window.url().map_err(|error| error.to_string())?;
+            next_url.set_path("/index.html");
+            next_url.set_query(Some(&format!(
+                "window=capture-overlay-v2&displayId={}&intent={}",
+                display.payload.display_id,
+                intent.query_value()
+            )));
+            window
+                .navigate(next_url)
+                .map_err(|error| error.to_string())?;
+            window
+                .set_title(&title)
+                .map_err(|error| error.to_string())?;
+            window
+        } else {
+            WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
+                .title(title)
+                .inner_size(
+                    display.payload.logical_width,
+                    display.payload.logical_height,
+                )
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .visible(false)
+                .build()
+                .map_err(|error| error.to_string())?
+        };
         #[cfg(target_os = "macos")]
         configure_macos_window(&app, &window, display.appkit_frame)?;
         #[cfg(not(target_os = "macos"))]
@@ -542,9 +633,10 @@ async fn show_overlay(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 shown backend_ms={} displays={} painted={} paint_wait_ms={} preferred={}",
+                "overlay-v2 shown backend_ms={} displays={} reused_windows={} painted={} paint_wait_ms={} preferred={}",
                 started_at.elapsed().as_millis(),
                 windows.len(),
+                reused_windows,
                 painted.len(),
                 paint_wait_started.elapsed().as_millis(),
                 focus_display_id.unwrap_or_default(),
@@ -807,24 +899,91 @@ async fn complete_selection_inner(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
-    let database = app.state::<Database>().inner().clone();
-    let record = tauri::async_runtime::spawn_blocking(move || {
-        create_selection_capture(
-            &data_dir,
-            &payload,
-            &mode,
-            &selection,
-            &source_app,
-            &database,
-        )
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        create_selection_capture(&data_dir, &payload, &mode, &selection)
     })
     .await
     .map_err(|error| format!("保存统一截图选区任务异常：{error}"))??;
+    complete_prepared_capture(app, source_app, action, prepared).await
+}
 
+async fn complete_prepared_capture(
+    app: AppHandle,
+    source_app: SourceApp,
+    action: UnifiedCaptureAction,
+    prepared: PreparedCapture,
+) -> Result<CaptureRecord, String> {
+    let PreparedCapture { mut record, image } = prepared;
     let store = app.state::<LogStore>().inner().clone();
     let database = app.state::<Database>().inner().clone();
-    let finalized =
-        capture::finalize_capture_record(app.clone(), store.clone(), database, record).await?;
+
+    if matches!(
+        action,
+        UnifiedCaptureAction::Copy | UnifiedCaptureAction::Pin
+    ) {
+        let copied = capture::copy_capture_image_to_clipboard(&app, &store, &image);
+        record.copied_to_clipboard = Some(copied);
+
+        let history_app = app.clone();
+        let history_store = store.clone();
+        let history_database = database.clone();
+        let history_record = record.clone();
+        let history_source_app = source_app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let started = Instant::now();
+            match persist_capture_history(
+                &history_database,
+                &history_record,
+                &image,
+                &history_source_app,
+            ) {
+                Ok(()) => {
+                    let _ = history_app.emit("capture-completed", &history_record);
+                    let _ = history_store.append(
+                        LogLevel::Info,
+                        "capture",
+                        &format!(
+                            "capture history persisted action={:?} capture={} duration_ms={}",
+                            action,
+                            history_record.id,
+                            started.elapsed().as_millis()
+                        ),
+                    );
+                }
+                Err(error) => {
+                    let _ = history_store.append(
+                        LogLevel::Error,
+                        "capture",
+                        &format!(
+                            "capture history persistence failed action={:?} capture={}: {error}",
+                            action, history_record.id
+                        ),
+                    );
+                }
+            }
+        });
+
+        dispatch_action(&app, action, &record)?;
+        let _ = store.append(
+            LogLevel::Info,
+            "capture",
+            &format!(
+                "overlay-v2 action applied action={:?} capture={} width={} height={} history=deferred",
+                action, record.id, record.width, record.height
+            ),
+        );
+        return Ok(record);
+    }
+
+    insert_capture_history(&database, &record, &source_app)?;
+    let finalized = capture::finalize_capture_record_with_image(
+        app.clone(),
+        store.clone(),
+        database,
+        record,
+        image,
+    )
+    .await?;
     dispatch_action(&app, action, &finalized)?;
     let _ = app.emit("capture-completed", &finalized);
     let _ = store.append(
@@ -836,6 +995,38 @@ async fn complete_selection_inner(
         ),
     );
     Ok(finalized)
+}
+
+fn insert_capture_history(
+    database: &Database,
+    record: &CaptureRecord,
+    source_app: &SourceApp,
+) -> Result<(), String> {
+    database
+        .insert_capture(NewCapture {
+            id: record.id.clone(),
+            path: record.path.clone(),
+            mode: record.mode.clone(),
+            width: record.width,
+            height: record.height,
+            copied_to_clipboard: record.copied_to_clipboard.unwrap_or(false),
+            created_at: record.captured_at.clone(),
+            source_app_name: source_app.name.clone(),
+            source_app_bundle_id: source_app.bundle_id.clone(),
+            source_app_icon_path: source_app.icon_path.clone(),
+        })
+        .map(|_| ())
+}
+
+fn persist_capture_history(
+    database: &Database,
+    record: &CaptureRecord,
+    image: &image::DynamicImage,
+    source_app: &SourceApp,
+) -> Result<(), String> {
+    insert_capture_history(database, record, source_app)?;
+    database.save_capture_preview(&record.id, image)?;
+    Ok(())
 }
 
 fn dispatch_action(
@@ -1005,9 +1196,7 @@ fn create_selection_capture(
     payload: &UnifiedCaptureOverlayPayload,
     mode: &str,
     selection: &UnifiedCaptureSelection,
-    source_app: &SourceApp,
-    database: &Database,
-) -> Result<CaptureRecord, String> {
+) -> Result<PreparedCapture, String> {
     let image =
         image::open(&payload.image_path).map_err(|error| format!("无法读取冻结截图：{error}"))?;
     let crop = calculate_pixel_crop(
@@ -1026,8 +1215,8 @@ fn create_selection_capture(
     let captures_dir = data_dir.join("captures");
     fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
     let output_path = captures_dir.join(format!("Screenshot-region-{id}.png"));
-    image
-        .crop_imm(crop.x, crop.y, crop.width, crop.height)
+    let cropped = image.crop_imm(crop.x, crop.y, crop.width, crop.height);
+    cropped
         .save(&output_path)
         .map_err(|error| format!("保存选区截图失败：{error}"))?;
     let record = CaptureRecord {
@@ -1040,22 +1229,10 @@ fn create_selection_capture(
         copied_to_clipboard: None,
         preview_data_url: String::new(),
     };
-    if let Err(error) = database.insert_capture(NewCapture {
-        id: record.id.clone(),
-        path: record.path.clone(),
-        mode: record.mode.clone(),
-        width: record.width,
-        height: record.height,
-        copied_to_clipboard: false,
-        created_at: record.captured_at.clone(),
-        source_app_name: source_app.name.clone(),
-        source_app_bundle_id: source_app.bundle_id.clone(),
-        source_app_icon_path: source_app.icon_path.clone(),
-    }) {
-        let _ = fs::remove_file(&output_path);
-        return Err(format!("保存截图历史失败：{error}"));
-    }
-    Ok(record)
+    Ok(PreparedCapture {
+        record,
+        image: cropped,
+    })
 }
 
 fn calculate_pixel_crop(
@@ -1311,37 +1488,19 @@ async fn complete_annotated_capture_inner(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
-    let database = app.state::<Database>().inner().clone();
-    let record = tauri::async_runtime::spawn_blocking(move || {
-        create_annotated_capture(&data_dir, &source_app, &mode, &database, bytes)
+    let prepared = tauri::async_runtime::spawn_blocking(move || {
+        create_annotated_capture(&data_dir, &mode, bytes)
     })
     .await
     .map_err(|error| format!("保存标注截图任务异常：{error}"))??;
-
-    let store = app.state::<LogStore>().inner().clone();
-    let database = app.state::<Database>().inner().clone();
-    let finalized =
-        capture::finalize_capture_record(app.clone(), store.clone(), database, record).await?;
-    dispatch_action(&app, action, &finalized)?;
-    let _ = app.emit("capture-completed", &finalized);
-    let _ = store.append(
-        LogLevel::Info,
-        "capture",
-        &format!(
-            "overlay-v2 annotated action applied action={:?} capture={} width={} height={}",
-            action, finalized.id, finalized.width, finalized.height
-        ),
-    );
-    Ok(finalized)
+    complete_prepared_capture(app, source_app, action, prepared).await
 }
 
 fn create_annotated_capture(
     data_dir: &Path,
-    source_app: &SourceApp,
     mode: &str,
-    database: &Database,
     bytes: Vec<u8>,
-) -> Result<CaptureRecord, String> {
+) -> Result<PreparedCapture, String> {
     let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
         .map_err(|error| format!("标注截图格式无效：{error}"))?;
     let (width, height) = image.dimensions();
@@ -1368,22 +1527,7 @@ fn create_annotated_capture(
         copied_to_clipboard: None,
         preview_data_url: String::new(),
     };
-    if let Err(error) = database.insert_capture(NewCapture {
-        id: record.id.clone(),
-        path: record.path.clone(),
-        mode: record.mode.clone(),
-        width: record.width,
-        height: record.height,
-        copied_to_clipboard: false,
-        created_at: record.captured_at.clone(),
-        source_app_name: source_app.name.clone(),
-        source_app_bundle_id: source_app.bundle_id.clone(),
-        source_app_icon_path: source_app.icon_path.clone(),
-    }) {
-        let _ = fs::remove_file(&output_path);
-        return Err(format!("保存截图历史失败：{error}"));
-    }
-    Ok(record)
+    Ok(PreparedCapture { record, image })
 }
 
 #[tauri::command]
@@ -1403,9 +1547,19 @@ pub fn close_unified_capture_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 pub fn cleanup_on_exit(app: &AppHandle) {
+    shutdown_resident_freeze_helper(app);
     cleanup_overlay(app, false);
     if let Some(state) = app.try_state::<NativeSelectionState>() {
         state.finish();
+    }
+}
+
+fn shutdown_resident_freeze_helper(app: &AppHandle) {
+    if let Some(state) = app.try_state::<ResidentFreezeHelperState>() {
+        *state
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
 }
 
@@ -1523,7 +1677,6 @@ fn close_overlay_windows(app: &AppHandle, display_ids: &[u32]) {
     for display_id in display_ids {
         if let Some(window) = app.get_webview_window(&overlay_window_label(*display_id)) {
             let _ = window.hide();
-            let _ = window.close();
         }
     }
 }
@@ -1532,9 +1685,12 @@ fn close_all_overlay_windows(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if is_overlay_window_label(&label) {
             let _ = window.hide();
-            let _ = window.close();
         }
     }
+}
+
+fn hide_all_overlay_windows(app: &AppHandle) {
+    close_all_overlay_windows(app);
 }
 
 fn remove_files(directory: &Path) {
@@ -1730,17 +1886,18 @@ mod tests {
             .write_to(&mut bytes, ImageFormat::Png)
             .unwrap();
 
-        let record = create_annotated_capture(
-            directory.path(),
-            &SourceApp::default(),
-            "region",
-            &database,
-            bytes.into_inner(),
-        )
-        .unwrap();
+        let prepared =
+            create_annotated_capture(directory.path(), "region", bytes.into_inner()).unwrap();
+        let record = prepared.record;
+        persist_capture_history(&database, &record, &prepared.image, &SourceApp::default())
+            .unwrap();
 
         assert_eq!((record.width, record.height), (12, 8));
         assert!(Path::new(&record.path).is_file());
-        assert!(database.get_activity(&record.id).is_ok());
+        assert!(database
+            .get_activity(&record.id)
+            .unwrap()
+            .preview_path
+            .is_some());
     }
 }

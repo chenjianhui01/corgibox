@@ -1648,7 +1648,7 @@ final class ResidentSelectionService {
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 performOnMain {
-                    NSApplication.shared.stop(nil)
+                    exit(0)
                 }
                 return
             }
@@ -1724,6 +1724,118 @@ final class ResidentSelectionService {
     }
 }
 
+final class ResidentFreezeService {
+    private var inputBuffer = Data()
+    private let inputQueue = DispatchQueue(label: "com.chenjianhui01.corgibox.freeze-input")
+    private let activity: NSObjectProtocol
+    private var parentWatchdog: DispatchSourceTimer?
+    private var processing = false
+
+    init() {
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "CorgiBox frozen capture must remain responsive"
+        )
+        if let parentPid = ProcessInfo.processInfo.environment["CORGIBOX_PARENT_PID"]
+            .flatMap(Int32.init) {
+            let watchdog = DispatchSource.makeTimerSource(queue: inputQueue)
+            watchdog.schedule(deadline: .now() + 1, repeating: 1)
+            watchdog.setEventHandler {
+                if getppid() != parentPid {
+                    exit(0)
+                }
+            }
+            watchdog.resume()
+            parentWatchdog = watchdog
+        }
+        FileHandle.standardInput.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard let self else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                performOnMain {
+                    exit(0)
+                }
+                return
+            }
+            self.inputQueue.async {
+                self.inputBuffer.append(data)
+                self.consumeCompleteLines()
+            }
+        }
+    }
+
+    deinit {
+        FileHandle.standardInput.readabilityHandler = nil
+        parentWatchdog?.cancel()
+        ProcessInfo.processInfo.endActivity(activity)
+    }
+
+    private func consumeCompleteLines() {
+        while let newline = inputBuffer.firstIndex(of: 0x0A) {
+            let line = inputBuffer[..<newline]
+            inputBuffer.removeSubrange(...newline)
+            let payload = Data(line).filter { $0 != 0x0D }
+            guard !payload.isEmpty else { continue }
+            performOnMain { [weak self] in
+                self?.handle(payload)
+            }
+        }
+    }
+
+    private func handle(_ payload: Data) {
+        let request: FreezePreviewRequest
+        do {
+            request = try JSONDecoder().decode(FreezePreviewRequest.self, from: payload)
+        } catch {
+            emitError(id: "unknown", startedAt: ProcessInfo.processInfo.systemUptime, error: error)
+            return
+        }
+        guard !processing else {
+            emitError(
+                id: request.id,
+                startedAt: ProcessInfo.processInfo.systemUptime,
+                message: "已有冻结抓帧正在进行"
+            )
+            return
+        }
+
+        processing = true
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        Task { [weak self] in
+            do {
+                let response = try await captureFreezePreview(request, startedAt: startedAt)
+                ScreenCaptureSelectionCLI.emitFreezePreview(response)
+            } catch {
+                self?.emitError(id: request.id, startedAt: startedAt, error: error)
+            }
+            performOnMain {
+                self?.processing = false
+            }
+        }
+    }
+
+    private func emitError(id: String, startedAt: TimeInterval, error: Error) {
+        emitError(id: id, startedAt: startedAt, message: error.localizedDescription)
+    }
+
+    private func emitError(id: String, startedAt: TimeInterval, message: String) {
+        ScreenCaptureSelectionCLI.emitFreezePreview(
+            FreezePreviewResponse(
+                id: id,
+                displays: [],
+                preferredDisplayId: nil,
+                durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
+                ready: false,
+                screenDurationMs: nil,
+                captureDurationMs: nil,
+                writeDurationMs: nil,
+                error: message
+            )
+        )
+    }
+}
+
 private struct ResidentControl: Decodable {
     let command: String
     let id: String
@@ -1789,6 +1901,13 @@ struct ScreenCaptureSelectionCLI {
             } catch {
                 emitError(id: "unknown", message: error.localizedDescription)
             }
+            return
+        }
+        if CommandLine.arguments.count == 2,
+           CommandLine.arguments[1] == "--resident-freeze" {
+            let service = ResidentFreezeService()
+            application.run()
+            _ = service
             return
         }
         if CommandLine.arguments.count == 2,

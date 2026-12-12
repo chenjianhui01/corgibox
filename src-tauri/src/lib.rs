@@ -176,6 +176,7 @@ pub fn run() {
             app.manage(native_selection::NativeSelectionState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayPaintState::default());
+            app.manage(unified_capture_overlay::ResidentFreezeHelperState::default());
             app.manage(settings);
             app.manage(history_maintenance);
             app.manage(database);

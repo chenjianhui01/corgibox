@@ -5,7 +5,6 @@ import {
   Copy,
   GalleryVerticalEnd,
   Languages,
-  LoaderCircle,
   MousePointer2,
   Pencil,
   Pin,
@@ -687,7 +686,7 @@ export function CaptureOverlayV2({
             </div>
           )}
           <div
-            className={`capture-overlay-v2-toolbar${editing ? " is-editing" : ""}${activeAction ? " is-busy" : ""}`}
+            className={`capture-overlay-v2-toolbar${editing ? " is-editing" : ""}`}
             data-tooltip-placement={toolbarTop < 48 ? "bottom" : "top"}
             style={{
               left: toolbarLeft,
@@ -840,11 +839,7 @@ export function CaptureOverlayV2({
               disabled={activeAction !== null || (hasEditor && !annotationReady)}
               onClick={() => void completeSelection("copy")}
             >
-              {activeAction === "copy" ? (
-                <LoaderCircle className="capture-overlay-v2-spinner" size={16} />
-              ) : (
-                <Copy size={16} />
-              )}
+              <Copy size={16} />
             </button>
             <button
               type="button"
@@ -853,11 +848,7 @@ export function CaptureOverlayV2({
               disabled={activeAction !== null || (hasEditor && !annotationReady)}
               onClick={() => void completeSelection("pin")}
             >
-              {activeAction === "pin" ? (
-                <LoaderCircle className="capture-overlay-v2-spinner" size={16} />
-              ) : (
-                <Pin size={16} />
-              )}
+              <Pin size={16} />
             </button>
             <button
               type="button"
@@ -866,11 +857,7 @@ export function CaptureOverlayV2({
               disabled={activeAction !== null || (hasEditor && !annotationReady)}
               onClick={() => void completeSelection("save")}
             >
-              {activeAction === "save" ? (
-                <LoaderCircle className="capture-overlay-v2-spinner" size={16} />
-              ) : (
-                <Save size={16} />
-              )}
+              <Save size={16} />
             </button>
             <button
               type="button"
@@ -879,11 +866,7 @@ export function CaptureOverlayV2({
               disabled={activeAction !== null || (hasEditor && !annotationReady)}
               onClick={() => void completeSelection("ocr")}
             >
-              {activeAction === "ocr" ? (
-                <LoaderCircle className="capture-overlay-v2-spinner" size={16} />
-              ) : (
-                <ScanText size={16} />
-              )}
+              <ScanText size={16} />
             </button>
             <button
               type="button"
@@ -892,11 +875,7 @@ export function CaptureOverlayV2({
               disabled={activeAction !== null || (hasEditor && !annotationReady)}
               onClick={() => void completeSelection("long")}
             >
-              {activeAction === "long" ? (
-                <LoaderCircle className="capture-overlay-v2-spinner" size={16} />
-              ) : (
-                <GalleryVerticalEnd size={16} />
-              )}
+              <GalleryVerticalEnd size={16} />
             </button>
             <button
               type="button"
@@ -905,11 +884,7 @@ export function CaptureOverlayV2({
               disabled={activeAction !== null || (hasEditor && !annotationReady)}
               onClick={() => void completeSelection("translate")}
             >
-              {activeAction === "translate" ? (
-                <LoaderCircle className="capture-overlay-v2-spinner" size={16} />
-              ) : (
-                <Languages size={16} />
-              )}
+              <Languages size={16} />
             </button>
             <button
               type="button"
