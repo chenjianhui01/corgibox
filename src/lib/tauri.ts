@@ -156,6 +156,10 @@ export async function cleanupHistoryBefore(
   });
 }
 
+export async function repairClipboardHistory(): Promise<number> {
+  return invoke<number>("repair_clipboard_history");
+}
+
 export async function cleanupStorageOrphans(): Promise<OrphanCleanupResult> {
   return invoke<OrphanCleanupResult>("cleanup_storage_orphans");
 }
@@ -356,6 +360,8 @@ export interface EditorSession {
 }
 
 export interface UnifiedCaptureOverlayPayload {
+  intent: UnifiedCaptureIntent;
+  memoryBacked: boolean;
   id: string;
   displayId: number;
   imagePath: string;
@@ -476,11 +482,25 @@ export async function completeUnifiedAnnotatedCapture(
   });
 }
 
-export async function closeUnifiedCaptureOverlay(): Promise<void> {
+export interface OverlayImage {
+  path: string;
+  width: number;
+  height: number;
+}
+
+export async function prepareOverlayImage(
+  id: string,
+  displayId: number,
+  selection: UnifiedCaptureSelection,
+): Promise<OverlayImage> {
+  return invoke<OverlayImage>("prepare_overlay_image", { id, displayId, selection });
+}
+
+export async function closeUnifiedCaptureOverlay(id: string): Promise<void> {
   if (!isTauri()) {
     return;
   }
-  await invoke("close_unified_capture_overlay");
+  await invoke("close_unified_capture_overlay", { id });
 }
 
 export async function storeEditorSnapshot(

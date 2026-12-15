@@ -33,6 +33,14 @@ struct CaptureResponse: Encodable {
 struct FreezePreviewRequest: Decodable {
     let id: String
     let outputDir: String
+    let command: String?
+    let displayId: UInt32?
+    let crop: PixelRegion?
+    let outputPath: String?
+}
+
+struct PixelRegion: Decodable {
+    let x, y, width, height: Int
 }
 
 struct ScrollRegionRequest: Decodable {
@@ -58,6 +66,8 @@ struct FreezePreviewDisplay: Encodable {
     let appKitY: Double
     let appKitWidth: Double
     let appKitHeight: Double
+    var pixelWidth: Int?
+    var pixelHeight: Int?
 }
 
 struct FreezePreviewResponse: Encodable {
@@ -1725,6 +1735,43 @@ final class ResidentSelectionService {
 }
 
 final class ResidentFreezeService {
+    // 只保留一轮截图。所有读写都在主线程，旧会话的 release 不能影响新会话。
+    private var frozen: (id: String, displays: [DisplayCapture])?
+
+    private func handleFrameCommand(_ request: FreezePreviewRequest, startedAt: TimeInterval) throws {
+        if request.command == "release" {
+            if frozen?.id == request.id { frozen = nil }
+        } else {
+            guard request.command == "crop", frozen?.id == request.id,
+                  let image = frozen?.displays.first(where: { $0.displayId == request.displayId })?.image,
+                  let path = request.outputPath else {
+                throw CaptureFailure.image("冻结原图已失效，请重新截图")
+            }
+            try autoreleasepool {
+                let result: CGImage
+                if let rect = request.crop {
+                    guard rect.x >= 0, rect.y >= 0, rect.width > 0, rect.height > 0,
+                          rect.x <= image.width - rect.width, rect.y <= image.height - rect.height,
+                          let cropped = image.cropping(to: CGRect(
+                            x: rect.x, y: rect.y, width: rect.width, height: rect.height
+                          )) else {
+                        throw CaptureFailure.image("冻结选区无效")
+                    }
+                    result = cropped
+                } else {
+                    // 仅在裁剪回退时写出这一块屏幕的完整原图。
+                    result = image
+                }
+                try writePNG(result, to: URL(fileURLWithPath: path))
+            }
+        }
+        ScreenCaptureSelectionCLI.emitFreezePreview(FreezePreviewResponse(
+            id: request.id, displays: [], preferredDisplayId: nil,
+            durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
+            ready: true, screenDurationMs: nil, captureDurationMs: nil, writeDurationMs: nil, error: nil
+        ))
+    }
+
     private var inputBuffer = Data()
     private let inputQueue = DispatchQueue(label: "com.chenjianhui01.corgibox.freeze-input")
     private let activity: NSObjectProtocol
@@ -1800,17 +1847,27 @@ final class ResidentFreezeService {
             return
         }
 
-        processing = true
         let startedAt = ProcessInfo.processInfo.systemUptime
-        Task { [weak self] in
+        if let command = request.command, command != "retain" {
             do {
-                let response = try await captureFreezePreview(request, startedAt: startedAt)
+                try handleFrameCommand(request, startedAt: startedAt)
+            } catch {
+                emitError(id: request.id, startedAt: startedAt, error: error)
+            }
+            return
+        }
+        frozen = nil
+        processing = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.processing = false }
+            do {
+                let response = try await captureFreezePreview(request, startedAt: startedAt) { captures in
+                    self.frozen = (request.id, captures)
+                }
                 ScreenCaptureSelectionCLI.emitFreezePreview(response)
             } catch {
-                self?.emitError(id: request.id, startedAt: startedAt, error: error)
-            }
-            performOnMain {
-                self?.processing = false
+                self.emitError(id: request.id, startedAt: startedAt, error: error)
             }
         }
     }
@@ -2147,9 +2204,11 @@ func captureScrollRegion(
     }
 }
 
+@MainActor
 func captureFreezePreview(
     _ request: FreezePreviewRequest,
-    startedAt: TimeInterval
+    startedAt: TimeInterval,
+    retain: (([DisplayCapture]) -> Void)? = nil
 ) async throws -> FreezePreviewResponse {
     trace("freeze-preview start")
     let screenStartedAt = ProcessInfo.processInfo.systemUptime
@@ -2226,7 +2285,7 @@ func captureFreezePreview(
         attributes: nil
     )
     let requestId = request.id
-    let preliminaryDisplays = try captures.compactMap { capture -> FreezePreviewDisplay? in
+    let preliminaryDisplays = captures.compactMap { capture -> FreezePreviewDisplay? in
         guard let screen = screens.first(where: { screenNumber($0) == capture.displayId }) else {
             return nil
         }
@@ -2237,7 +2296,6 @@ func captureFreezePreview(
         let previewPath = outputDirectory.appendingPathComponent(
             "\(requestId)-display-\(capture.displayId)-preview.jpg"
         )
-        try writePreviewJPEG(capture.image, to: previewPath)
         return FreezePreviewDisplay(
             displayId: capture.displayId,
             imagePath: imagePath.path,
@@ -2255,6 +2313,33 @@ func captureFreezePreview(
     }
     guard preliminaryDisplays.count == captures.count else {
         throw CaptureFailure.screen("显示器元数据不完整")
+    }
+    // 屏幕几何信息在主线程获取，预览编码按显示器并行，保留首选屏顺序。
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for (capture, display) in zip(captures, preliminaryDisplays) {
+            group.addTask {
+                try autoreleasepool {
+                    try writePreviewJPEG(capture.image, to: URL(fileURLWithPath: display.previewPath))
+                }
+            }
+        }
+        try await group.waitForAll()
+    }
+    // 大型多屏配置避免长期持有过多像素，沿用原有异步 PNG 流程。
+    let frameBytes = captures.reduce(0) { $0 + $1.image.bytesPerRow * $1.image.height }
+    if request.command == "retain", let retain, frameBytes <= 256 * 1024 * 1024 {
+        retain(captures)
+        var displays = preliminaryDisplays
+        for index in captures.indices {
+            displays[index].pixelWidth = captures[index].image.width
+            displays[index].pixelHeight = captures[index].image.height
+        }
+        return FreezePreviewResponse(
+            id: request.id, displays: displays, preferredDisplayId: preferredDisplayId,
+            durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
+            ready: true, screenDurationMs: screenDurationMs, captureDurationMs: captureDurationMs,
+            writeDurationMs: 0, error: nil
+        )
     }
     ScreenCaptureSelectionCLI.emitFreezePreview(
         FreezePreviewResponse(

@@ -33,6 +33,8 @@ import {
   getUnifiedCaptureOverlay,
   getUnifiedWindowCandidates,
   markUnifiedCaptureOverlayPainted,
+  prepareOverlayImage,
+  type OverlayImage,
   startUnifiedLongCapture,
   type UnifiedCaptureAction,
   type UnifiedCaptureFrameReadyEvent,
@@ -40,14 +42,16 @@ import {
   type UnifiedCaptureOverlayPayload,
   writeDiagnosticLog,
 } from "../lib/tauri";
-import type {
-  AnnotationShape,
-  EditorTool,
-  WindowPickerWindow,
-} from "../types";
+import type { EditorTool, WindowPickerWindow } from "../types";
 
-type Point = { x: number; y: number };
-type Selection = { x: number; y: number; width: number; height: number };
+import {
+  dragSelection,
+  handles,
+  moveSelection,
+  type Drag,
+  type Point,
+  type Selection,
+} from "../lib/captureSelection";
 
 const EDITOR_TOOLS: Array<{
   id: EditorTool;
@@ -70,22 +74,11 @@ function rangeProgress(value: number, minimum: number, maximum: number) {
   return `${Math.min(100, Math.max(0, progress)).toFixed(1)}%`;
 }
 
-function pointFromEvent(
-  event: React.PointerEvent<HTMLElement>,
-): Point {
+function pointFromEvent(event: React.PointerEvent<HTMLElement>): Point {
   const rect = event.currentTarget.getBoundingClientRect();
   return {
     x: Math.min(Math.max(0, event.clientX - rect.left), rect.width),
     y: Math.min(Math.max(0, event.clientY - rect.top), rect.height),
-  };
-}
-
-function selectionFrom(start: Point, end: Point): Selection {
-  return {
-    x: Math.min(start.x, end.x),
-    y: Math.min(start.y, end.y),
-    width: Math.abs(end.x - start.x),
-    height: Math.abs(end.y - start.y),
   };
 }
 
@@ -117,24 +110,91 @@ export function CaptureOverlayV2({
   intent?: UnifiedCaptureIntent;
 } = {}) {
   const displayId = currentDisplayId(displayIdOverride);
-  const intent = currentIntent(intentOverride);
-  const startPoint = useRef<Point | null>(null);
+  const [session, setSession] = useState<UnifiedCaptureOverlayPayload | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!Number.isInteger(displayId) || displayId <= 0) return;
+    let disposed = false;
+    let received = false;
+    const subscriptions = [
+      listen<UnifiedCaptureOverlayPayload>(
+        "capture-overlay-v2-session",
+        ({ payload }) => {
+          if (disposed || payload.displayId !== displayId) return;
+          received = true;
+          setSession(payload);
+        },
+      ),
+      listen<string>("capture-overlay-v2-ended", ({ payload }) => {
+        if (!disposed)
+          setSession((current) => (current?.id === payload ? null : current));
+      }),
+    ];
+    void getUnifiedCaptureOverlay(displayId)
+      .then((next) => {
+        if (!disposed && !received) setSession(next);
+      })
+      .catch((error) => {
+        void writeDiagnosticLog(
+          "capture",
+          `overlay-v2 payload failed: ${String(error)}`,
+          "error",
+        );
+      });
+    return () => {
+      disposed = true;
+      subscriptions.forEach(
+        (subscription) => void subscription.then((unlisten) => unlisten()),
+      );
+    };
+  }, [displayId]);
+
+  // 页面和监听器常驻，每轮重新挂载交互组件，清空画布、选区和待执行操作。
+  return session ? (
+    <OverlaySession
+      key={session.id}
+      initial={session}
+      intent={intentOverride ?? session.intent ?? currentIntent()}
+    />
+  ) : null;
+}
+
+function OverlaySession({
+  initial,
+  intent,
+}: {
+  initial: UnifiedCaptureOverlayPayload;
+  intent: UnifiedCaptureIntent;
+}) {
+  const displayId = initial.displayId;
+  const drag = useRef<Drag | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [claimed, setClaimed] = useState(false);
+  const pending = useRef<{
+    action: UnifiedCaptureAction;
+    startedAt: number;
+  } | null>(null);
   const claiming = useRef(false);
   const annotationRef = useRef<AnnotationCanvasHandle>(null);
   const mountedAt = useRef(performance.now());
-  const payloadId = useRef("");
-  const [payload, setPayload] =
-    useState<UnifiedCaptureOverlayPayload | null>(null);
+  const [payload, setPayload] = useState(initial);
   const [previewReady, setPreviewReady] = useState(false);
-  const [frameReady, setFrameReady] = useState(false);
+  const [fileReady, setFileReady] = useState(false);
+  const [fallbackImage, setFallbackImage] = useState<OverlayImage | null>(null);
+  const [editorImage, setEditorImage] = useState<OverlayImage | null>(null);
+  const frameReady = fileReady || (payload.memoryBacked && previewReady);
+  const interactive =
+    frameReady ||
+    (previewReady && intent !== "window" && intent !== "fullscreen");
   const [selection, setSelection] = useState<Selection | null>(null);
   const [activeAction, setActiveAction] = useState<UnifiedCaptureAction | null>(
     null,
   );
   const [selectionLocked, setSelectionLocked] = useState(false);
-  const [windowCandidates, setWindowCandidates] = useState<WindowPickerWindow[]>(
-    [],
-  );
+  const [windowCandidates, setWindowCandidates] = useState<
+    WindowPickerWindow[]
+  >([]);
   const [activeWindowId, setActiveWindowId] = useState<number | null>(null);
   const [hasEditor, setHasEditor] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -143,9 +203,6 @@ export function CaptureOverlayV2({
   const [annotationLineWidth, setAnnotationLineWidth] = useState(4);
   const [annotationFontSize, setAnnotationFontSize] =
     useState(DEFAULT_FONT_SIZE);
-  const [annotationShapes, setAnnotationShapes] = useState<AnnotationShape[]>(
-    [],
-  );
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
   const [hasSelectedAnnotation, setHasSelectedAnnotation] = useState(false);
@@ -153,33 +210,39 @@ export function CaptureOverlayV2({
   const [actionError, setActionError] = useState("");
 
   useEffect(() => {
-    if (!Number.isInteger(displayId) || displayId <= 0) {
-      void closeUnifiedCaptureOverlay();
+    if (!payload.memoryBacked || !hasEditor || !selection || !frameReady)
       return;
-    }
-    void getUnifiedCaptureOverlay(displayId)
-      .then((nextPayload) => {
-        payloadId.current = nextPayload?.id ?? "";
-        setPreviewReady(!nextPayload?.previewPath);
-        setPayload(nextPayload);
-        void writeDiagnosticLog(
-          "capture",
-          `overlay-v2 payload received frontend_ms=${Math.round(performance.now() - mountedAt.current)}`,
-        );
+    let disposed = false;
+    void prepareOverlayImage(payload.id, displayId, selection)
+      .then((image) => {
+        if (!disposed) setEditorImage(image);
       })
-      .catch((error: unknown) => {
+      .catch((error) => {
+        if (disposed) return;
+        setHasEditor(false);
+        setEditing(false);
+        setActionError("无法载入无损选区，请重试或重新截图");
         void writeDiagnosticLog(
           "capture",
-          `overlay-v2 payload failed: ${String(error)}`,
+          `overlay-v2 editor crop failed: ${String(error)}`,
           "error",
         );
       });
-  }, [displayId]);
+    return () => {
+      disposed = true;
+    };
+  }, [
+    payload.id,
+    payload.memoryBacked,
+    displayId,
+    hasEditor,
+    selection,
+    frameReady,
+  ]);
 
+  const canPaint = !payload.memoryBacked || frameReady;
   useEffect(() => {
-    if (!payload) {
-      return;
-    }
+    if (!canPaint) return;
     let disposed = false;
     const firstFrame = window.requestAnimationFrame(() => {
       const secondFrame = window.requestAnimationFrame(() => {
@@ -203,9 +266,10 @@ export function CaptureOverlayV2({
       disposed = true;
       window.cancelAnimationFrame(firstFrame);
     };
-  }, [displayId, payload?.id]);
+  }, [displayId, payload.id, canPaint]);
 
   useEffect(() => {
+    if (initial.frameReady) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<UnifiedCaptureFrameReadyEvent>(
@@ -213,7 +277,7 @@ export function CaptureOverlayV2({
       (event) => {
         if (
           disposed ||
-          event.payload.id !== payloadId.current ||
+          event.payload.id !== initial.id ||
           event.payload.displayId !== displayId
         ) {
           return;
@@ -245,7 +309,11 @@ export function CaptureOverlayV2({
     const timer = window.setInterval(() => {
       void getUnifiedCaptureOverlay(displayId)
         .then((nextPayload) => {
-          if (!disposed && nextPayload?.frameReady) {
+          if (
+            !disposed &&
+            nextPayload?.frameReady &&
+            nextPayload.id === payload.id
+          ) {
             setPayload(nextPayload);
           }
         })
@@ -282,6 +350,7 @@ export function CaptureOverlayV2({
           setSelectionLocked(true);
           return;
         }
+        setClaimed(true);
         setSelection({
           x: 0,
           y: 0,
@@ -295,14 +364,21 @@ export function CaptureOverlayV2({
   useEffect(() => {
     let dispose: (() => void) | undefined;
     let cancelled = false;
-    void listen<number>("capture-overlay-v2-selected", (event) => {
-      const locked = event.payload !== displayId;
-      setSelectionLocked(locked);
-      if (locked) {
-        startPoint.current = null;
-        setSelection(null);
-      }
-    }).then((unlisten) => {
+    void listen<UnifiedCaptureFrameReadyEvent>(
+      "capture-overlay-v2-selected",
+      (event) => {
+        if (cancelled || event.payload.id !== initial.id) return;
+        const locked = event.payload.displayId !== displayId;
+        setSelectionLocked(locked);
+        if (locked) {
+          drag.current = null;
+          pending.current = null;
+          setDragging(false);
+          setClaimed(false);
+          setSelection(null);
+        }
+      },
+    ).then((unlisten) => {
       if (cancelled) {
         unlisten();
       } else {
@@ -316,35 +392,28 @@ export function CaptureOverlayV2({
   }, [displayId]);
 
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        if (editing) {
-          setEditing(false);
-          return;
-        }
-        void closeUnifiedCaptureOverlay();
-      }
-      if (
-        editing &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        event.key.toLowerCase() === "z"
-      ) {
-        event.preventDefault();
-        if (event.shiftKey) {
-          annotationRef.current?.redo();
-        } else {
-          annotationRef.current?.undo();
-        }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [editing]);
+    if (interactive) {
+      void writeDiagnosticLog(
+        "capture",
+        `overlay-v2 interactive frontend_ms=${Math.round(performance.now() - mountedAt.current)}`,
+      );
+    }
+  }, [interactive]);
 
   const annotationSource = useMemo<AnnotationCanvasSource | null>(() => {
     if (!payload || !selection) {
       return null;
+    }
+    if (payload.memoryBacked) {
+      if (!editorImage) return null;
+      return {
+        id: payload.id,
+        imageSource: convertFileSrc(editorImage.path),
+        imageWidth: editorImage.width,
+        imageHeight: editorImage.height,
+        logicalWidth: selection.width,
+        logicalHeight: selection.height,
+      };
     }
     return {
       id: `${payload.id}-${payload.displayId}`,
@@ -358,6 +427,7 @@ export function CaptureOverlayV2({
     };
   }, [
     payload,
+    editorImage,
     selection?.x,
     selection?.y,
     selection?.width,
@@ -365,7 +435,8 @@ export function CaptureOverlayV2({
   ]);
 
   const toolbarAbove =
-    selection !== null && selection.y + selection.height > window.innerHeight - 68;
+    selection !== null &&
+    selection.y + selection.height > window.innerHeight - 68;
   const toolbarWidth = editing ? 760 : 310;
   const toolbarLeft =
     selection === null
@@ -378,24 +449,54 @@ export function CaptureOverlayV2({
         ? Math.max(8, selection.y - 52)
         : Math.min(window.innerHeight - 52, selection.y + selection.height + 8);
 
-  const completeSelection = async (
-    action: UnifiedCaptureAction,
-    selectionOverride: Selection | null = selection,
-  ) => {
-    if (!payload || !selectionOverride || activeAction) {
+  const adjustable =
+    intent === "region" && !hasEditor && !activeAction && !selectionLocked;
+  const completeSelection = (action: UnifiedCaptureAction) => {
+    if (
+      activeAction ||
+      pending.current ||
+      selectionLocked ||
+      drag.current ||
+      (hasEditor && !annotationReady)
+    ) {
       return;
     }
-    const startedAt = performance.now();
+    pending.current = { action, startedAt: performance.now() };
     setActiveAction(action);
     setActionError("");
-    void writeDiagnosticLog("capture", `overlay-v2 action requested action=${action}`);
+    void writeDiagnosticLog(
+      "capture",
+      `overlay-v2 action requested action=${action}`,
+    );
+  };
+
+  // 预览可用于选区定位，所有输出都必须等无损原图和当前屏幕的选择权就绪。
+  useEffect(() => {
+    if (
+      !activeAction ||
+      !pending.current ||
+      !payload ||
+      !selection ||
+      !frameReady ||
+      !claimed ||
+      selectionLocked
+    ) {
+      return;
+    }
+    const { action, startedAt } = pending.current;
+    pending.current = null;
+    void runAction(payload.id, selection, action, startedAt);
+  }, [activeAction, payload, selection, frameReady, claimed, selectionLocked]);
+
+  const runAction = async (
+    id: string,
+    selectionOverride: Selection,
+    action: UnifiedCaptureAction,
+    startedAt: number,
+  ) => {
     try {
       if (action === "long") {
-        await startUnifiedLongCapture(
-          payload.id,
-          displayId,
-          selectionOverride,
-        );
+        await startUnifiedLongCapture(id, displayId, selectionOverride);
         return;
       }
       const record =
@@ -403,15 +504,10 @@ export function CaptureOverlayV2({
           ? await annotationRef.current
               .exportPng()
               .then((bytes) =>
-                completeUnifiedAnnotatedCapture(
-                  payload.id,
-                  displayId,
-                  action,
-                  bytes,
-                ),
+                completeUnifiedAnnotatedCapture(id, displayId, action, bytes),
               )
           : await completeUnifiedCaptureSelection(
-              payload.id,
+              id,
               displayId,
               selectionOverride,
               action,
@@ -420,7 +516,7 @@ export function CaptureOverlayV2({
         "capture",
         `overlay-v2 action=${action} capture=${record.id} frontend_ms=${Math.round(performance.now() - startedAt)}`,
       );
-      await closeUnifiedCaptureOverlay();
+      await closeUnifiedCaptureOverlay(payload.id);
     } catch (error) {
       setActiveAction(null);
       const labels: Record<UnifiedCaptureAction, string> = {
@@ -433,7 +529,11 @@ export function CaptureOverlayV2({
         "silent-ocr": "静默 OCR",
         translate: "翻译",
       };
-      setActionError(`${labels[action]}失败，请重试`);
+      setActionError(
+        String(error).includes("冻结原图已失效")
+          ? "冻结原图已失效，请按 Esc 后重新截图"
+          : `${labels[action]}失败，请重试`,
+      );
       void writeDiagnosticLog(
         "capture",
         `overlay-v2 action=${action} failed: ${String(error)}`,
@@ -442,12 +542,84 @@ export function CaptureOverlayV2({
     }
   };
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === "Escape") {
+        if (editing) {
+          setEditing(false);
+          return;
+        }
+        pending.current = null;
+        drag.current = null;
+        void closeUnifiedCaptureOverlay(payload.id);
+        return;
+      }
+      if (
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable ||
+          event.target.matches("input, textarea, select"))
+      )
+        return;
+      if (
+        editing &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "z"
+      ) {
+        event.preventDefault();
+        if (event.shiftKey) annotationRef.current?.redo();
+        else annotationRef.current?.undo();
+        return;
+      }
+      if (
+        !payload ||
+        !selection ||
+        selection.width <= 4 ||
+        selection.height <= 4 ||
+        drag.current ||
+        activeAction ||
+        selectionLocked ||
+        event.altKey ||
+        event.ctrlKey
+      )
+        return;
+      if (
+        (event.key === "Enter" &&
+          !event.metaKey &&
+          !(event.target instanceof HTMLButtonElement)) ||
+        (event.metaKey && event.key.toLowerCase() === "c" && !event.shiftKey)
+      ) {
+        event.preventDefault();
+        if (!event.repeat) completeSelection("copy");
+        return;
+      }
+      if (!adjustable || event.metaKey || !event.key.startsWith("Arrow"))
+        return;
+      const delta = (event.shiftKey ? 10 : 1) / (payload.scale || 1);
+      const directions: Record<string, [number, number]> = {
+        ArrowLeft: [-delta, 0],
+        ArrowRight: [delta, 0],
+        ArrowUp: [0, -delta],
+        ArrowDown: [0, delta],
+      };
+      const offset = directions[event.key];
+      if (!offset) return;
+      event.preventDefault();
+      setSelection(moveSelection(selection, offset[0], offset[1], payload));
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  });
+
   return (
     <main
-      className={`capture-overlay-v2${frameReady ? " is-ready" : ""}${selectionLocked ? " is-locked" : ""}`}
+      className={`capture-overlay-v2${interactive ? " is-ready" : ""}${selectionLocked ? " is-locked" : ""}`}
       onPointerDown={(event) => {
         if (
-          !frameReady ||
+          !interactive ||
+          !payload ||
+          drag.current ||
           intent === "fullscreen" ||
           activeAction ||
           selectionLocked ||
@@ -457,7 +629,8 @@ export function CaptureOverlayV2({
         ) {
           return;
         }
-        event.currentTarget.setPointerCapture(event.pointerId);
+        const target = event.target as HTMLElement;
+        target.setPointerCapture(event.pointerId);
         const point = pointFromEvent(event);
         if (intent === "window") {
           const candidate = windowCandidates.find(
@@ -472,12 +645,13 @@ export function CaptureOverlayV2({
           }
           claiming.current = true;
           setActiveWindowId(candidate.id);
-          void claimUnifiedCaptureOverlay(payload!.id, displayId)
+          void claimUnifiedCaptureOverlay(payload.id, displayId)
             .then((claimed) => {
               if (!claimed) {
                 setSelectionLocked(true);
                 return;
               }
+              setClaimed(true);
               setSelection({
                 x: candidate.x,
                 y: candidate.y,
@@ -491,26 +665,50 @@ export function CaptureOverlayV2({
             });
           return;
         }
+        const handle = handles.find((name) => name === target.dataset.handle);
+        const move = target.classList.contains("capture-overlay-v2-selection");
+        const mode =
+          adjustable && selection
+            ? (handle ?? (move ? "move" : "draw"))
+            : "draw";
+        const gesture: Drag = {
+          pointerId: event.pointerId,
+          start: point,
+          original: selection,
+          mode,
+        };
+        if (mode === "draw") {
+          void writeDiagnosticLog(
+            "capture",
+            `overlay-v2 drag started display=${displayId} frame_ready=${frameReady}`,
+          );
+        }
+        drag.current = gesture;
+        setDragging(true);
+        if (mode === "draw")
+          setSelection(dragSelection(gesture, point, payload));
+        if (claimed) return;
         claiming.current = true;
-        void claimUnifiedCaptureOverlay(payload!.id, displayId)
-          .then((claimed) => {
-            if (!claimed) {
-              setSelectionLocked(true);
-              return;
-            }
-            startPoint.current = point;
-            setSelection(selectionFrom(point, point));
-          })
+        void claimUnifiedCaptureOverlay(payload.id, displayId)
           .catch((error: unknown) => {
-            setSelectionLocked(true);
             void writeDiagnosticLog(
               "capture",
               `overlay-v2 claim failed: ${String(error)}`,
               "error",
             );
+            return false;
           })
-          .finally(() => {
+          .then((won) => {
             claiming.current = false;
+            if (won) {
+              setClaimed(true);
+            } else {
+              drag.current = null;
+              pending.current = null;
+              setSelectionLocked(true);
+              setDragging(false);
+              setSelection(null);
+            }
           });
       }}
       onPointerMove={(event) => {
@@ -526,54 +724,41 @@ export function CaptureOverlayV2({
           setActiveWindowId(candidate?.id ?? null);
           return;
         }
-        if (startPoint.current) {
-          setSelection(selectionFrom(startPoint.current, pointFromEvent(event)));
+        if (
+          payload &&
+          drag.current &&
+          drag.current.pointerId === event.pointerId
+        ) {
+          setSelection(
+            dragSelection(drag.current, pointFromEvent(event), payload),
+          );
         }
       }}
       onPointerUp={(event) => {
-        if (startPoint.current) {
-          const nextSelection = selectionFrom(
-            startPoint.current,
-            pointFromEvent(event),
-          );
-          setSelection(nextSelection);
-          if (nextSelection.width > 4 && nextSelection.height > 4) {
-            const above =
-              nextSelection.y + nextSelection.height >
-              window.innerHeight - 68;
-            const left = Math.max(
-              8,
-              Math.min(nextSelection.x, window.innerWidth - 270),
-            );
-            const top = above
-              ? Math.max(8, nextSelection.y - 52)
-              : Math.min(
-                  window.innerHeight - 52,
-                  nextSelection.y + nextSelection.height + 8,
-                );
-            void writeDiagnosticLog(
-              "capture",
-              `overlay-v2 selection x=${Math.round(nextSelection.x)} y=${Math.round(nextSelection.y)} width=${Math.round(nextSelection.width)} height=${Math.round(nextSelection.height)} toolbar=${Math.round(left)},${Math.round(top)}`,
-            );
-            if (
-              intent === "ocr" ||
-              intent === "silent-ocr" ||
-              intent === "long"
-            ) {
-              const action: UnifiedCaptureAction =
-                intent === "long"
-                  ? "long"
-                  : intent === "silent-ocr"
-                    ? "silent-ocr"
-                    : "ocr";
-              void completeSelection(action, nextSelection);
-            }
-          }
-          startPoint.current = null;
+        const gesture = drag.current;
+        if (!gesture || !payload || gesture.pointerId !== event.pointerId)
+          return;
+        drag.current = null;
+        setDragging(false);
+        const next = dragSelection(gesture, pointFromEvent(event), payload);
+        if (next.width <= 4 || next.height <= 4) {
+          setSelection(null);
+          return;
+        }
+        setSelection(next);
+        void writeDiagnosticLog(
+          "capture",
+          `overlay-v2 selection x=${next.x} y=${next.y} width=${next.width} height=${next.height}`,
+        );
+        if (intent === "ocr" || intent === "silent-ocr" || intent === "long") {
+          completeSelection(intent);
         }
       }}
-      onPointerCancel={() => {
-        startPoint.current = null;
+      onPointerCancel={(event) => {
+        if (!drag.current || drag.current.pointerId !== event.pointerId) return;
+        setSelection(drag.current.original);
+        drag.current = null;
+        setDragging(false);
       }}
     >
       {payload?.previewPath && (
@@ -584,7 +769,17 @@ export function CaptureOverlayV2({
           draggable={false}
           onLoad={() => setPreviewReady(true)}
           onError={() => {
-            setPreviewReady(true);
+            setPreviewReady(false);
+            if (payload.memoryBacked) {
+              void prepareOverlayImage(payload.id, displayId, {
+                x: 0,
+                y: 0,
+                width: payload.logicalWidth,
+                height: payload.logicalHeight,
+              })
+                .then(setFallbackImage)
+                .catch(() => closeUnifiedCaptureOverlay(payload.id));
+            }
             void writeDiagnosticLog(
               "capture",
               "overlay-v2 frozen preview failed to load",
@@ -593,26 +788,20 @@ export function CaptureOverlayV2({
           }}
         />
       )}
-      {payload?.frameReady && (
+      {((payload.frameReady && !payload.memoryBacked) || fallbackImage) && (
         <img
-          className="capture-overlay-v2-frame is-final"
-          src={convertFileSrc(payload.imagePath)}
+          className={`capture-overlay-v2-frame is-final${frameReady ? " frame-ready" : ""}`}
+          src={convertFileSrc(fallbackImage?.path ?? payload.imagePath)}
           alt=""
           draggable={false}
-          onLoad={() => {
-            setFrameReady(true);
-            void writeDiagnosticLog(
-              "capture",
-              `overlay-v2 interactive frontend_ms=${Math.round(performance.now() - mountedAt.current)}`,
-            );
-          }}
+          onLoad={() => setFileReady(true)}
           onError={() => {
             void writeDiagnosticLog(
               "capture",
               "overlay-v2 frozen image failed to load",
               "error",
             );
-            void closeUnifiedCaptureOverlay();
+            void closeUnifiedCaptureOverlay(payload.id);
           }}
         />
       )}
@@ -643,15 +832,41 @@ export function CaptureOverlayV2({
       {selection && selection.width > 4 && selection.height > 4 && (
         <>
           <div
-            className="capture-overlay-v2-selection"
+            className={`capture-overlay-v2-selection${adjustable ? " adjustable" : ""}`}
+            onDoubleClick={(event) => {
+              if (adjustable && event.target === event.currentTarget)
+                completeSelection("copy");
+            }}
             style={{
               left: selection.x,
               top: selection.y,
               width: selection.width,
               height: selection.height,
             }}
-          />
-          {hasEditor && annotationSource && (
+          >
+            {adjustable &&
+              handles.map((name) => (
+                <span
+                  key={name}
+                  className="capture-selection-handle"
+                  data-handle={name}
+                  style={{
+                    left: name.includes("w")
+                      ? -2
+                      : name.includes("e")
+                        ? "calc(100% + 2px)"
+                        : "50%",
+                    top: name.includes("n")
+                      ? -2
+                      : name.includes("s")
+                        ? "calc(100% + 2px)"
+                        : "50%",
+                    cursor: `${name}-resize`,
+                  }}
+                />
+              ))}
+          </div>
+          {hasEditor && frameReady && annotationSource && (
             <div
               className={`capture-overlay-v2-editor-canvas${editing ? " is-editing" : ""}${annotationReady ? " is-ready" : ""}`}
               style={{
@@ -675,17 +890,18 @@ export function CaptureOverlayV2({
                   setRedoDepth(nextRedo);
                 }}
                 onLoadError={() => {
+                  setEditorImage(null);
                   setActionError("标注画布加载失败，请重试");
                   setHasEditor(false);
                   setEditing(false);
                 }}
                 onReady={() => setAnnotationReady(true)}
                 onSelectionChange={setHasSelectedAnnotation}
-                onShapesChange={setAnnotationShapes}
               />
             </div>
           )}
           <div
+            hidden={dragging || !claimed}
             className={`capture-overlay-v2-toolbar${editing ? " is-editing" : ""}`}
             data-tooltip-placement={toolbarTop < 48 ? "bottom" : "top"}
             style={{
@@ -762,9 +978,7 @@ export function CaptureOverlayV2({
                   <label className="capture-overlay-v2-property">
                     {editorTool === "mosaic" ? "范围" : "粗细"}
                     <input
-                      aria-label={
-                        editorTool === "mosaic" ? "范围" : "粗细"
-                      }
+                      aria-label={editorTool === "mosaic" ? "范围" : "粗细"}
                       type="range"
                       min="2"
                       max="12"
@@ -835,8 +1049,10 @@ export function CaptureOverlayV2({
             <button
               type="button"
               aria-label="复制截图"
-              data-tooltip="复制截图"
-              disabled={activeAction !== null || (hasEditor && !annotationReady)}
+              data-tooltip="复制截图（⌘C / Enter）"
+              disabled={
+                activeAction !== null || (hasEditor && !annotationReady)
+              }
               onClick={() => void completeSelection("copy")}
             >
               <Copy size={16} />
@@ -845,7 +1061,9 @@ export function CaptureOverlayV2({
               type="button"
               aria-label="贴到桌面"
               data-tooltip="贴到桌面"
-              disabled={activeAction !== null || (hasEditor && !annotationReady)}
+              disabled={
+                activeAction !== null || (hasEditor && !annotationReady)
+              }
               onClick={() => void completeSelection("pin")}
             >
               <Pin size={16} />
@@ -854,7 +1072,9 @@ export function CaptureOverlayV2({
               type="button"
               aria-label="另存截图"
               data-tooltip="另存截图"
-              disabled={activeAction !== null || (hasEditor && !annotationReady)}
+              disabled={
+                activeAction !== null || (hasEditor && !annotationReady)
+              }
               onClick={() => void completeSelection("save")}
             >
               <Save size={16} />
@@ -863,7 +1083,9 @@ export function CaptureOverlayV2({
               type="button"
               aria-label="识别截图文字"
               data-tooltip="识别截图文字"
-              disabled={activeAction !== null || (hasEditor && !annotationReady)}
+              disabled={
+                activeAction !== null || (hasEditor && !annotationReady)
+              }
               onClick={() => void completeSelection("ocr")}
             >
               <ScanText size={16} />
@@ -872,7 +1094,9 @@ export function CaptureOverlayV2({
               type="button"
               aria-label="长截图"
               data-tooltip="长截图"
-              disabled={activeAction !== null || (hasEditor && !annotationReady)}
+              disabled={
+                activeAction !== null || (hasEditor && !annotationReady)
+              }
               onClick={() => void completeSelection("long")}
             >
               <GalleryVerticalEnd size={16} />
@@ -881,7 +1105,9 @@ export function CaptureOverlayV2({
               type="button"
               aria-label="翻译截图"
               data-tooltip="翻译截图"
-              disabled={activeAction !== null || (hasEditor && !annotationReady)}
+              disabled={
+                activeAction !== null || (hasEditor && !annotationReady)
+              }
               onClick={() => void completeSelection("translate")}
             >
               <Languages size={16} />
@@ -891,7 +1117,7 @@ export function CaptureOverlayV2({
               aria-label="关闭覆盖层"
               data-tooltip="关闭覆盖层（Esc）"
               disabled={activeAction !== null}
-              onClick={() => void closeUnifiedCaptureOverlay()}
+              onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
             >
               <X size={16} />
             </button>

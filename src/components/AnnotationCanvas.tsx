@@ -6,11 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type {
-  EditorTool,
-  AnnotationPoint,
-  AnnotationShape,
-} from "../types";
+import type { EditorTool, AnnotationPoint, AnnotationShape } from "../types";
 
 export interface AnnotationCrop {
   x: number;
@@ -269,7 +265,9 @@ function shapeBounds(shape: AnnotationShape): Bounds | null {
     return {
       left: first.x,
       top: first.y,
-      right: first.x + Math.max(1, textWidth(text, shape.fontSize ?? DEFAULT_FONT_SIZE)),
+      right:
+        first.x +
+        Math.max(1, textWidth(text, shape.fontSize ?? DEFAULT_FONT_SIZE)),
       bottom: first.y + (shape.fontSize ?? DEFAULT_FONT_SIZE) * 1.25,
     };
   }
@@ -354,7 +352,8 @@ function hitTestShape(shape: AnnotationShape, point: AnnotationPoint) {
   }
   if (shape.tool === "arrow") {
     return (
-      pointSegmentDistance(point, first, last) <= Math.max(9, shape.lineWidth * 2)
+      pointSegmentDistance(point, first, last) <=
+      Math.max(9, shape.lineWidth * 2)
     );
   }
   if (shape.tool === "pen") {
@@ -458,6 +457,8 @@ export const AnnotationCanvas = forwardRef<
   ref,
 ) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const gestureCanvas = useRef<HTMLCanvasElement>(null);
+  const gestureFrame = useRef<number | null>(null);
   const baseCanvas = useRef<HTMLCanvasElement | null>(null);
   const mosaicSource = useRef<HTMLCanvasElement | null>(null);
   const draft = useRef<AnnotationShape | null>(null);
@@ -550,11 +551,7 @@ export const AnnotationCanvas = forwardRef<
         setRenderVersion((version) => version + 1);
         return;
       }
-      applyAnnotationState(
-        nextShapes,
-        [...undoStackRef.current, previous],
-        [],
-      );
+      applyAnnotationState(nextShapes, [...undoStackRef.current, previous], []);
     },
     [],
   );
@@ -570,11 +567,10 @@ export const AnnotationCanvas = forwardRef<
       return;
     }
     selectShape(null);
-    applyAnnotationState(
-      previous,
-      undoStackRef.current.slice(0, -1),
-      [...redoStackRef.current, shapesRef.current],
-    );
+    applyAnnotationState(previous, undoStackRef.current.slice(0, -1), [
+      ...redoStackRef.current,
+      shapesRef.current,
+    ]);
     callbacksRef.current.onStatus?.("已撤销上一步标注");
   };
 
@@ -604,36 +600,95 @@ export const AnnotationCanvas = forwardRef<
     callbacksRef.current.onStatus?.("已删除选中标注");
   }, [commitChange, selectShape]);
 
+  const paintShape = (
+    context: CanvasRenderingContext2D,
+    shape: AnnotationShape,
+  ) => {
+    const base = baseCanvas.current;
+    if (!base) return;
+    if (shape.tool === "mosaic" && !mosaicSource.current) {
+      mosaicSource.current = createMosaicSource(base, base.width, base.height);
+    }
+    drawShape(context, shape, mosaicSource.current);
+  };
+
+  const clearGesture = () => {
+    if (gestureFrame.current !== null) {
+      cancelAnimationFrame(gestureFrame.current);
+      gestureFrame.current = null;
+    }
+    const layer = gestureCanvas.current;
+    if (layer && !layer.hidden) layer.hidden = true;
+  };
+
   const redraw = (
     currentDraft: AnnotationShape | null = draft.current,
     includeSelection = true,
+    omitIndex: number | null = null,
   ) => {
+    clearGesture();
     const canvas = canvasRef.current;
     const base = baseCanvas.current;
-    if (!canvas || !base) {
-      return;
-    }
-    const context = canvas.getContext("2d");
-    if (!context) {
-      return;
-    }
+    const context = canvas?.getContext("2d");
+    if (!canvas || !base || !context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
     context.drawImage(base, 0, 0);
-    shapesRef.current.forEach((shape) =>
-      drawShape(context, shape, mosaicSource.current),
-    );
-    if (currentDraft) {
-      drawShape(context, currentDraft, mosaicSource.current);
-    }
+    shapesRef.current.forEach((shape, index) => {
+      if (index !== omitIndex) paintShape(context, shape);
+    });
+    if (currentDraft) paintShape(context, currentDraft);
     const selected = selectedIndexRef.current;
     if (includeSelection && selected !== null && shapesRef.current[selected]) {
       drawSelection(context, shapesRef.current[selected]);
     }
   };
 
+  // 大图绘制时固定已提交的底图，只在透明层绘制当前笔迹或移动对象。
+  // 导出始终从原图和标注数组合成，避免将控制框或临时笔迹写入图片。
+  const paintGesture = () => {
+    const canvas = canvasRef.current;
+    const layer = gestureCanvas.current;
+    const moving = moveState.current;
+    const shape = moving ? shapesRef.current[moving.index] : draft.current;
+    if (
+      !canvas ||
+      !layer ||
+      !shape ||
+      canvas.width * canvas.height < 1024 * 1024
+    ) {
+      redraw();
+      return;
+    }
+    if (layer.hidden) {
+      if (layer.width !== canvas.width || layer.height !== canvas.height) {
+        layer.width = canvas.width;
+        layer.height = canvas.height;
+      }
+      if (moving) redraw(null, false, moving.index);
+      layer.hidden = false;
+    }
+    const context = layer.getContext("2d");
+    if (!context) {
+      redraw();
+      return;
+    }
+    context.clearRect(0, 0, layer.width, layer.height);
+    paintShape(context, shape);
+    if (moving) drawSelection(context, shape);
+  };
+
+  const scheduleGesture = () => {
+    if (gestureFrame.current !== null) return;
+    gestureFrame.current = requestAnimationFrame(() => {
+      gestureFrame.current = null;
+      paintGesture();
+    });
+  };
+
   useEffect(() => {
     redraw();
-  }, [renderVersion, tool]);
+    return clearGesture;
+  }, [renderVersion, tool, active]);
 
   useEffect(() => {
     if (!source) {
@@ -650,6 +705,7 @@ export const AnnotationCanvas = forwardRef<
       setTextDraft(null);
       return;
     }
+    let disposed = false;
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.decoding = "async";
@@ -660,7 +716,7 @@ export const AnnotationCanvas = forwardRef<
         // WebKit may reject decode() for already-decoded images.
       }
       const canvas = canvasRef.current;
-      if (!canvas) {
+      if (disposed || !canvas) {
         return;
       }
       const scaleX = source.imageWidth / Math.max(source.logicalWidth, 1);
@@ -686,36 +742,38 @@ export const AnnotationCanvas = forwardRef<
       const base = document.createElement("canvas");
       base.width = width;
       base.height = height;
-      base.getContext("2d")?.drawImage(
-        image,
-        left,
-        top,
-        width,
-        height,
-        0,
-        0,
-        width,
-        height,
-      );
+      base
+        .getContext("2d")
+        ?.drawImage(image, left, top, width, height, 0, 0, width, height);
       canvas.width = width;
       canvas.height = height;
       baseCanvas.current = base;
-      mosaicSource.current = createMosaicSource(base, width, height);
+      mosaicSource.current = null;
       moveState.current = null;
       selectedIndexRef.current = null;
       setSelectedIndex(null);
       callbacksRef.current.onSelectionChange?.(false);
+      draft.current = null;
       applyAnnotationState(source.initialShapes ?? [], [], []);
-      redraw(null);
       callbacksRef.current.onStatus?.(toolStatus(toolRef.current));
       requestAnimationFrame(() => {
-        requestAnimationFrame(() => callbacksRef.current.onReady?.());
+        requestAnimationFrame(() => {
+          if (!disposed) callbacksRef.current.onReady?.();
+        });
       });
     };
     image.onerror = () => {
       callbacksRef.current.onLoadError?.("截图加载失败");
     };
     image.src = source.imageSource;
+    return () => {
+      disposed = true;
+      image.onload = null;
+      image.onerror = null;
+      clearGesture();
+      const layer = gestureCanvas.current;
+      if (layer) layer.width = layer.height = 0;
+    };
   }, [
     source?.id,
     source?.imageSource,
@@ -801,8 +859,12 @@ export const AnnotationCanvas = forwardRef<
     const canvas = canvasRef.current!;
     const bounds = canvas.getBoundingClientRect();
     return {
-      x: ((event.clientX - bounds.left) / Math.max(bounds.width, 1)) * canvas.width,
-      y: ((event.clientY - bounds.top) / Math.max(bounds.height, 1)) * canvas.height,
+      x:
+        ((event.clientX - bounds.left) / Math.max(bounds.width, 1)) *
+        canvas.width,
+      y:
+        ((event.clientY - bounds.top) / Math.max(bounds.height, 1)) *
+        canvas.height,
     };
   };
 
@@ -832,7 +894,7 @@ export const AnnotationCanvas = forwardRef<
         start: point,
         originalShapes: cloneShapes(shapesRef.current),
       };
-      redraw();
+      paintGesture();
       onStatus?.("拖动可移动选中标注");
       return;
     }
@@ -898,7 +960,7 @@ export const AnnotationCanvas = forwardRef<
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     draft.current = { tool, color, lineWidth, points: [point, point] };
-    redraw();
+    paintGesture();
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
@@ -923,7 +985,7 @@ export const AnnotationCanvas = forwardRef<
       shapesRef.current = originalShapes.map((shape, shapeIndex) =>
         shapeIndex === index ? translateShape(shape, dx, dy) : shape,
       );
-      redraw();
+      scheduleGesture();
       return;
     }
     if (!draft.current) {
@@ -935,10 +997,11 @@ export const AnnotationCanvas = forwardRef<
     } else {
       draft.current.points[1] = point;
     }
-    redraw();
+    scheduleGesture();
   };
 
   const handlePointerUp = () => {
+    clearGesture();
     if (moveState.current) {
       const previous = moveState.current.originalShapes;
       moveState.current = null;
@@ -1081,6 +1144,14 @@ export const AnnotationCanvas = forwardRef<
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
       />
+      <canvas
+        ref={gestureCanvas}
+        hidden
+        aria-hidden="true"
+        width={0}
+        height={0}
+        className="annotation-gesture-layer"
+      />
       {textDraft && (
         <input
           ref={textInputRef}
@@ -1109,7 +1180,10 @@ export const AnnotationCanvas = forwardRef<
               suppressTextCommit.current = true;
               setTextDraft(null);
               onStatus?.(toolStatus(tool));
-            } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            } else if (
+              event.key === "Enter" &&
+              !event.nativeEvent.isComposing
+            ) {
               event.preventDefault();
               suppressTextCommit.current = true;
               commitTextDraft();

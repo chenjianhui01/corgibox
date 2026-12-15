@@ -138,6 +138,7 @@ pub struct StorageSummary {
     pub capture_count: u64,
     pub clipboard_count: u64,
     pub ocr_count: u64,
+    pub orphan_clipboard_count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -548,14 +549,22 @@ impl Database {
                     ],
                 )
                 .map_err(|error| error.to_string())?;
-            transaction
+            let changed = transaction
                 .execute(
                     "INSERT INTO clipboard_details
                      (activity_id, content_type, text_content, content_hash)
-                     VALUES (?1, 'text', ?2, ?3)",
+                     VALUES (?1, 'text', ?2, ?3)
+                     ON CONFLICT(content_hash) DO UPDATE SET
+                         activity_id = excluded.activity_id, content_type = excluded.content_type,
+                         text_content = excluded.text_content, path = excluded.path,
+                         preview_path = excluded.preview_path, width = excluded.width, height = excluded.height
+                     WHERE NOT EXISTS (SELECT 1 FROM activities WHERE id = clipboard_details.activity_id)",
                     params![item.id, item.text, item.content_hash],
                 )
                 .map_err(|error| error.to_string())?;
+            if changed != 1 {
+                return Err("剪贴板记录已更新，请稍后重试".into());
+            }
             transaction.commit().map_err(|error| error.to_string())?;
         }
         self.get_activity(&item.id)
@@ -594,11 +603,16 @@ impl Database {
                     ],
                 )
                 .map_err(|error| error.to_string())?;
-            transaction
+            let changed = transaction
                 .execute(
                     "INSERT INTO clipboard_details
                      (activity_id, content_type, path, preview_path, width, height, content_hash)
-                     VALUES (?1, 'image', ?2, ?3, ?4, ?5, ?6)",
+                     VALUES (?1, 'image', ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(content_hash) DO UPDATE SET
+                         activity_id = excluded.activity_id, content_type = excluded.content_type,
+                         text_content = excluded.text_content, path = excluded.path,
+                         preview_path = excluded.preview_path, width = excluded.width, height = excluded.height
+                     WHERE NOT EXISTS (SELECT 1 FROM activities WHERE id = clipboard_details.activity_id)",
                     params![
                         item.id,
                         item.path,
@@ -609,6 +623,9 @@ impl Database {
                     ],
                 )
                 .map_err(|error| error.to_string())?;
+            if changed != 1 {
+                return Err("剪贴板记录已更新，请稍后重试".into());
+            }
             transaction.commit().map_err(|error| error.to_string())?;
         }
         self.get_activity(&item.id)
@@ -622,7 +639,7 @@ impl Database {
                 SELECT
                     a.id, a.kind, a.title, a.created_at, a.favorite, a.pinned,
                     c.mode, COALESCE(c.width, b.width), COALESCE(c.height, b.height),
-                    b.text_content,
+                    substr(b.text_content, 1, 120),
                     CASE
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
                         ELSE COALESCE(c.path, b.path)
@@ -1431,7 +1448,74 @@ impl Database {
             capture_count,
             clipboard_count,
             ocr_count,
+            orphan_clipboard_count: Self::orphan_clipboard_count(&connection)?,
         })
+    }
+
+    fn orphan_clipboard_count(connection: &Connection) -> Result<u64, String> {
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM clipboard_details b
+             WHERE NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = b.activity_id)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    // 仅在用户确认后恢复缺失的主记录。保留原始明细，来源、收藏等未知信息不做推断。
+    pub fn repair_clipboard_history(&self) -> Result<usize, String> {
+        let _maintenance = self.maintenance.lock().unwrap();
+        let mut connection = self.connection.lock().unwrap();
+        let expected = Self::orphan_clipboard_count(&connection)?;
+        if expected == 0 {
+            return Ok(0);
+        }
+        let directory = self
+            .assets_dir
+            .parent()
+            .ok_or("应用数据目录无效")?
+            .join("backups");
+        fs::create_dir_all(&directory).map_err(|error| format!("无法创建备份目录：{error}"))?;
+        let backup = directory.join(format!(
+            "history-before-repair-{}.db",
+            Utc::now().timestamp_millis()
+        ));
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options
+            .open(&backup)
+            .map_err(|error| format!("无法创建备份：{error}"))?;
+        if let Err(error) = connection.backup(rusqlite::DatabaseName::Main, &backup, None) {
+            let _ = fs::remove_file(&backup);
+            return Err(format!("数据库备份失败：{error}"));
+        }
+
+        let tx = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        let restored = tx
+            .execute(
+                "INSERT INTO activities (id, kind, title, search_text, created_at)
+             SELECT b.activity_id, 'clipboard',
+                    CASE WHEN b.content_type = 'image' THEN '剪贴板图片' ELSE '剪贴板文本' END,
+                    COALESCE(b.text_content, '剪贴板图片'), ?1
+             FROM clipboard_details b
+             WHERE b.activity_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = b.activity_id)",
+                params![Utc::now().to_rfc3339()],
+            )
+            .map_err(|error| error.to_string())?;
+        if restored as u64 != expected || Self::orphan_clipboard_count(&tx)? != 0 {
+            return Err("剪贴板明细校验失败，已撤销修复".into());
+        }
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(restored)
     }
 
     pub fn preview_history_cleanup_kind(
@@ -1701,7 +1785,8 @@ impl Database {
         let connection = self.connection.lock().unwrap();
         connection
             .query_row(
-                "SELECT activity_id FROM clipboard_details WHERE content_hash = ?1",
+                "SELECT b.activity_id FROM clipboard_details b
+                 JOIN activities a ON a.id = b.activity_id WHERE b.content_hash = ?1",
                 params![hash],
                 |row| row.get(0),
             )
@@ -2433,6 +2518,121 @@ mod tests {
         db.delete_activity("clip-image").unwrap();
         assert!(!Path::new(&saved.path).exists());
         assert!(!Path::new(&saved.preview_path).exists());
+    }
+
+    fn insert_orphan(db: &Database) {
+        db.connection
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "PRAGMA foreign_keys = OFF;
+             INSERT INTO clipboard_details(activity_id, content_type, text_content, content_hash)
+             VALUES ('missing', 'text', 'recovered keyword', 'orphan-hash');
+             PRAGMA foreign_keys = ON;",
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn restores_only_orphans_with_verified_pre_repair_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        insert_orphan(&db);
+        insert_test_capture(&db, "keep", "keep.png", "2026-01-01T00:00:00Z");
+        db.toggle_favorite("keep").unwrap();
+        assert_eq!(db.storage_summary().unwrap().orphan_clipboard_count, 1);
+        assert_eq!(db.repair_clipboard_history().unwrap(), 1);
+        assert_eq!(db.storage_summary().unwrap().orphan_clipboard_count, 0);
+        assert!(db.get_activity("keep").unwrap().favorite);
+        assert_eq!(
+            db.get_activity("missing").unwrap().text.as_deref(),
+            Some("recovered keyword")
+        );
+        assert_eq!(
+            db.activity_page(ActivityQuery {
+                query: Some("keyword".into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .total,
+            1
+        );
+        assert_eq!(db.repair_clipboard_history().unwrap(), 0);
+        let backups = fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(backups.len(), 1);
+        let snapshot = Connection::open(backups[0].path()).unwrap();
+        assert_eq!(Database::orphan_clipboard_count(&snapshot).unwrap(), 1);
+        assert_eq!(
+            snapshot
+                .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn backup_failure_leaves_orphans_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        insert_orphan(&db);
+        fs::write(dir.path().join("backups"), "blocked").unwrap();
+        assert!(db.repair_clipboard_history().is_err());
+        assert_eq!(db.storage_summary().unwrap().orphan_clipboard_count, 1);
+        assert!(db.get_activity("missing").is_err());
+    }
+
+    #[test]
+    fn new_copy_with_orphan_hash_is_recorded_and_then_deduplicated() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        insert_orphan(&db);
+        let mut item = NewClipboardText {
+            id: "new".into(),
+            text: "recovered keyword".into(),
+            content_hash: "orphan-hash".into(),
+            created_at: "2026-12-15T00:00:00Z".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        };
+        assert_eq!(db.insert_clipboard_text(item.clone()).unwrap().id, "new");
+        item.id = "repeat".into();
+        assert_eq!(db.insert_clipboard_text(item).unwrap().id, "new");
+        assert_eq!(db.storage_summary().unwrap().orphan_clipboard_count, 0);
+        assert_eq!(db.storage_summary().unwrap().activity_count, 1);
+    }
+
+    #[test]
+    fn only_the_list_truncates_large_text_and_search_keeps_full_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let text = format!("{} tailkeyword", "中文🧩 ".repeat(10000));
+        db.insert_clipboard_text(NewClipboardText {
+            id: "large".into(),
+            text: text.clone(),
+            content_hash: "large-hash".into(),
+            created_at: "2026-12-15T00:00:00Z".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        })
+        .unwrap();
+        let page = db
+            .activity_page(ActivityQuery {
+                query: Some("tailkeyword".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].text, Some("中文🧩 ".repeat(30)));
+        assert_eq!(
+            db.get_clipboard_preview("large").unwrap().text.as_ref(),
+            Some(&text)
+        );
+        assert_eq!(db.get_activity("large").unwrap().text, Some(text));
     }
 
     #[test]

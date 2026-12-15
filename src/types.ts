@@ -94,6 +94,7 @@ export interface StorageSummary {
   captureCount: number;
   clipboardCount: number;
   ocrCount: number;
+  orphanClipboardCount: number;
 }
 
 export interface HistoryCleanupPreview {

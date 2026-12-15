@@ -32,6 +32,7 @@ import {
   getTranslationModelConfig,
   openDataFolder,
   previewHistoryCleanup,
+  repairClipboardHistory,
   setAutostartEnabled,
   translateTestConnection,
   updateAppSettings,
@@ -547,6 +548,28 @@ export function SettingsView() {
         `manual history cleanup failed: ${String(error)}`,
         "error",
       );
+    } finally {
+      setStorageBusy(false);
+    }
+  };
+
+  const handleClipboardRepair = async () => {
+    if (storageBusy || !storageSummary?.orphanClipboardCount) return;
+    setStorageBusy(true);
+    try {
+      const confirmed = await confirmAction(
+        `将先把历史数据库备份到应用数据目录的 backups 文件夹，再恢复 ${storageSummary.orphanClipboardCount} 条剪贴板记录。内容将重新出现在历史和搜索中，记录时间为恢复时间。备份包含历史内容，请妥善保管。`,
+        "恢复剪贴板记录",
+      );
+      if (!confirmed) return;
+      const count = await repairClipboardHistory();
+      setStorageStatus({
+        message: count ? `已恢复 ${count} 条剪贴板记录，数据库备份保存在 backups 文件夹` : "没有需要恢复的剪贴板记录",
+        error: false,
+      });
+      await refreshStorageSummary();
+    } catch (error) {
+      setStorageStatus({ message: `恢复或刷新剪贴板记录失败：${String(error)}`, error: true });
     } finally {
       setStorageBusy(false);
     }
@@ -1078,6 +1101,22 @@ export function SettingsView() {
                       当前历史文件 {formatBytes(managedHistoryBytes)}，预警上限{" "}
                       {formatBytes(storageWarningLimit)}。可以先调整自动清理策略或手动清理旧记录。
                     </span>
+                  </div>
+                )}
+
+                {storageSummary.orphanClipboardCount > 0 && (
+                  <div className="storage-warning" role="status">
+                    <strong>发现 {storageSummary.orphanClipboardCount} 条缺少历史记录的剪贴板明细</strong>
+                    <span>恢复后可重新搜索和复制这些内容。若曾主动删除，请保留现状。</span>
+                    <button
+                      type="button"
+                      className="storage-action-button"
+                      disabled={storageBusy}
+                      onClick={() => void handleClipboardRepair()}
+                    >
+                      <RotateCcw size={15} />
+                      备份并恢复记录
+                    </button>
                   </div>
                 )}
 

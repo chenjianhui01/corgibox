@@ -137,7 +137,7 @@ html.capture-overlay-v2-root #root {
   transition: opacity 80ms linear;
 }
 
-.capture-overlay-v2.is-ready .capture-overlay-v2-frame {
+.capture-overlay-v2-frame.is-final.frame-ready {
   opacity: 1;
 }
 
@@ -164,6 +164,32 @@ html.capture-overlay-v2-root #root {
   border: 2px solid #f0a35c;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.48);
   pointer-events: none;
+}
+
+.capture-overlay-v2-selection.adjustable {
+  pointer-events: auto;
+  cursor: move;
+}
+
+.capture-selection-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+}
+
+.capture-selection-handle::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #f0a35c;
+  box-shadow: 0 1px 3px #0008;
+}
+
+.capture-overlay-v2-toolbar[hidden] {
+  display: none;
 }
 
 .capture-overlay-v2-window-candidate {
@@ -2445,6 +2471,18 @@ html.editor-window body {
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
   cursor: crosshair;
+}
+
+.annotation-canvas-stage canvas.annotation-gesture-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: none;
+  border-color: transparent;
+}
+
+.annotation-canvas-stage canvas.annotation-gesture-layer[hidden] {
+  display: none;
 }
 
 .editor-scroll-area canvas.move-cursor {

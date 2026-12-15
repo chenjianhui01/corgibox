@@ -144,6 +144,14 @@ pub async fn get_storage_summary(database: State<'_, Database>) -> Result<Storag
 }
 
 #[tauri::command]
+pub async fn repair_clipboard_history(database: State<'_, Database>) -> Result<usize, String> {
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || database.repair_clipboard_history())
+        .await
+        .map_err(|error| format!("剪贴板修复任务异常：{error}"))?
+}
+
+#[tauri::command]
 pub async fn preview_history_cleanup(
     database: State<'_, Database>,
     days: u32,

@@ -34,6 +34,7 @@ const api = vi.hoisted(() => {
     appInfo: vi.fn(),
     cleanupHistoryBefore: vi.fn(),
     cleanupStorageOrphans: vi.fn(),
+    repairClipboardHistory: vi.fn(),
     confirmAction: vi.fn(),
     getAppSettings: vi.fn(),
     getAutostartEnabled: vi.fn(),
@@ -54,6 +55,7 @@ vi.mock("../lib/tauri", () => ({
   appInfo: api.appInfo,
   cleanupHistoryBefore: api.cleanupHistoryBefore,
   cleanupStorageOrphans: api.cleanupStorageOrphans,
+  repairClipboardHistory: api.repairClipboardHistory,
   confirmAction: api.confirmAction,
   defaultAppSettings: api.defaultSettings,
   defaultTranslationModelConfig: api.defaultTranslationConfig,
@@ -104,6 +106,7 @@ describe("设置页", () => {
       captureCount: 80,
       clipboardCount: 40,
       ocrCount: 12,
+      orphanClipboardCount: 0,
     });
     api.previewHistoryCleanup.mockResolvedValue({
       activityCount: 8,
@@ -241,6 +244,22 @@ describe("设置页", () => {
         .closest(".storage-status"),
     ).not.toBeNull();
     expect(api.cleanupHistoryBefore).not.toHaveBeenCalled();
+  });
+
+  it("发现缺失主记录时需确认才可备份恢复，成功后刷新统计", async () => {
+    const summary = await api.getStorageSummary();
+    api.getStorageSummary.mockResolvedValueOnce({ ...summary, orphanClipboardCount: 1 });
+    api.confirmAction.mockResolvedValueOnce(false);
+    api.repairClipboardHistory.mockResolvedValue(1);
+    render(<SettingsView />);
+    const button = await screen.findByRole("button", { name: "备份并恢复记录" });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(api.repairClipboardHistory).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(await screen.findByText(/已恢复 1 条剪贴板记录/)).toBeInTheDocument();
+    expect(api.repairClipboardHistory).toHaveBeenCalledOnce();
+    expect(button).not.toBeInTheDocument();
   });
 
   it("确认后可以清理孤儿文件", async () => {

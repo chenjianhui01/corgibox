@@ -124,7 +124,7 @@ pub fn start_monitor(
                                 });
                                 match item {
                                     Ok(activity) => {
-                                        let _ = app.emit("clipboard-updated", activity);
+                                        let _ = app.emit("clipboard-updated", activity.id);
                                     }
                                     Err(error) => {
                                         let _ = log.append(
@@ -182,7 +182,7 @@ pub fn start_monitor(
                                 });
                                 match item {
                                     Ok(activity) => {
-                                        let _ = app.emit("clipboard-updated", activity);
+                                        let _ = app.emit("clipboard-updated", activity.id);
                                     }
                                     Err(error) => {
                                         let _ = log.append(

@@ -74,6 +74,87 @@ describe("AnnotationCanvas", () => {
     vi.unstubAllGlobals();
   });
 
+  it("大图拖动只绘制临时图层，松手合并最后一个坐标并支持撤销", async () => {
+    const ref = createRef<AnnotationCanvasHandle>();
+    const { container } = render(
+      <AnnotationCanvas
+        ref={ref}
+        source={{
+          id: "big",
+          imageSource: "asset://big.png",
+          imageWidth: 2400,
+          imageHeight: 1600,
+          logicalWidth: 1200,
+          logicalHeight: 800,
+        }}
+        tool="rect"
+        color="#ff3b30"
+        lineWidth={4}
+        fontSize={32}
+      />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    const layer = container.querySelector(".annotation-gesture-layer")!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1200, 800),
+    );
+    await waitFor(() => expect(clearRect).toHaveBeenCalled());
+    const before = vi.mocked(context.drawImage).mock.calls.length;
+    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 20 });
+    for (let x = 20; x <= 100; x++)
+      fireEvent.pointerMove(canvas, { clientX: x, clientY: 90 });
+    expect(layer).not.toHaveAttribute("hidden");
+    await waitFor(() =>
+      expect(strokeRect).toHaveBeenCalledWith(20, 40, 180, 140),
+    );
+    expect(context.drawImage).toHaveBeenCalledTimes(before);
+    fireEvent.pointerUp(canvas);
+    expect(layer).toHaveAttribute("hidden");
+    expect(ref.current?.getShapes()[0].points[1]).toEqual({ x: 200, y: 180 });
+    act(() => ref.current?.undo());
+    expect(ref.current?.getShapes()).toHaveLength(0);
+    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(canvas, { clientX: 50, clientY: 50 });
+    fireEvent.pointerCancel(canvas);
+    expect(layer).toHaveAttribute("hidden");
+    expect(ref.current?.getShapes()).toHaveLength(0);
+  });
+
+  it("首笔马赛克才创建像素底图，同一张截图只生成一次", async () => {
+    const { container } = render(
+      <AnnotationCanvas
+        source={{
+          id: "lazy",
+          imageSource: "asset://lazy.png",
+          imageWidth: 800,
+          imageHeight: 600,
+          logicalWidth: 800,
+          logicalHeight: 600,
+        }}
+        tool="mosaic"
+        color="#ff3b30"
+        lineWidth={4}
+        fontSize={32}
+      />,
+    );
+    const canvas = container.querySelector("canvas")!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 800, 600),
+    );
+    await waitFor(() => expect(clearRect).toHaveBeenCalled());
+    const scaledDraws = () =>
+      vi
+        .mocked(context.drawImage)
+        .mock.calls.filter((args) => args.length === 9);
+    expect(scaledDraws()).toHaveLength(1);
+    for (const x of [20, 40]) {
+      fireEvent.pointerDown(canvas, { clientX: x, clientY: 30 });
+      fireEvent.pointerUp(canvas);
+      expect(scaledDraws()).toHaveLength(3);
+    }
+    expect(context.createPattern).toHaveBeenCalled();
+  });
+
   it("撤销和重做后都会重新绘制画布", async () => {
     const ref = createRef<AnnotationCanvasHandle>();
     const { container } = render(
@@ -194,9 +275,8 @@ describe("AnnotationCanvas", () => {
       clientY: 120,
     });
     const input = await waitFor(() => {
-      const element = container.querySelector<HTMLInputElement>(
-        ".editor-text-input",
-      );
+      const element =
+        container.querySelector<HTMLInputElement>(".editor-text-input");
       expect(element).not.toBeNull();
       return element!;
     });
@@ -270,7 +350,9 @@ describe("AnnotationCanvas", () => {
     });
     fireEvent.pointerUp(canvas, { pointerId: 1 });
 
-    await waitFor(() => expect(onSelectionChange).toHaveBeenLastCalledWith(true));
+    await waitFor(() =>
+      expect(onSelectionChange).toHaveBeenLastCalledWith(true),
+    );
     const moved = ref.current?.getShapes()[0].points ?? [];
     expect(moved[0].x).toBeCloseTo(60);
     expect(moved[0].y).toBeCloseTo(50);
@@ -343,9 +425,8 @@ describe("AnnotationCanvas", () => {
 
     fireEvent.doubleClick(canvas, { clientX: 110, clientY: 130 });
     const input = await waitFor(() => {
-      const element = container.querySelector<HTMLInputElement>(
-        ".editor-text-input",
-      );
+      const element =
+        container.querySelector<HTMLInputElement>(".editor-text-input");
       expect(element).not.toBeNull();
       return element!;
     });
@@ -353,7 +434,9 @@ describe("AnnotationCanvas", () => {
     fireEvent.change(input, { target: { value: "Updated" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
-    await waitFor(() => expect(ref.current?.getShapes()[0].text).toBe("Updated"));
+    await waitFor(() =>
+      expect(ref.current?.getShapes()[0].text).toBe("Updated"),
+    );
     expect(ref.current?.getShapes()[0].points).toEqual([{ x: 100, y: 120 }]);
   });
 });

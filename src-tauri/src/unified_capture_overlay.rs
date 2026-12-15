@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Sender as StdSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -74,6 +74,10 @@ pub struct UnifiedCaptureOverlayPayload {
     pub image_path: String,
     pub preview_path: String,
     pub frame_ready: bool,
+    pub memory_backed: bool,
+    pub intent: &'static str,
+    #[serde(skip)]
+    pixels: Option<(u32, u32)>,
     pub logical_width: f64,
     pub logical_height: f64,
     pub scale: f64,
@@ -156,7 +160,7 @@ pub struct UnifiedCaptureOverlayPaintState(Arc<Mutex<Option<(String, StdSender<u
 struct ResidentFreezeHelper {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    responses: mpsc::Receiver<String>,
 }
 
 impl ResidentFreezeHelper {
@@ -177,10 +181,18 @@ impl ResidentFreezeHelper {
             .stdout
             .take()
             .ok_or_else(|| "常驻冻结抓帧没有标准输出".to_string())?;
+        let (sender, responses) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
         Ok(Self {
             child,
             stdin,
-            stdout: BufReader::new(stdout),
+            responses,
         })
     }
 
@@ -189,35 +201,34 @@ impl ResidentFreezeHelper {
         request: &str,
         sender: &tauri::async_runtime::Sender<Result<FreezeHelperResponse, String>>,
     ) -> Result<(), String> {
-        writeln!(self.stdin, "{request}")
-            .and_then(|_| self.stdin.flush())
-            .map_err(|error| format!("发送冻结抓帧请求失败：{error}"))?;
-        let first = self.read_response()?;
-        let first_ready = first.ready;
+        let first = self.exchange(request)?;
+        let first_ready = first.ready || first.error.is_some();
         sender
             .blocking_send(Ok(first))
             .map_err(|_| "冻结抓帧接收端已关闭".to_string())?;
         if !first_ready {
-            match self.read_response() {
-                Ok(response) => {
-                    let _ = sender.blocking_send(Ok(response));
-                }
-                Err(error) => {
-                    let _ = sender.blocking_send(Err(error));
-                }
+            let result = self.read_response();
+            if result.is_err() {
+                // 预览已经送出，不能重抓。丢弃超时进程，避免迟到的响应污染后续请求。
+                let _ = self.child.kill();
             }
+            let _ = sender.blocking_send(result);
         }
         Ok(())
     }
 
+    fn exchange(&mut self, request: &str) -> Result<FreezeHelperResponse, String> {
+        writeln!(self.stdin, "{request}")
+            .and_then(|_| self.stdin.flush())
+            .map_err(|error| format!("发送冻结抓帧请求失败：{error}"))?;
+        self.read_response()
+    }
+
     fn read_response(&mut self) -> Result<FreezeHelperResponse, String> {
-        let mut line = String::new();
-        self.stdout
-            .read_line(&mut line)
-            .map_err(|error| format!("读取冻结抓帧响应失败：{error}"))?;
-        if line.trim().is_empty() {
-            return Err("常驻冻结抓帧进程已退出".to_string());
-        }
+        let line = self
+            .responses
+            .recv_timeout(Duration::from_secs(8))
+            .map_err(|error| format!("冻结抓帧进程超时或已退出：{error}"))?;
         serde_json::from_str(line.trim()).map_err(|error| format!("冻结抓帧响应无效：{error}"))
     }
 }
@@ -270,7 +281,7 @@ impl UnifiedCaptureOverlayPaintState {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Serialize, PartialEq, Eq)]
 struct PixelCrop {
     x: u32,
     y: u32,
@@ -290,6 +301,8 @@ struct FreezeHelperDisplay {
     image_path: String,
     #[serde(default)]
     preview_path: String,
+    pixel_width: Option<u32>,
+    pixel_height: Option<u32>,
     logical_width: f64,
     logical_height: f64,
     scale: f64,
@@ -364,12 +377,20 @@ fn start_freeze_helper(
         }
 
         *guard = None;
+        if let Some(store) = app.try_state::<LogStore>() {
+            let _ = store.append(
+                LogLevel::Warn,
+                "capture",
+                "overlay-v2 helper restarting before preview",
+            );
+        }
         let retry = ResidentFreezeHelper::spawn(&helper).and_then(|mut helper| {
             let result = helper.request(&request, &sender);
             *guard = Some(helper);
             result
         });
         if let Err(error) = retry {
+            *guard = None;
             let _ = sender.blocking_send(Err(format!("常驻冻结抓帧失败：{error}")));
         }
     });
@@ -472,6 +493,7 @@ async fn show_overlay(
     let request = serde_json::json!({
         "id": id,
         "outputDir": data_dir.display().to_string(),
+        "command": "retain",
     })
     .to_string();
     let helper_started = Instant::now();
@@ -494,7 +516,7 @@ async fn show_overlay(
     }
     let preferred_display_id = response.preferred_display_id;
     let initial_ready = response.ready;
-    let displays = response
+    let mut displays = response
         .displays
         .into_iter()
         .map(|display| build_overlay_display(id.clone(), display, initial_ready))
@@ -502,6 +524,9 @@ async fn show_overlay(
     if displays.is_empty() {
         remove_files(&data_dir);
         return Err("冻结抓帧没有返回显示器".to_string());
+    }
+    for display in &mut displays {
+        display.payload.intent = intent.query_value();
     }
     let paint_receiver = app.state::<UnifiedCaptureOverlayPaintState>().register(&id);
     let expected_paints = displays.len();
@@ -513,7 +538,7 @@ async fn show_overlay(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 captured displays={} backend_ms={} helper_ms={} helper_total_ms={} screen_ms={} capture_ms={} ready={}",
+                "overlay-v2 captured displays={} backend_ms={} helper_ms={} helper_total_ms={} screen_ms={} capture_ms={} ready={} memory_backed={}",
                 displays.len(),
                 started_at.elapsed().as_millis(),
                 helper_started.elapsed().as_millis(),
@@ -521,6 +546,7 @@ async fn show_overlay(
                 response.screen_duration_ms.unwrap_or_default(),
                 response.capture_duration_ms.unwrap_or_default(),
                 initial_ready,
+                displays[0].payload.memory_backed,
             ),
         );
         let _ = store.append(
@@ -558,19 +584,12 @@ async fn show_overlay(
         );
         let window = if let Some(window) = app.get_webview_window(&label) {
             reused_windows += 1;
-            let mut next_url = window.url().map_err(|error| error.to_string())?;
-            next_url.set_path("/index.html");
-            next_url.set_query(Some(&format!(
-                "window=capture-overlay-v2&displayId={}&intent={}",
-                display.payload.display_id,
-                intent.query_value()
-            )));
-            window
-                .navigate(next_url)
-                .map_err(|error| error.to_string())?;
-            window
-                .set_title(&title)
-                .map_err(|error| error.to_string())?;
+            // 使用新会话替换页面内容。只有未能确认首帧时才重新加载页面。
+            let _ = app.emit_to(
+                label.as_str(),
+                "capture-overlay-v2-session",
+                &display.payload,
+            );
             window
         } else {
             WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
@@ -580,6 +599,8 @@ async fn show_overlay(
                     display.payload.logical_height,
                 )
                 .decorations(false)
+                // 用户可能在非焦点显示器上开始框选，第一下拖动就需要交给 WebView。
+                .accept_first_mouse(true)
                 .transparent(true)
                 .always_on_top(true)
                 .skip_taskbar(true)
@@ -609,12 +630,41 @@ async fn show_overlay(
         window.show().map_err(|error| error.to_string())?;
     }
     let paint_wait_started = Instant::now();
-    let painted = tauri::async_runtime::spawn_blocking(move || {
-        wait_for_overlay_paint(paint_receiver, expected_paints, Duration::from_secs(1))
+    let mut painted = tauri::async_runtime::spawn_blocking(move || {
+        wait_for_overlay_paint(paint_receiver, expected_paints, Duration::from_millis(650))
     })
     .await
     .map_err(|error| format!("等待覆盖层首帧绘制失败：{error}"))?;
+    let mut reloads = 0;
+    if painted.len() != expected_paints {
+        let retry = app.state::<UnifiedCaptureOverlayPaintState>().register(&id);
+        for (display_id, window) in &windows {
+            if !painted.contains(display_id) {
+                reloads += 1;
+                window.reload().map_err(|error| error.to_string())?;
+            }
+        }
+        painted.extend(
+            tauri::async_runtime::spawn_blocking(move || {
+                wait_for_overlay_paint(retry, reloads, Duration::from_secs(2))
+            })
+            .await
+            .map_err(|error| error.to_string())?,
+        );
+    }
     app.state::<UnifiedCaptureOverlayPaintState>().clear(&id);
+    if !windows
+        .iter()
+        .all(|(display_id, _)| painted.contains(display_id))
+    {
+        return Err("截图覆盖层首帧未就绪，请重试".into());
+    }
+    if !lock_session(&app.state::<UnifiedCaptureOverlayState>())
+        .as_ref()
+        .is_some_and(|session| session.id == id)
+    {
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     for (_, window) in &windows {
         set_overlay_window_alpha(&app, window, 1.0)?;
@@ -633,7 +683,7 @@ async fn show_overlay(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 shown backend_ms={} displays={} reused_windows={} painted={} paint_wait_ms={} preferred={}",
+                "overlay-v2 shown backend_ms={} displays={} reused_windows={} painted={} paint_wait_ms={} preferred={} reloads={reloads}",
                 started_at.elapsed().as_millis(),
                 windows.len(),
                 reused_windows,
@@ -737,6 +787,11 @@ async fn handle_freeze_ready(
 }
 
 fn fail_deferred_freeze(app: &AppHandle, id: &str, error: &str) {
+    // 预览阶段可直接取消。上一轮迟到的写盘错误不能关闭新会话。
+    let state = app.state::<UnifiedCaptureOverlayState>();
+    if !lock_session(&state).as_ref().is_some_and(|s| s.id == id) {
+        return;
+    }
     if let Some(store) = app.try_state::<LogStore>() {
         let _ = store.append(
             LogLevel::Warn,
@@ -781,6 +836,9 @@ fn build_overlay_display(
             image_path: display.image_path,
             preview_path: display.preview_path,
             frame_ready,
+            intent: "region",
+            memory_backed: display.pixel_width.is_some() && display.pixel_height.is_some(),
+            pixels: display.pixel_width.zip(display.pixel_height),
             logical_width: display.logical_width,
             logical_height: display.logical_height,
             scale: display.scale,
@@ -899,8 +957,9 @@ async fn complete_selection_inner(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
+    let worker = app.clone();
     let prepared = tauri::async_runtime::spawn_blocking(move || {
-        create_selection_capture(&data_dir, &payload, &mode, &selection)
+        create_selection_capture(&worker, &data_dir, &payload, &mode, &selection)
     })
     .await
     .map_err(|error| format!("保存统一截图选区任务异常：{error}"))??;
@@ -921,7 +980,16 @@ async fn complete_prepared_capture(
         action,
         UnifiedCaptureAction::Copy | UnifiedCaptureAction::Pin
     ) {
+        let copy_started = Instant::now();
         let copied = capture::copy_capture_image_to_clipboard(&app, &store, &image);
+        let _ = store.append(
+            LogLevel::Info,
+            "capture",
+            &format!(
+                "overlay-v2 clipboard success={copied} duration_ms={}",
+                copy_started.elapsed().as_millis()
+            ),
+        );
         record.copied_to_clipboard = Some(copied);
 
         let history_app = app.clone();
@@ -1178,6 +1246,9 @@ fn begin_completion(
         .find(|display| display.payload.display_id == display_id)
         .map(|display| display.payload.clone())
         .ok_or_else(|| "截图显示器已经失效".to_string())?;
+    if !payload.frame_ready {
+        return Err("无损截图尚未就绪".into());
+    }
     session.processing = true;
     session.selected_display_id = Some(display_id);
     Ok((payload, session.source_app.clone(), session.intent))
@@ -1191,12 +1262,87 @@ fn end_completion(app: &AppHandle) {
     }
 }
 
-fn create_selection_capture(
-    data_dir: &Path,
+// 内存帧绑定生成它的进程，不允许在重启后的进程里重新截屏替代原图。
+fn frame_command(app: &AppHandle, id: &str, command: serde_json::Value) -> Result<u64, String> {
+    let state = app.state::<ResidentFreezeHelperState>();
+    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let helper = guard.as_mut().ok_or("冻结原图已失效，请重新截图")?;
+    let response = match helper.exchange(&command.to_string()) {
+        Ok(response) if response.id == id => response,
+        result => {
+            *guard = None;
+            return Err(result
+                .err()
+                .unwrap_or_else(|| "冻结原图响应 ID 不匹配".into()));
+        }
+    };
+    if let Some(error) = response.error {
+        return Err(error);
+    }
+    if !response.ready {
+        return Err("冻结原图未就绪".into());
+    }
+    Ok(response.duration_ms)
+}
+
+fn write_native_crop(
+    app: &AppHandle,
     payload: &UnifiedCaptureOverlayPayload,
-    mode: &str,
+    crop: Option<&PixelCrop>,
+    path: &Path,
+) -> Result<u64, String> {
+    frame_command(
+        app,
+        &payload.id,
+        serde_json::json!({
+            "command": "crop", "id": payload.id, "displayId": payload.display_id,
+            "outputDir": path.parent(), "outputPath": path, "crop": crop
+        }),
+    )
+}
+
+// 成功走原生路径时只产生选区 PNG，标注直接使用文件，复制时只解码这张小图。
+fn save_selection(
+    app: &AppHandle,
+    payload: &UnifiedCaptureOverlayPayload,
     selection: &UnifiedCaptureSelection,
-) -> Result<PreparedCapture, String> {
+    output: &Path,
+) -> Result<Option<image::DynamicImage>, String> {
+    let started = Instant::now();
+    let log = app.state::<LogStore>();
+    if let Some((width, height)) = payload.pixels {
+        let crop = calculate_pixel_crop(
+            selection,
+            width,
+            height,
+            payload.logical_width,
+            payload.logical_height,
+        )?;
+        match write_native_crop(app, payload, Some(&crop), output) {
+            Ok(native_ms)
+                if image::image_dimensions(output).ok() == Some((crop.width, crop.height)) =>
+            {
+                let _ = log.append(LogLevel::Info, "capture", &format!(
+                    "overlay-v2 crop mode=memory width={} height={} native_ms={native_ms} elapsed_ms={}",
+                    crop.width, crop.height, started.elapsed().as_millis()
+                ));
+                return Ok(None);
+            }
+            result => {
+                let _ = fs::remove_file(output);
+                let _ = log.append(
+                    LogLevel::Warn,
+                    "capture",
+                    &format!(
+                        "overlay-v2 native crop fallback: {}",
+                        result.err().unwrap_or_else(|| "选区尺寸不符".into())
+                    ),
+                );
+                write_native_crop(app, payload, None, Path::new(&payload.image_path))
+                    .map_err(|_| "冻结原图已失效，请重新截图".to_string())?;
+            }
+        }
+    }
     let image =
         image::open(&payload.image_path).map_err(|error| format!("无法读取冻结截图：{error}"))?;
     let crop = calculate_pixel_crop(
@@ -1206,6 +1352,63 @@ fn create_selection_capture(
         payload.logical_width,
         payload.logical_height,
     )?;
+    let cropped = image.crop_imm(crop.x, crop.y, crop.width, crop.height);
+    cropped
+        .save(output)
+        .map_err(|error| format!("保存选区截图失败：{error}"))?;
+    let _ = log.append(
+        LogLevel::Info,
+        "capture",
+        &format!(
+            "overlay-v2 crop mode=file elapsed_ms={}",
+            started.elapsed().as_millis()
+        ),
+    );
+    Ok(Some(cropped))
+}
+
+#[derive(Serialize)]
+pub struct SelectionImage {
+    path: String,
+    width: u32,
+    height: u32,
+}
+
+#[tauri::command]
+pub async fn prepare_overlay_image(
+    app: AppHandle,
+    id: String,
+    display_id: u32,
+    selection: UnifiedCaptureSelection,
+) -> Result<SelectionImage, String> {
+    let payload = get_unified_capture_overlay(app.state(), display_id)
+        .filter(|p| p.id == id && p.frame_ready && p.memory_backed)
+        .ok_or("截图会话已失效")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&payload.image_path).with_file_name(format!(
+            "{}-{display_id}-edit-{}.png",
+            payload.id,
+            Utc::now().timestamp_micros()
+        ));
+        save_selection(&app, &payload, &selection, &path)?;
+        let (width, height) = image::image_dimensions(&path).map_err(|e| e.to_string())?;
+        Ok(SelectionImage {
+            path: path.display().to_string(),
+            width,
+            height,
+        })
+    })
+    .await
+    .map_err(|error| format!("准备截图编辑选区失败：{error}"))?
+}
+
+fn create_selection_capture(
+    app: &AppHandle,
+    data_dir: &Path,
+    payload: &UnifiedCaptureOverlayPayload,
+    mode: &str,
+    selection: &UnifiedCaptureSelection,
+) -> Result<PreparedCapture, String> {
     let timestamp = Utc::now();
     let id = format!(
         "capture-{}-{}",
@@ -1215,17 +1418,30 @@ fn create_selection_capture(
     let captures_dir = data_dir.join("captures");
     fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
     let output_path = captures_dir.join(format!("Screenshot-region-{id}.png"));
-    let cropped = image.crop_imm(crop.x, crop.y, crop.width, crop.height);
-    cropped
-        .save(&output_path)
-        .map_err(|error| format!("保存选区截图失败：{error}"))?;
+    let cropped = match save_selection(app, payload, selection, &output_path)? {
+        Some(image) => image,
+        None => {
+            let started = Instant::now();
+            let image =
+                image::open(&output_path).map_err(|error| format!("无法读取选区：{error}"))?;
+            let _ = app.state::<LogStore>().append(
+                LogLevel::Info,
+                "capture",
+                &format!(
+                    "overlay-v2 decode selection_ms={}",
+                    started.elapsed().as_millis()
+                ),
+            );
+            image
+        }
+    };
     let record = CaptureRecord {
         id,
         path: output_path.display().to_string(),
         mode: mode.to_string(),
         captured_at: timestamp.to_rfc3339(),
-        width: crop.width,
-        height: crop.height,
+        width: cropped.width(),
+        height: cropped.height(),
         copied_to_clipboard: None,
         preview_data_url: String::new(),
     };
@@ -1369,8 +1585,11 @@ pub fn claim_unified_capture_overlay(
         }
     };
     if claimed {
-        app.emit("capture-overlay-v2-selected", display_id)
-            .map_err(|error| error.to_string())?;
+        app.emit(
+            "capture-overlay-v2-selected",
+            OverlayFrameReadyEvent { id, display_id },
+        )
+        .map_err(|error| error.to_string())?;
     }
     Ok(claimed)
 }
@@ -1531,7 +1750,13 @@ fn create_annotated_capture(
 }
 
 #[tauri::command]
-pub fn close_unified_capture_overlay(app: AppHandle) -> Result<(), String> {
+pub fn close_unified_capture_overlay(app: AppHandle, id: String) -> Result<(), String> {
+    if !lock_session(&app.state::<UnifiedCaptureOverlayState>())
+        .as_ref()
+        .is_some_and(|session| session.id == id)
+    {
+        return Ok(());
+    }
     cleanup_overlay(&app, true);
     if let Some(state) = app.try_state::<NativeSelectionState>() {
         state.finish();
@@ -1633,6 +1858,20 @@ fn cleanup_overlay(app: &AppHandle, restore_main_requested: bool) {
     if let Some(state) = app.try_state::<UnifiedCaptureOverlayState>() {
         if let Some(session) = lock_session(&state).take() {
             restore_main_window = restore_main_requested && session.restore_main_window;
+            if session.displays.iter().any(|d| d.payload.memory_backed) {
+                let id = session.id.clone();
+                let worker = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let _ = frame_command(
+                        &worker,
+                        &id,
+                        serde_json::json!({
+                            "id": id, "command": "release", "outputDir": ""
+                        }),
+                    );
+                });
+            }
+            let _ = app.emit("capture-overlay-v2-ended", &session.id);
             display_ids = session
                 .displays
                 .iter()
@@ -1791,6 +2030,8 @@ mod tests {
                 display_id: 2,
                 image_path: "/tmp/display-2.png".to_string(),
                 preview_path: "/tmp/display-2-preview.png".to_string(),
+                pixel_width: None,
+                pixel_height: None,
                 logical_width: 1280.0,
                 logical_height: 720.0,
                 scale: 2.0,
@@ -1805,6 +2046,7 @@ mod tests {
         )
         .unwrap();
 
+        assert!(!display.payload.memory_backed);
         assert_eq!(display.payload.id, "freeze-1");
         assert_eq!(display.payload.display_id, 2);
         assert_eq!(
@@ -1859,6 +2101,8 @@ mod tests {
         let display: FreezeHelperDisplay = serde_json::from_value(serde_json::json!({
             "displayId": 2,
             "imagePath": "/tmp/display-2.png",
+            "pixelWidth": 2560,
+            "pixelHeight": 1440,
             "logicalWidth": 1280.0,
             "logicalHeight": 720.0,
             "scale": 2.0,
@@ -1875,6 +2119,30 @@ mod tests {
         assert_eq!(display.appkit_y, 1776.0);
         assert_eq!(display.appkit_width, 1280.0);
         assert_eq!(display.appkit_height, 720.0);
+        let payload = build_overlay_display("freeze-a".into(), display, true)
+            .unwrap()
+            .payload;
+        assert_eq!(payload.pixels, Some((2560, 1440)));
+        let json = serde_json::to_value(payload).unwrap();
+        assert_eq!(json["memoryBacked"], true);
+        assert!(json.get("pixels").is_none());
+    }
+
+    #[test]
+    fn late_paint_from_previous_page_cannot_unlock_new_session() {
+        let paints = UnifiedCaptureOverlayPaintState::default();
+        let _old = paints.register("old");
+        let receiver = paints.register("new");
+        assert!(!paints.mark("old", 1));
+        assert!(paints.mark("new", 1));
+        assert!(paints.mark("new", 1));
+        assert!(paints.mark("new", 2));
+        assert_eq!(
+            wait_for_overlay_paint(receiver, 2, Duration::from_millis(100)),
+            HashSet::from([1, 2])
+        );
+        paints.clear("new");
+        assert!(!paints.mark("new", 1));
     }
 
     #[test]

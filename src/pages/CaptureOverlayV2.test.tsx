@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CaptureOverlayV2 } from "./CaptureOverlayV2";
 
@@ -10,6 +16,7 @@ const captureApi = vi.hoisted(() => ({
   getUnifiedCaptureOverlay: vi.fn(),
   getUnifiedWindowCandidates: vi.fn(),
   markUnifiedCaptureOverlayPainted: vi.fn(),
+  prepareOverlayImage: vi.fn(),
   startUnifiedLongCapture: vi.fn(),
   writeDiagnosticLog: vi.fn(),
 }));
@@ -22,10 +29,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(
-    async (
-      event: string,
-      handler: (event: { payload: unknown }) => void,
-    ) => {
+    async (event: string, handler: (event: { payload: unknown }) => void) => {
       eventApi.listeners.set(event, handler);
       return () => eventApi.listeners.delete(event);
     },
@@ -64,6 +68,12 @@ describe("统一截图覆盖层", () => {
       height: 450,
       copiedToClipboard: true,
       previewDataUrl: "",
+    });
+    captureApi.prepareOverlayImage.mockReset();
+    captureApi.prepareOverlayImage.mockResolvedValue({
+      path: "/tmp/crop.png",
+      width: 400,
+      height: 200,
     });
     captureApi.getUnifiedCaptureOverlay.mockReset();
     captureApi.getUnifiedWindowCandidates.mockReset();
@@ -200,6 +210,237 @@ describe("统一截图覆盖层", () => {
     });
   });
 
+  const memorySession = {
+    id: "resident-1",
+    displayId: 1,
+    frameReady: true,
+    memoryBacked: true,
+    imagePath: "/tmp/unused.png",
+    previewPath: "/tmp/preview.jpg",
+    logicalWidth: 1440,
+    logicalHeight: 900,
+    scale: 2,
+    intent: "region",
+  };
+
+  async function selectMemoryFrame() {
+    captureApi.getUnifiedCaptureOverlay.mockResolvedValue(memorySession);
+    render(<CaptureOverlayV2 displayId={1} />);
+    const root = await screen.findByRole("main");
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1440, 900),
+    );
+    expect(root.querySelector(".is-final")).toBeNull();
+    fireEvent.load(root.querySelector(".is-preview")!);
+    fireEvent.pointerDown(root, { clientX: 10, clientY: 20 });
+    fireEvent.pointerUp(root, { clientX: 210, clientY: 120 });
+    await screen.findByRole("button", { name: "复制截图" });
+    return root;
+  }
+
+  it("内存帧直接复制，不依赖全屏 PNG 或编辑画布", async () => {
+    await selectMemoryFrame();
+    fireEvent.keyDown(window, { key: "Enter" });
+    await waitFor(() =>
+      expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledWith(
+        "resident-1",
+      ),
+    );
+    expect(captureApi.completeUnifiedCaptureSelection).toHaveBeenCalledWith(
+      "resident-1",
+      1,
+      { x: 10, y: 20, width: 200, height: 100 },
+      "copy",
+    );
+    expect(captureApi.prepareOverlayImage).not.toHaveBeenCalled();
+  });
+
+  it("内存帧只为编辑请求无损选区，重用页面时丢弃旧画布及迟到事件", async () => {
+    await selectMemoryFrame();
+    fireEvent.click(screen.getByRole("button", { name: "编辑截图" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "复制截图" })).toBeEnabled(),
+    );
+    expect(captureApi.prepareOverlayImage).toHaveBeenCalledWith(
+      "resident-1",
+      1,
+      { x: 10, y: 20, width: 200, height: 100 },
+    );
+    act(() =>
+      eventApi.listeners.get("capture-overlay-v2-session")?.({
+        payload: { ...memorySession, id: "resident-2", intent: "window" },
+      }),
+    );
+    const root = screen.getByRole("main");
+    expect(root.querySelector("canvas")).toBeNull();
+    expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull();
+    expect(root).not.toHaveClass("is-ready");
+    act(() => {
+      eventApi.listeners.get("capture-overlay-v2-ended")?.({
+        payload: "resident-1",
+      });
+      eventApi.listeners.get("capture-overlay-v2-selected")?.({
+        payload: { id: "resident-1", displayId: 2 },
+      });
+    });
+    expect(root).not.toHaveClass("is-locked");
+    fireEvent.load(root.querySelector(".is-preview")!);
+    await waitFor(() =>
+      expect(captureApi.getUnifiedWindowCandidates).toHaveBeenCalledWith(
+        "resident-2",
+        1,
+      ),
+    );
+    act(() =>
+      eventApi.listeners.get("capture-overlay-v2-ended")?.({
+        payload: "resident-2",
+      }),
+    );
+    expect(screen.queryByRole("main")).toBeNull();
+  });
+
+  it("内存预览加载失败时使用同帧原图", async () => {
+    captureApi.getUnifiedCaptureOverlay.mockResolvedValue(memorySession);
+    render(<CaptureOverlayV2 displayId={1} />);
+    const root = await screen.findByRole("main");
+    fireEvent.error(root.querySelector(".is-preview")!);
+    await waitFor(() => expect(root.querySelector(".is-final")).not.toBeNull());
+    expect(captureApi.prepareOverlayImage).toHaveBeenCalledWith(
+      "resident-1",
+      1,
+      { x: 0, y: 0, width: 1440, height: 900 },
+    );
+    fireEvent.load(root.querySelector(".is-final")!);
+    expect(root).toHaveClass("is-ready");
+  });
+
+  async function selectOnPreview() {
+    captureApi.getUnifiedCaptureOverlay.mockResolvedValue({
+      id: "freeze-1",
+      displayId: 1,
+      imagePath: "/tmp/frozen.png",
+      previewPath: "/tmp/preview.jpg",
+      frameReady: false,
+      logicalWidth: 1440,
+      logicalHeight: 900,
+      scale: 2,
+    });
+    const { container } = render(<CaptureOverlayV2 displayId={1} />);
+    const root = await screen.findByRole("main");
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1440, 900),
+    );
+    await waitFor(() =>
+      expect(root.querySelector(".is-preview")).not.toBeNull(),
+    );
+    const preview = root.querySelector(".is-preview")!;
+    fireEvent.error(preview);
+    expect(root).not.toHaveClass("is-ready");
+    fireEvent.load(preview);
+    expect(root).toHaveClass("is-ready");
+    fireEvent.pointerDown(root, { clientX: 50, clientY: 100 });
+    // 快速松开鼠标，屏幕选择权的异步应答尚未返回。
+    fireEvent.pointerUp(root, { clientX: 250, clientY: 200 });
+    await screen.findByRole("button", { name: "复制截图" });
+    return root;
+  }
+
+  function loadOriginal(root: HTMLElement) {
+    act(() =>
+      eventApi.listeners.get("capture-overlay-v2-frame-ready")?.({
+        payload: { id: "freeze-1", displayId: 1 },
+      }),
+    );
+    fireEvent.load(root.querySelector(".is-final")!);
+  }
+
+  it.each(["Enter", "⌘C", "双击"])(
+    "%s 在预览阶段只排队一次，原图就绪后复制",
+    async (key) => {
+      const root = await selectOnPreview();
+      if (key === "双击") {
+        fireEvent.doubleClick(
+          root.querySelector(".capture-overlay-v2-selection")!,
+        );
+      } else {
+        fireEvent.keyDown(
+          window,
+          key === "Enter" ? { key } : { key: "c", metaKey: true },
+        );
+      }
+      expect(screen.getByRole("button", { name: "复制截图" })).toBeDisabled();
+      fireEvent.keyDown(window, { key: "Enter" });
+      expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
+      loadOriginal(root);
+      await waitFor(() =>
+        expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledOnce(),
+      );
+      expect(captureApi.completeUnifiedCaptureSelection).toHaveBeenCalledOnce();
+      expect(captureApi.completeUnifiedCaptureSelection).toHaveBeenCalledWith(
+        "freeze-1",
+        1,
+        { x: 50, y: 100, width: 200, height: 100 },
+        "copy",
+      );
+    },
+  );
+
+  it("Esc 取消预览阶段的待执行动作，迟到的原图不会触发复制", async () => {
+    const root = await selectOnPreview();
+    fireEvent.click(screen.getByRole("button", { name: "复制截图" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    loadOriginal(root);
+    expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledOnce();
+    expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
+  });
+
+  it("拖动选区和控制点、Retina 像素级微调后复制最新选区", async () => {
+    const root = await selectOnPreview();
+    const rect = root.querySelector(".capture-overlay-v2-selection")!;
+    expect(rect.querySelectorAll("[data-handle]")).toHaveLength(8);
+    fireEvent.pointerDown(rect, { clientX: 90, clientY: 140 });
+    fireEvent.pointerMove(root, { clientX: 100, clientY: 150 });
+    fireEvent.pointerUp(root, { clientX: 100, clientY: 150 });
+    expect(rect).toHaveStyle({ left: "60px", top: "110px" });
+    fireEvent.pointerDown(rect.querySelector('[data-handle="se"]')!, {
+      clientX: 260,
+      clientY: 210,
+    });
+    fireEvent.pointerUp(root, { clientX: 280, clientY: 250 });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    loadOriginal(root);
+    fireEvent.keyDown(window, { key: "c", metaKey: true });
+    await waitFor(() =>
+      expect(captureApi.completeUnifiedCaptureSelection).toHaveBeenCalledWith(
+        "freeze-1",
+        1,
+        { x: 59.5, y: 115, width: 220, height: 140 },
+        "copy",
+      ),
+    );
+    expect(captureApi.claimUnifiedCaptureOverlay).toHaveBeenCalledOnce();
+  });
+
+  it("编辑等待无损原图，文字输入和方向键不触发选区快捷操作", async () => {
+    const root = await selectOnPreview();
+    fireEvent.click(screen.getByRole("button", { name: "编辑截图" }));
+    expect(root.querySelector("canvas")).toBeNull();
+    loadOriginal(root);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "复制截图" })).toBeEnabled(),
+    );
+    const slider = screen.getByRole("slider", { name: "粗细" });
+    fireEvent.keyDown(slider, { key: "c", metaKey: true });
+    fireEvent.keyDown(slider, { key: "Enter" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(root.querySelector(".capture-overlay-v2-selection")).toHaveStyle({
+      left: "50px",
+    });
+    expect(screen.getByRole("button", { name: "复制截图" })).toBeEnabled();
+    expect(captureApi.completeUnifiedAnnotatedCapture).not.toHaveBeenCalled();
+  });
+
   it("在覆盖层内编辑并导出标注后的截图", async () => {
     const { container } = render(<CaptureOverlayV2 displayId={1} />);
     await waitFor(() =>
@@ -252,10 +493,10 @@ describe("统一截图覆盖层", () => {
         container.querySelector(".capture-overlay-v2-editor-canvas"),
       ).toHaveClass("is-ready"),
     );
-    expect(screen.getByRole("button", { name: "选择标注" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "删除选中标注" }),
-    ).toBeDisabled();
+      screen.getByRole("button", { name: "选择标注" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除选中标注" })).toBeDisabled();
     const lineWidth = screen.getByRole("slider", { name: "粗细" });
     expect(lineWidth).toHaveStyle({ "--range-progress": "20.0%" });
     fireEvent.change(lineWidth, { target: { value: "12" } });
@@ -301,7 +542,9 @@ describe("统一截图覆盖层", () => {
     expect(
       container.querySelector(".capture-overlay-v2-selection"),
     ).not.toBeNull();
-    expect(screen.getByRole("button", { name: "复制截图" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "复制截图" }),
+    ).toBeInTheDocument();
   });
 
   it("区域截图选区完成后可以再次点击长截图", async () => {
