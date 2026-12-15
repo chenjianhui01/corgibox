@@ -169,7 +169,7 @@ function OverlaySession({
   const frameReady = fileReady || (payload.memoryBacked && previewReady);
   const interactive =
     frameReady ||
-    (previewReady && intent !== "window" && intent !== "fullscreen");
+    (previewReady && intent !== "fullscreen");
   const [selection, setSelection] = useState<Selection | null>(null);
   const [activeAction, setActiveAction] = useState<UnifiedCaptureAction | null>(
     null,
@@ -178,7 +178,7 @@ function OverlaySession({
   const [windowCandidates, setWindowCandidates] = useState<
     WindowPickerWindow[]
   >([]);
-  const [activeWindowId, setActiveWindowId] = useState<number | null>(null);
+  const [hasAnnotations, setHasAnnotations] = useState(false);
   const [hasEditor, setHasEditor] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editorTool, setEditorTool] = useState<EditorTool>("rect");
@@ -310,11 +310,10 @@ function OverlaySession({
   }, [displayId, payload]);
 
   useEffect(() => {
-    if (intent === "window" || intent === "region") {
+    if (intent === "region") {
       void getUnifiedWindowCandidates(payload.id, displayId)
         .then(setWindowCandidates)
         .catch((error: unknown) => {
-          if (intent === "window") setActionError("无法读取窗口列表");
           void writeDiagnosticLog(
             "capture",
             `overlay-v2 window candidates failed: ${String(error)}`,
@@ -480,6 +479,13 @@ function OverlaySession({
       drag.current ||
       (hasEditor && !annotationReady)
     ) {
+      return;
+    }
+    if (
+      action === "long" &&
+      (hasAnnotations || annotationRef.current?.getShapes().length)
+    ) {
+      setActionError("请先撤销标注，完成长截图后再添加遮挡或标注");
       return;
     }
     pending.current = { action, startedAt: performance.now() };
@@ -653,33 +659,6 @@ function OverlaySession({
         const target = event.target as HTMLElement;
         target.setPointerCapture(event.pointerId);
         const point = pointFromEvent(event);
-        if (intent === "window") {
-          const candidate = windowAt(windowCandidates, point);
-          if (!candidate) {
-            return;
-          }
-          claiming.current = true;
-          setActiveWindowId(candidate.id);
-          void claimUnifiedCaptureOverlay(payload.id, displayId)
-            .then((claimed) => {
-              if (!claimed) {
-                setSelectionLocked(true);
-                return;
-              }
-              setClaimed(true);
-              setSelection({
-                x: candidate.x,
-                y: candidate.y,
-                width: candidate.width,
-                height: candidate.height,
-              });
-            })
-            .catch(() => setSelectionLocked(true))
-            .finally(() => {
-              claiming.current = false;
-            });
-          return;
-        }
         const handle = handles.find((name) => name === target.dataset.handle);
         const move = target.classList.contains("capture-overlay-v2-selection");
         const mode =
@@ -709,12 +688,6 @@ function OverlaySession({
         if (!adjustable) claimSelection();
       }}
       onPointerMove={(event) => {
-        if (intent === "window" && !selection) {
-          const point = pointFromEvent(event);
-          const candidate = windowAt(windowCandidates, point);
-          setActiveWindowId(candidate?.id ?? null);
-          return;
-        }
         if (
           payload &&
           drag.current &&
@@ -826,27 +799,6 @@ function OverlaySession({
             dragging={dragging}
           />
         )}
-      {intent === "window" &&
-        !selection &&
-        windowCandidates.map((item) => (
-          <div
-            key={item.id}
-            className={`capture-overlay-v2-window-candidate${activeWindowId === item.id ? " active" : ""}`}
-            style={{
-              left: item.x,
-              top: item.y,
-              width: item.width,
-              height: item.height,
-            }}
-          >
-            {activeWindowId === item.id && (
-              <span className="capture-overlay-v2-window-label">
-                <strong>{item.ownerName}</strong>
-                {item.title && <span>{item.title}</span>}
-              </span>
-            )}
-          </div>
-        ))}
       {selection && selection.width > 4 && selection.height > 4 && (
         <>
           <div
@@ -903,6 +855,9 @@ function OverlaySession({
                 color={annotationStyle.color}
                 lineWidth={annotationStyle.lineWidth}
                 fontSize={annotationStyle.fontSize}
+                onShapesChange={(shapes) =>
+                  setHasAnnotations(shapes.length > 0)
+                }
                 onHistoryChange={(nextUndo, nextRedo) => {
                   setUndoDepth(nextUndo);
                   setRedoDepth(nextRedo);
@@ -1048,8 +1003,11 @@ function OverlaySession({
               <button
                 type="button"
                 aria-label="长截图"
-                data-tooltip="长截图"
+                data-tooltip={
+                  hasAnnotations ? "请先撤销标注，完成长截图后再标注" : "长截图"
+                }
                 disabled={
+                  hasAnnotations ||
                   activeAction !== null || (hasEditor && !annotationReady)
                 }
                 onClick={() => void completeSelection("long")}

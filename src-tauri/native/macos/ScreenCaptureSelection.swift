@@ -29,6 +29,7 @@ struct CaptureResponse: Encodable {
     let action: String?
     let error: String?
     let overlayHeld: Bool?
+    var parts: [ScrollPart]? = nil
 }
 
 struct FreezePreviewRequest: Decodable {
@@ -340,6 +341,28 @@ final class ScreenCaptureSession {
             if rhs == preferredId { return false }
             return (displayOrder[lhs] ?? Int.max) < (displayOrder[rhs] ?? Int.max)
         }
+    }
+
+    // 长截图使用显示器局部逻辑坐标。只在系统拒绝局部捕获或返回尺寸异常时回退。
+    func captureRegion(displayId: CGDirectDisplayID, selection: CGRect) async throws -> CGImage {
+        guard let plan = plans[displayId] else { throw CaptureFailure.screen("显示器已断开") }
+        let sx = CGFloat(plan.configuration.width) / plan.logicalSize.width
+        let sy = CGFloat(plan.configuration.height) / plan.logicalSize.height
+        let pixels = selection.applying(CGAffineTransform(scaleX: sx, y: sy)).integral.intersection(
+            CGRect(x: 0, y: 0, width: plan.configuration.width, height: plan.configuration.height))
+        guard !pixels.isEmpty else { throw CaptureFailure.screen("长截图选区无效") }
+        let config = SCStreamConfiguration()
+        config.sourceRect = pixels.applying(CGAffineTransform(scaleX: 1 / sx, y: 1 / sy))
+        config.width = Int(pixels.width)
+        config.height = Int(pixels.height)
+        config.showsCursor = false
+        config.scalesToFit = false
+        config.captureResolution = .best
+        if let region = try? await SCScreenshotManager.captureImage(contentFilter: plan.filter, configuration: config),
+           region.width == config.width, region.height == config.height { return region }
+        let full = try await capture(displayId: displayId)
+        guard let cropped = full.image.cropping(to: pixels) else { throw CaptureFailure.screen("无法裁剪长截图画面") }
+        return cropped
     }
 
     func capture(displayId: CGDirectDisplayID) async throws -> DisplayCapture {
@@ -2193,14 +2216,15 @@ func captureScrollRegion(
         )
     }
     do {
-        let session = try await ScreenCaptureSession(screens: infos)
-        let initialCapture = try await session.capture(displayId: request.displayId)
+        let session = try await ScreenCaptureSession(screens: infos, excludingCurrentApplication: true)
         let selection = NSRect(
             x: request.selectionX,
             y: request.selectionY,
             width: request.selectionWidth,
             height: request.selectionHeight
         )
+        let regionImage = try await session.captureRegion(displayId: request.displayId, selection: selection)
+        let initialCapture = DisplayCapture(displayId: request.displayId, image: regionImage, logicalSize: selection.size)
         let captureRequest = CaptureRequest(
             id: request.id,
             outputPath: request.outputPath,
@@ -2228,7 +2252,8 @@ func captureScrollRegion(
             displayId: request.displayId,
             selection: selection,
             screenFrame: screen.frame,
-            initialCapture: initialCapture
+            initialCapture: initialCapture,
+            regionOnly: true
         ) { result in
             switch result {
             case .success(let output):
@@ -2245,7 +2270,8 @@ func captureScrollRegion(
                     screenVisibleBottom: nil,
                     action: "long",
                     error: nil,
-                    overlayHeld: false
+                    overlayHeld: false,
+                    parts: output.parts
                 )
             case .failure(let error):
                 response = CaptureResponse(
@@ -2264,8 +2290,10 @@ func captureScrollRegion(
                     overlayHeld: false
                 )
             }
-            application.stop(nil)
-            CFRunLoopStop(CFRunLoopGetMain())
+            // 独立 --scroll-region 进程在 AppKit 嵌套运行循环内完成，直接返回结果。
+            traceTiming("scroll-region finished", since: startedAt)
+            ScreenCaptureSelectionCLI.emit(response)
+            exit(0)
         }
         trace(
             String(

@@ -482,18 +482,27 @@ impl Database {
     }
 
     pub fn insert_capture(&self, capture: NewCapture) -> Result<ActivityRecord, String> {
-        let title = capture_title(&capture.mode).to_string();
-        let search_text = format!(
-            "{} {} {}",
-            title,
-            capture.mode,
-            capture.source_app_name.as_deref().unwrap_or_default()
-        );
-        {
-            let mut connection = self.connection.lock().unwrap();
-            let transaction = connection
-                .transaction()
-                .map_err(|error| error.to_string())?;
+        self.insert_capture_batch(std::slice::from_ref(&capture))?;
+        self.get_activity(&capture.id)
+    }
+
+    pub fn insert_capture_batch(&self, items: &[NewCapture]) -> Result<(), String> {
+        let mut connection = self.connection.lock().unwrap();
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        for (index, capture) in items.iter().enumerate() {
+            let title = if items.len() > 1 {
+                format!("长截图（{}/{}）", index + 1, items.len())
+            } else {
+                capture_title(&capture.mode).to_string()
+            };
+            let search_text = format!(
+                "{} {} {}",
+                title,
+                capture.mode,
+                capture.source_app_name.as_deref().unwrap_or_default()
+            );
             transaction
                 .execute(
                     "INSERT INTO activities
@@ -526,9 +535,8 @@ impl Database {
                     ],
                 )
                 .map_err(|error| error.to_string())?;
-            transaction.commit().map_err(|error| error.to_string())?;
         }
-        self.get_activity(&capture.id)
+        transaction.commit().map_err(|error| error.to_string())
     }
 
     pub fn set_capture_copied_to_clipboard(
@@ -2102,7 +2110,7 @@ fn capture_title(mode: &str) -> &'static str {
         "fullscreen" => "全屏截图",
         "long" => "长截图",
         "repeat" => "重复上次区域",
-        _ => "区域截图",
+        _ => "截图",
     }
 }
 
@@ -2140,6 +2148,41 @@ mod tests {
     }
 
     #[test]
+    fn long_parts_are_numbered_and_inserted_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        let first = NewCapture {
+            id: "a".into(),
+            path: create_test_png_named(dir.path(), "a.png"),
+            mode: "long".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: "2026-12-15T11:00:00.002Z".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        };
+        assert!(db
+            .insert_capture_batch(&[first.clone(), first.clone()])
+            .is_err());
+        assert!(db
+            .list_activities(ActivityQuery::default())
+            .unwrap()
+            .is_empty());
+        let second = NewCapture {
+            id: "b".into(),
+            path: create_test_png_named(dir.path(), "b.png"),
+            created_at: "2026-12-15T11:00:00.001Z".into(),
+            ..first.clone()
+        };
+        db.insert_capture_batch(&[first, second]).unwrap();
+        let items = db.list_activities(ActivityQuery::default()).unwrap();
+        assert_eq!(items[0].title, "长截图（1/2）");
+        assert_eq!(items[1].title, "长截图（2/2）");
+    }
+
+    #[test]
     fn stores_and_lists_capture_history() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
@@ -2162,7 +2205,7 @@ mod tests {
         let items = db.list_activities(ActivityQuery::default()).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, "capture");
-        assert_eq!(items[0].title, "区域截图");
+        assert_eq!(items[0].title, "截图");
         assert_eq!(items[0].width, Some(4));
         assert_eq!(items[0].height, Some(3));
         assert!(items[0].path.is_some());

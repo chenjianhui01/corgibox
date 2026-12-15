@@ -13,8 +13,8 @@ const api = vi.hoisted(() => {
     shortcuts: {
       regionCapture: "F1",
       regionCaptureAlt: "Control+Alt+A",
-      windowCapture: "F2",
-      windowCaptureAlt: "Control+Alt+W",
+      windowCapture: "",
+      windowCaptureAlt: "",
       fullscreenCapture: "Control+Alt+F",
       longCapture: "Control+Alt+L",
       screenshotOcr: "Control+Alt+O",

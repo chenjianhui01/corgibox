@@ -57,22 +57,22 @@ const shortcutRows: Array<{
 }> = [
   {
     key: "regionCapture",
-    label: "区域截图",
-    detail: "拖动选择屏幕区域",
+    label: "截图",
+    detail: "单击选中窗口，拖动自由框选",
   },
   {
     key: "regionCaptureAlt",
-    label: "区域截图（备用）",
+    label: "截图（备用）",
     detail: "可留空或设置为另一组组合键",
   },
   {
     key: "windowCapture",
-    label: "窗口截图",
-    detail: "打开窗口选择器",
+    label: "截图（旧快捷键）",
+    detail: "沿用旧版自定义快捷键，清空后移除此项",
   },
   {
     key: "windowCaptureAlt",
-    label: "窗口截图（备用）",
+    label: "截图（旧备用键）",
     detail: "可留空或设置为另一组组合键",
   },
   {
@@ -997,6 +997,7 @@ export function SettingsView() {
             <div className="shortcut-list">
               {shortcutRows.map((row) => {
                 const value = settings.shortcuts[row.key];
+                if (row.key.startsWith("windowCapture") && !value) return null;
                 const isRecording = recording === row.key;
                 return (
                   <div className="shortcut-row" key={row.key}>

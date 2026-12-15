@@ -14,6 +14,7 @@ pub struct ClipboardMonitorState {
     paused: Arc<AtomicBool>,
     interval_ms: Arc<AtomicU64>,
     suppressed_hash: Arc<Mutex<Option<String>>>,
+    own_png_change: Arc<Mutex<Option<i64>>>,
 }
 
 impl ClipboardMonitorState {
@@ -25,9 +26,30 @@ impl ClipboardMonitorState {
         self.interval_ms.store(interval_ms, Ordering::Relaxed);
     }
 
+    // 长图已有 PNG，直接发布压缩数据。按本次系统剪贴板代数跳过监控回读。
+    #[cfg(target_os = "macos")]
+    pub fn copy_png(&self, bytes: Vec<u8>) -> bool {
+        objc2::rc::autoreleasepool(|_| {
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            let mut own = self.own_png_change.lock().unwrap();
+            *own = write_png(&board, bytes);
+            own.is_some()
+        })
+    }
+
     pub fn suppress_hash(&self, hash: String) {
         *self.suppressed_hash.lock().unwrap() = Some(hash);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn write_png(board: &objc2_app_kit::NSPasteboard, bytes: Vec<u8>) -> Option<i64> {
+    let data = objc2_foundation::NSData::from_vec(bytes);
+    let change = board.clearContents();
+    // SAFETY: AppKit 的全局 PNG 类型常量在进程生命周期内有效。
+    board
+        .setData_forType(Some(&data), unsafe { objc2_app_kit::NSPasteboardTypePNG })
+        .then_some(change as i64)
 }
 
 pub fn start_monitor(
@@ -42,10 +64,12 @@ pub fn start_monitor(
         paused: Arc::new(AtomicBool::new(paused)),
         interval_ms: interval_ms.clone(),
         suppressed_hash: Arc::new(Mutex::new(None)),
+        own_png_change: Arc::new(Mutex::new(None)),
     };
     let paused = state.paused.clone();
     let interval = state.interval_ms.clone();
     let suppressed_hash = state.suppressed_hash.clone();
+    let own_png_change = state.own_png_change.clone();
     let source_icons_dir = app
         .path()
         .app_data_dir()
@@ -87,6 +111,11 @@ pub fn start_monitor(
                         continue;
                     }
                     last_change_count = Some(change_count);
+                    if own_png_change.lock().unwrap().take() == Some(change_count) {
+                        last_hash.clear();
+                        sleep_for_interval(&interval);
+                        continue;
+                    }
                 }
 
                 if let Ok(text) = clipboard.get_text() {
@@ -262,6 +291,25 @@ pub fn should_ignore_text(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn png_round_trip_uses_an_isolated_pasteboard() {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};
+        objc2::rc::autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(4, 1000)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            let data = png.into_inner();
+            let count = write_png(&board, data.clone());
+            assert_eq!(count, Some(board.changeCount() as i64));
+            let read = board.dataForType(unsafe { NSPasteboardTypePNG }).unwrap();
+            assert_eq!(read.to_vec(), data);
+            board.clearContents();
+        });
+    }
 
     #[test]
     fn ignores_private_keys_and_common_tokens() {

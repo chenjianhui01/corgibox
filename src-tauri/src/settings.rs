@@ -34,8 +34,8 @@ impl Default for ShortcutSettings {
         Self {
             region_capture: "F1".to_string(),
             region_capture_alt: "Control+Alt+A".to_string(),
-            window_capture: "F2".to_string(),
-            window_capture_alt: "Control+Alt+W".to_string(),
+            window_capture: String::new(),
+            window_capture_alt: String::new(),
             fullscreen_capture: "Control+Alt+F".to_string(),
             long_capture: "Control+Alt+L".to_string(),
             screenshot_ocr: "Control+Alt+O".to_string(),
@@ -51,6 +51,13 @@ impl ShortcutSettings {
         normalized.region_capture_alt = normalized.region_capture_alt.trim().to_string();
         normalized.window_capture = normalized.window_capture.trim().to_string();
         normalized.window_capture_alt = normalized.window_capture_alt.trim().to_string();
+        // 旧版默认键不再占用，全局自定义键仍可在设置中修改或清除。
+        if normalized.window_capture == "F2" {
+            normalized.window_capture.clear();
+        }
+        if normalized.window_capture_alt == "Control+Alt+W" {
+            normalized.window_capture_alt.clear();
+        }
         normalized.fullscreen_capture = normalized.fullscreen_capture.trim().to_string();
         normalized.long_capture = normalized.long_capture.trim().to_string();
         normalized.screenshot_ocr = normalized.screenshot_ocr.trim().to_string();
@@ -83,24 +90,20 @@ impl ShortcutSettings {
 
     fn bindings(&self) -> Vec<(ShortcutAction, &'static str, &str)> {
         vec![
+            (ShortcutAction::RegionCapture, "截图", &self.region_capture),
             (
                 ShortcutAction::RegionCapture,
-                "区域截图",
-                &self.region_capture,
-            ),
-            (
-                ShortcutAction::RegionCapture,
-                "区域截图备用",
+                "截图备用",
                 &self.region_capture_alt,
             ),
             (
-                ShortcutAction::WindowCapture,
-                "窗口截图",
+                ShortcutAction::RegionCapture,
+                "截图旧快捷键",
                 &self.window_capture,
             ),
             (
-                ShortcutAction::WindowCapture,
-                "窗口截图备用",
+                ShortcutAction::RegionCapture,
+                "截图旧备用键",
                 &self.window_capture_alt,
             ),
             (
@@ -292,7 +295,6 @@ impl HistoryMaintenanceStore {
 #[derive(Debug, Clone, Copy)]
 enum ShortcutAction {
     RegionCapture,
-    WindowCapture,
     FullscreenCapture,
     LongCapture,
     ScreenshotOcr,
@@ -360,10 +362,6 @@ fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
         ShortcutAction::RegionCapture => crate::unified_capture_overlay::start_background(
             app.clone(),
             crate::unified_capture_overlay::UnifiedCaptureIntent::Region,
-        ),
-        ShortcutAction::WindowCapture => crate::unified_capture_overlay::start_background(
-            app.clone(),
-            crate::unified_capture_overlay::UnifiedCaptureIntent::Window,
         ),
         ShortcutAction::FullscreenCapture => crate::unified_capture_overlay::start_background(
             app.clone(),
@@ -570,7 +568,7 @@ mod tests {
         let settings = AppSettings::default();
         assert_eq!(settings.clipboard_interval_ms, 1_000);
         assert_eq!(settings.shortcuts.region_capture, "F1");
-        assert_eq!(settings.shortcuts.window_capture, "F2");
+        assert!(settings.shortcuts.window_capture.is_empty());
         assert_eq!(settings.shortcuts.long_capture, "Control+Alt+L");
         assert!(!settings.clipboard_paused);
         assert_eq!(settings.history_auto_cleanup_days, 0);
@@ -701,5 +699,16 @@ mod tests {
         assert_eq!(loaded.clipboard_interval_ms, 500);
         assert!(!loaded.clipboard_paused);
         assert_eq!(loaded.shortcuts.region_capture, "F1");
+        assert!(loaded.shortcuts.window_capture.is_empty());
+        assert!(loaded.shortcuts.window_capture_alt.is_empty());
+        let mut custom = loaded.shortcuts;
+        custom.window_capture = "F9".into();
+        let custom = custom.normalize().unwrap();
+        assert!(custom
+            .bindings()
+            .iter()
+            .any(
+                |(action, _, key)| matches!(action, ShortcutAction::RegionCapture) && *key == "F9"
+            ));
     }
 }

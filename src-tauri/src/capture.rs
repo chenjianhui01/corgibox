@@ -19,31 +19,12 @@ pub struct CaptureRecord {
     pub preview_data_url: String,
 }
 
-pub async fn finalize_capture_record(
-    app: AppHandle,
-    store: LogStore,
-    database: Database,
-    record: CaptureRecord,
-) -> Result<CaptureRecord, String> {
-    finalize_capture_record_inner(app, store, database, record, None).await
-}
-
 pub async fn finalize_capture_record_with_image(
     app: AppHandle,
     store: LogStore,
     database: Database,
     record: CaptureRecord,
     image: image::DynamicImage,
-) -> Result<CaptureRecord, String> {
-    finalize_capture_record_inner(app, store, database, record, Some(image)).await
-}
-
-async fn finalize_capture_record_inner(
-    app: AppHandle,
-    store: LogStore,
-    database: Database,
-    record: CaptureRecord,
-    image: Option<image::DynamicImage>,
 ) -> Result<CaptureRecord, String> {
     tauri::async_runtime::spawn_blocking(move || {
         finalize_capture(&app, &store, &database, record, image)
@@ -57,16 +38,9 @@ fn finalize_capture(
     store: &LogStore,
     database: &Database,
     mut record: CaptureRecord,
-    image: Option<image::DynamicImage>,
+    image: image::DynamicImage,
 ) -> Result<CaptureRecord, String> {
     let finalize_started = Instant::now();
-    let image_started = Instant::now();
-    let image = match image {
-        Some(image) => image,
-        None => image::open(&record.path).map_err(|error| format!("无法读取截图：{error}"))?,
-    };
-    let image_ms = image_started.elapsed().as_millis();
-
     let preview_started = Instant::now();
     let preview = database.save_capture_preview(&record.id, &image);
     let preview_ms = preview_started.elapsed().as_millis();
@@ -83,9 +57,8 @@ fn finalize_capture(
         LogLevel::Info,
         "capture",
         &format!(
-            "screenshot finalized copied={} image_ms={} clipboard_ms={} preview_ms={} finalize_ms={}",
+            "screenshot finalized copied={} clipboard_ms={} preview_ms={} finalize_ms={}",
             copied_to_clipboard,
-            image_ms,
             clipboard_ms,
             preview_ms,
             finalize_started.elapsed().as_millis()

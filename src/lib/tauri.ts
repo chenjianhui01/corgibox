@@ -37,8 +37,8 @@ export const defaultAppSettings: AppSettings = {
   shortcuts: {
     regionCapture: "F1",
     regionCaptureAlt: "Control+Alt+A",
-    windowCapture: "F2",
-    windowCaptureAlt: "Control+Alt+W",
+    windowCapture: "",
+    windowCaptureAlt: "",
     fullscreenCapture: "Control+Alt+F",
     longCapture: "Control+Alt+L",
     screenshotOcr: "Control+Alt+O",
@@ -394,7 +394,6 @@ export type UnifiedCaptureAction =
 
 export type UnifiedCaptureIntent =
   | "region"
-  | "window"
   | "fullscreen"
   | "long"
   | "ocr"

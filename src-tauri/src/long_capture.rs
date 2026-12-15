@@ -1,7 +1,8 @@
-use crate::capture::{self, CaptureRecord};
+use crate::capture::CaptureRecord;
 use crate::logging::{LogLevel, LogStore};
 use crate::native_selection::{find_helper, NativeSelectionState};
 use crate::storage::{Database, NewCapture};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -12,10 +13,16 @@ use tauri::{AppHandle, Emitter, Manager};
 #[serde(rename_all = "camelCase")]
 struct LongCaptureResponse {
     id: String,
-    selection_path: Option<String>,
-    width: Option<u32>,
-    height: Option<u32>,
+    parts: Option<Vec<ScrollPart>>,
     error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScrollPart {
+    path: String,
+    width: u32,
+    height: u32,
+    preview: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -137,49 +144,82 @@ fn run_capture_from_region(
     if let Some(error) = response.error {
         return Err(error);
     }
-    let selected_path = response
-        .selection_path
-        .ok_or_else(|| "长截图没有返回图片".to_string())?;
-    let (width, height) = image::image_dimensions(&selected_path)
-        .map_err(|error| format!("无法读取长截图：{error}"))?;
-    let record = CaptureRecord {
-        id: id.clone(),
-        path: selected_path,
-        mode: "long".to_string(),
-        captured_at: timestamp.to_rfc3339(),
-        width: response.width.unwrap_or(width),
-        height: response.height.unwrap_or(height),
-        copied_to_clipboard: None,
-        preview_data_url: String::new(),
-    };
+    let parts = response
+        .parts
+        .filter(|v| (1..=8).contains(&v.len()))
+        .ok_or_else(|| "长截图没有返回有效分段".to_string())?;
+    let mut captures = Vec::with_capacity(parts.len());
+    for (index, part) in parts.iter().enumerate() {
+        let expected = if index == 0 {
+            output_path.clone()
+        } else {
+            output_path.with_extension(format!("part-{}.png", index + 1))
+        };
+        if expected != std::path::Path::new(&part.path)
+            || image::image_dimensions(&expected).ok() != Some((part.width, part.height))
+            || part.height > 30_000
+            || u64::from(part.width) * u64::from(part.height) > 72_000_000
+        {
+            return Err("长截图分段校验失败".into());
+        }
+        captures.push(NewCapture {
+            id: if parts.len() == 1 {
+                id.clone()
+            } else {
+                format!("{id}-part-{}-of-{}", index + 1, parts.len())
+            },
+            path: part.path.clone(),
+            mode: "long".into(),
+            width: part.width,
+            height: part.height,
+            copied_to_clipboard: false,
+            created_at: (timestamp - chrono::Duration::milliseconds(index as i64))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            source_app_name: source_app.name.clone(),
+            source_app_bundle_id: source_app.bundle_id.clone(),
+            source_app_icon_path: source_app.icon_path.clone(),
+        });
+    }
     let database = app.state::<Database>();
-    database.insert_capture(NewCapture {
-        id: record.id.clone(),
-        path: record.path.clone(),
-        mode: record.mode.clone(),
-        width: record.width,
-        height: record.height,
-        copied_to_clipboard: false,
-        created_at: record.captured_at.clone(),
-        source_app_name: source_app.name,
-        source_app_bundle_id: source_app.bundle_id,
-        source_app_icon_path: source_app.icon_path,
-    })?;
-    let store = app.state::<LogStore>().inner().clone();
-    let database = app.state::<Database>().inner().clone();
-    let finalized = tauri::async_runtime::block_on(capture::finalize_capture_record(
-        app.clone(),
-        store,
-        database,
-        record,
-    ))?;
-    // 等待剪贴板和缩略图释放全尺寸像素后再让 WebKit 加载。
-    crate::windows::show_capture_editor(
-        app,
-        &finalized.id,
-        &finalized.path,
-        finalized.width,
-        finalized.height,
-    )?;
-    Ok(finalized)
+    if let Err(error) = database.insert_capture_batch(&captures) {
+        for part in &parts {
+            let _ = fs::remove_file(&part.path);
+        }
+        return Err(error);
+    }
+    let store = app.state::<LogStore>();
+    for (item, part) in captures.iter().zip(&parts) {
+        // 只解码原生端提供的缩略图。预览失败不影响原图和编辑器。
+        let thumb = part
+            .preview
+            .as_ref()
+            .and_then(|text| STANDARD.decode(text).ok())
+            .and_then(|bytes| image::load_from_memory(&bytes).ok());
+        if thumb
+            .and_then(|image| database.save_capture_preview(&item.id, &image).ok())
+            .is_none()
+        {
+            let _ = store.append(LogLevel::Warn, "long_capture", "长截图缩略图待补建");
+        }
+    }
+    let first = &captures[0];
+    let copied = parts.len() == 1
+        && fs::read(&first.path).is_ok_and(|bytes| {
+            app.state::<crate::clipboard::ClipboardMonitorState>()
+                .copy_png(bytes)
+        });
+    if copied {
+        database.set_capture_copied_to_clipboard(&first.id, true)?;
+    }
+    crate::windows::show_capture_editor(app, &first.id, &first.path, first.width, first.height)?;
+    Ok(CaptureRecord {
+        id: first.id.clone(),
+        path: first.path.clone(),
+        mode: first.mode.clone(),
+        captured_at: first.created_at.clone(),
+        width: first.width,
+        height: first.height,
+        copied_to_clipboard: Some(copied),
+        preview_data_url: String::new(),
+    })
 }

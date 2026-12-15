@@ -14,7 +14,6 @@ import {
   Pin,
   ScanText,
   Search,
-  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -145,14 +144,6 @@ function shouldShowStatusToast(message: string, permissionDenied: boolean) {
     /(失败|异常|错误|超时)/.test(message)
   );
 }
-
-const captureModeLabels: Record<CaptureMode | "repeat", string> = {
-  region: "区域截图",
-  window: "窗口截图",
-  fullscreen: "全屏截图",
-  long: "长截图",
-  repeat: "重复上次区域",
-};
 
 function formatTime(value: string) {
   return new Date(value).toLocaleString("zh-CN", {
@@ -366,23 +357,13 @@ export function ActivityView({
     };
   }, [loadActivities]);
 
-  const runCapture = async (mode: CaptureMode) => {
+  const runCapture = async (mode: Exclude<CaptureMode, "window">) => {
     setBusyMode(mode);
     setPermissionDenied(false);
-    setStatus(
-      mode === "window"
-        ? "请选择要截取的窗口…"
-        : "正在截图，请拖动选择区域…",
-    );
+    setStatus("正在准备截图…");
     try {
       await startUnifiedCapture(mode);
-      setStatus(
-        mode === "window"
-          ? "请选择要截取的窗口…"
-          : mode === "fullscreen"
-            ? "正在准备全屏截图…"
-            : "请拖动框选截图区域…",
-      );
+      setStatus("单击选中窗口，或拖动框选区域…");
     } catch (error) {
       const message = String(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
@@ -630,14 +611,6 @@ export function ActivityView({
           <button
             className="secondary-button"
             disabled={busyMode !== null}
-            onClick={() => void runCapture("window")}
-          >
-            <Square size={16} />
-            窗口截图
-          </button>
-          <button
-            className="secondary-button"
-            disabled={busyMode !== null}
             onClick={() => void handleScreenshotOcr()}
           >
             <ScanText size={16} />
@@ -657,7 +630,7 @@ export function ActivityView({
             onClick={() => void runCapture("region")}
           >
             <Crop size={16} />
-            {busyMode ? "正在截图…" : "区域截图"}
+            {busyMode ? "正在截图…" : "截图"}
           </button>
         </div>
       </header>

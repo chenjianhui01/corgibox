@@ -262,7 +262,7 @@ export function CaptureAssist({
           }}
         >
           <span style={{ top: snap.y < 28 ? 4 : -26 }}>
-            {snap.ownerName} · 单击选中　⌥ 暂停吸附
+            {snap.ownerName}{snap.title && snap.title !== snap.ownerName ? " · " + snap.title : ""} · 单击选中　⌥ 暂停吸附
           </span>
         </div>
       )}

@@ -65,6 +65,7 @@ export function CaptureEditor() {
   const annotationRef = useRef<AnnotationCanvasHandle>(null);
   const loadStartedAt = useRef(performance.now());
   const [capture, setCapture] = useState<CaptureImage | null>(null);
+  const part = capture?.id.match(/-part-(\d+)-of-(\d+)$/);
   const [annotationReady, setAnnotationReady] = useState(false);
   const [annotationSource, setAnnotationSource] =
     useState<AnnotationCanvasSource | null>(null);
@@ -492,7 +493,10 @@ export function CaptureEditor() {
   return (
     <main className="editor-page" onPointerDown={handleBackgroundPointerDown}>
       <section className="editor-stage">
-        <span className="editor-status">{status}</span>
+        <span className="editor-status">
+          {part && "长截图 " + part[1] + "/" + part[2] + " · 所有分段已保存到历史 · "}
+          {status}
+        </span>
         <div className="editor-scroll-area">
           <AnnotationCanvas
             ref={annotationRef}

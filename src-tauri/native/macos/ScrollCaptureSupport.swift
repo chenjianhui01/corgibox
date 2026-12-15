@@ -6,7 +6,14 @@ import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
+struct ScrollPart: Encodable {
+    let path: String
+    let width, height: Int
+    let preview: Data?
+}
+
 struct ScrollCaptureOutput {
+    let parts: [ScrollPart]
     let path: String
     let width: Int
     let height: Int
@@ -193,6 +200,11 @@ enum ScrollCaptureSelfTest {
                 )
                 _ = stitcher.add(next)
             }
+            guard stitcher.preview() != nil, stitcher.undo(), stitcher.undo(),
+                  stitcher.outputHeight == 260 + 240 else { return false }
+            for offset in offsets.suffix(2) {
+                _ = stitcher.add(frame(page: page, width: width, frameHeight: frameHeight, offset: offset, footerRows: 28))
+            }
             let expectedHeight = frameHeight + 120 * (offsets.count - 1)
             guard let image = stitcher.finish(),
                   abs(image.height - expectedHeight) <= 2 else {
@@ -202,6 +214,7 @@ enum ScrollCaptureSelfTest {
                 )
                 return false
             }
+            try verifyMatching()
             let path = "/tmp/corgibox-scroll-selftest.png"
             guard writePNG(
                 image,
@@ -221,6 +234,87 @@ enum ScrollCaptureSelfTest {
             )
             return false
         }
+    }
+
+    private static func verifyMatching() throws {
+        let width = 360, height = 420
+        func sample(_ offset: Int, animate: Bool = false, repeated: Bool = false) -> PixelFrame {
+            var pixels = [UInt8](repeating: 255, count: width * height * 4)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    let row = repeated ? (y + offset) % 40 : y + offset
+                    var shade = (row * 37 + (x / 9) * 17 + row / 7) % 226
+                    if x < 84 || y < 64 || y >= height - 38 { shade = (x + y) % 110 }
+                    if animate && x > 296 && y > 88 && y < 140 { shade = 0 }
+                    for c in 0..<3 { pixels[i+c] = UInt8(shade) }
+                }
+            }
+            return PixelFrame(width: width, height: height, pixels: pixels)
+        }
+        let stitch = try ScrollStitcher(firstFrame: sample(0))
+        func check(_ ok: Bool, _ name: String) throws {
+            if !ok { throw ScrollCaptureError.image("自检失败 " + name) }
+        }
+        for offset in [47, 103, 195] {
+            let before = stitch.outputHeight
+            let result = stitch.add(sample(offset, animate: offset == 103))
+            guard case .appended = result else { throw ScrollCaptureError.image("动态区域未对齐 " + String(offset)) }
+            try check(stitch.outputHeight == height + offset && stitch.outputHeight > before, "固定边缘")
+        }
+        let good = stitch.outputHeight
+        _ = stitch.add(sample(786, repeated: true))
+        try check(stitch.outputHeight == good, "拒绝错误跳帧")
+        _ = stitch.add(sample(254))
+        try check(stitch.outputHeight == good + 59, "回滚后恢复")
+        let table = try ScrollStitcher(firstFrame: sample(0, repeated: true))
+        _ = table.add(sample(17, repeated: true))
+        try check(table.acceptedFrames == 0, "重复行歧义")
+        // Retina 文本页，白色行间距和非整数缩放不能吞行或错位。
+        let w = 720, h = 1346
+        var document = [UInt8](repeating: 255, count: w * 4000 * 4)
+        for y in 0..<4000 where y % 37 < 22 {
+            for x in 16..<(w - 120) where (x / 6 + y / 37 * 3 + y / 5) % 11 < 6 {
+                let i = (y * w + x) * 4
+                document[i] = UInt8(y / 37)
+                document[i+1] = 48
+                document[i+2] = 72
+            }
+        }
+        func text(_ y: Int) -> PixelFrame {
+            frame(page: document, width: w, frameHeight: h, offset: y, footerRows: 0)
+        }
+        let textPage = try ScrollStitcher(firstFrame: text(0))
+        for y in [127, 358, 688, 997, 1280] {
+            _ = textPage.add(text(y))
+            try check(textPage.outputHeight == h + y, "文本接缝 " + String(y) + " actual=" + String(textPage.outputHeight))
+        }
+        guard let final = textPage.finish(), let actual = final.dataProvider?.data else {
+            throw ScrollCaptureError.image("文本页结果丢失")
+        }
+        try check((actual as Data).elementsEqual(document.prefix(w * (h + 1280) * 4)), "文本逐像素一致")
+        let paged = try ScrollStitcher(firstFrame: text(0), pageRows: 911)
+        for y in [127, 358, 688, 997, 1280] { _ = paged.add(text(y)) }
+        try check(paged.parts == 3, "分段数量")
+        var combined = Data()
+        for page in 0..<paged.parts {
+            guard let data = paged.finish(page: page)?.dataProvider?.data else {
+                throw ScrollCaptureError.image("分段映射失败")
+            }
+            combined.append(data as Data)
+        }
+        try check(combined == (actual as Data), "跨页像素无重复无遗漏")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let exported = try ScrollCaptureController.export(paged, to: directory.appendingPathComponent("test.png"))
+        try check(exported.parts.count == 3 && exported.parts[1].path.hasSuffix("test.part-2.png"), "分段命名")
+        for part in exported.parts {
+            let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: part.path) as CFURL, nil)
+            let image = src.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            try check(image?.height == part.height && part.preview != nil, "实际分段 PNG")
+        }
+        print("scroll matching passed: fixed edges, animation, recovery, ambiguous rows")
     }
 
     private static func makePage(
@@ -352,8 +446,6 @@ private struct LumaFrame {
 private struct ScrollMatch {
     let shift: Int
     let fixedBottom: Int
-    let score: Double
-    let moved: Bool
 }
 
 private enum ScrollMatchResult {
@@ -378,6 +470,7 @@ private final class TiledCanvas {
     private let bytesPerRow: Int
     private let maxHeight: Int
     private let maxPixels: Int
+    var pageRows: Int { min(maxHeight, maxPixels / width) }
 
     init(width: Int, maxHeight: Int = 30_000) {
         self.width = width
@@ -406,14 +499,16 @@ private final class TiledCanvas {
             throw ScrollCaptureError.image("拼接区域无效")
         }
         let nextHeight = height + rowCount
-        guard nextHeight <= maxHeight,
-              nextHeight * width <= maxPixels else {
+        // 每段维持原有像素、行数限制，保留会话上限，避免临时文件无限增长。
+        guard nextHeight <= pageRows * 8 else {
             throw ScrollCaptureError.limit
         }
         let start = startRow * frame.bytesPerRow
         let end = start + rowCount * bytesPerRow
         guard let spool else { throw ScrollCaptureError.image("无法创建长截图临时文件") }
         // 每次写入最多 512 行，避免数组扩容和最终 Data(pixels) 的整图复制。
+        var committed = false
+        defer { if !committed { clearerr(spool); fseek(spool, height * bytesPerRow, SEEK_SET) } }
         try frame.pixels.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress, end <= buffer.count else {
                 throw ScrollCaptureError.image("截图数据不完整")
@@ -425,6 +520,7 @@ private final class TiledCanvas {
                 }
             }
         }
+        committed = true
         height = nextHeight
     }
 
@@ -435,17 +531,56 @@ private final class TiledCanvas {
         height -= count
     }
 
-    func makeImage() -> CGImage? {
-        let length = bytesPerRow * height
-        guard let spool, length > 0, fflush(spool) == 0, ftell(spool) == length,
-              let address = mmap(nil, length, PROT_READ, MAP_PRIVATE, fileno(spool), 0),
+    // pread 不改变拼接文件当前写入位置，撤销无需保留多张原始帧。
+    func readRows(_ start: Int, _ count: Int) -> [UInt8]? {
+        guard let spool, start >= 0, count > 0, start + count <= height, fflush(spool) == 0 else { return nil }
+        let size = count * bytesPerRow
+        var bytes = [UInt8](repeating: 0, count: size)
+        let n = bytes.withUnsafeMutableBytes {
+            pread(fileno(spool), $0.baseAddress!, size, off_t(start * bytesPerRow))
+        }
+        return n == size ? bytes : nil
+    }
+
+    // 只抽取末尾可见行，预览的开销不随长图总高度增加。
+    func preview() -> CGImage? {
+        guard let spool, height > 0, fflush(spool) == 0 else { return nil }
+        let step = max(1, (width + 599) / 600)
+        let w = width / step, h = min(240, max(1, height / step))
+        var row = [UInt8](repeating: 0, count: bytesPerRow)
+        var small = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            let source = max(0, height - (h - y) * step)
+            let n = row.withUnsafeMutableBytes {
+                pread(fileno(spool), $0.baseAddress!, bytesPerRow, off_t(source * bytesPerRow))
+            }
+            guard n == bytesPerRow else { return nil }
+            for x in 0..<w {
+                let i = x * step * 4, j = (y * w + x) * 4
+                small[j] = row[i]; small[j+1] = row[i+1]; small[j+2] = row[i+2]
+            }
+        }
+        return PixelFrame(width: w, height: h, pixels: small).makeCGImage()
+    }
+
+    func makeImage(page: Int = 0) -> CGImage? {
+        let start = page * pageRows
+        let rows = min(pageRows, height - start)
+        let offset = bytesPerRow * start
+        let padding = offset % Int(getpagesize())
+        let length = bytesPerRow * rows
+        let mapped = length + padding
+        guard let spool, rows > 0, fflush(spool) == 0, ftell(spool) == bytesPerRow * height,
+              let address = mmap(nil, mapped, PROT_READ, MAP_PRIVATE, fileno(spool), off_t(offset - padding)),
               address != MAP_FAILED else { return nil }
-        madvise(address, length, MADV_SEQUENTIAL)
+        madvise(address, mapped, MADV_SEQUENTIAL)
         guard let provider = CGDataProvider(
-            dataInfo: nil, data: address, size: length,
-            releaseData: { _, data, size in munmap(UnsafeMutableRawPointer(mutating: data), size) }
+            dataInfo: address, data: address.advanced(by: padding), size: length,
+            releaseData: { base, data, size in
+                if let base { munmap(base, size + UnsafeRawPointer(base).distance(to: data)) }
+            }
         ) else {
-            munmap(address, length)
+            munmap(address, mapped)
             return nil
         }
         let bitmapInfo = CGBitmapInfo(rawValue:
@@ -454,7 +589,7 @@ private final class TiledCanvas {
         )
         return CGImage(
             width: width,
-            height: height,
+            height: rows,
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: bytesPerRow,
@@ -469,6 +604,29 @@ private final class TiledCanvas {
 }
 
 private final class ScrollStitcher: @unchecked Sendable {
+    private var references: [(frame: LumaFrame, distance: Int)] = []
+    private var checkpoints: [(height: Int, shift: Int)] = []
+    var canUndo: Bool { !checkpoints.isEmpty }
+    func preview() -> CGImage? { canvas.preview() }
+
+    func undo() -> Bool {
+        guard let mark = checkpoints.last else { return false }
+        let body = previous.height - footerRows
+        guard var bytes = canvas.readRows(mark.height - body, body) else { return false }
+        bytes.append(contentsOf: previous.pixels.suffix(footerRows * previous.bytesPerRow))
+        canvas.removeTrailingRows(canvas.height - mark.height)
+        guard canvas.height == mark.height else { return false }
+        checkpoints.removeLast()
+        references.removeAll()
+        acceptedFrames -= 1
+        lastShift = mark.shift
+        previous = PixelFrame(width: previous.width, height: previous.height, pixels: bytes)
+        previousLuma = LumaFrame(previous)
+        lastFrame = previous
+        lastFingerprint = previous.fingerprint
+        return true
+    }
+
     private var previous: PixelFrame
     private var previousLuma: LumaFrame
     private let canvas: TiledCanvas
@@ -479,12 +637,12 @@ private final class ScrollStitcher: @unchecked Sendable {
     private var lastFrame: PixelFrame
     private var lastFingerprint: UInt64
 
-    init(firstFrame: PixelFrame) throws {
+    init(firstFrame: PixelFrame, pageRows: Int = 30_000) throws {
         previous = firstFrame
         previousLuma = LumaFrame(firstFrame)
         lastFrame = firstFrame
         lastFingerprint = firstFrame.fingerprint
-        canvas = TiledCanvas(width: firstFrame.width)
+        canvas = TiledCanvas(width: firstFrame.width, maxHeight: pageRows)
         try canvas.appendFull(firstFrame)
     }
 
@@ -499,42 +657,15 @@ private final class ScrollStitcher: @unchecked Sendable {
         }
         let currentLuma = LumaFrame(frame)
         let changeRatio = previous.changedSampleRatio(from: frame)
-        if changeRatio < 0.012 {
-            acceptNoMovement(
-                frame,
-                luma: currentLuma,
-                fingerprint: fingerprint
-            )
-            return .noMovement
-        }
-        let result = Self.match(
-            previous: previous,
-            current: frame,
-            previousLuma: previousLuma,
-            currentLuma: currentLuma
-        )
+        // 小范围动画和不足三行的滚动不改变参考帧，小步位移需要累积。
+        if changeRatio < 0.008 { return .noMovement }
+        let result = Self.match(previous: previous, current: frame, previousLuma: previousLuma,
+                                currentLuma: currentLuma, references: references, footer: footerRows)
         switch result {
-        case .failed:
-            return .noMatch
-        case .noMovement:
-            acceptNoMovement(
-                frame,
-                luma: currentLuma,
-                fingerprint: fingerprint
-            )
-            return .noMovement
+        case .failed: return .noMatch
+        case .noMovement: return .noMovement
         case .matched(let match):
-            guard match.moved else {
-                acceptNoMovement(
-                    frame,
-                    luma: currentLuma,
-                    fingerprint: fingerprint
-                )
-                return .noMovement
-            }
-            guard match.shift > 0 else {
-                return .noMatch
-            }
+            guard match.shift >= 3 else { return .noMovement }
             if !footerDetached {
                 if match.fixedBottom > footerRows {
                     footerRows = match.fixedBottom
@@ -550,36 +681,33 @@ private final class ScrollStitcher: @unchecked Sendable {
                 : match.fixedBottom
             let available = max(0, frame.height - activeFooter)
             let newRows = min(match.shift, available)
-            guard newRows >= 3 else {
-                acceptNoMovement(
-                    frame,
-                    luma: currentLuma,
-                    fingerprint: fingerprint
-                )
-                return .noMovement
-            }
+            guard newRows >= 3 else { return .noMovement }
             let startRow = max(0, available - newRows)
+            let mark = (canvas.height, lastShift)
             do {
+                if canvas.height + newRows + footerRows > canvas.pageRows * 8 { return .heightLimit }
                 try canvas.append(
                     frame,
                     startRow: startRow,
                     rowCount: newRows
                 )
             } catch ScrollCaptureError.limit {
-                previous = frame
-                previousLuma = currentLuma
-                lastFrame = frame
-                lastFingerprint = fingerprint
-                lastShift = match.shift
                 return .heightLimit
             } catch {
                 return .noMatch
             }
+            references = references.compactMap { ref in
+                let distance = ref.distance + match.shift
+                return distance < frame.height * 3 / 4 ? (ref.frame, distance) : nil
+            }
+            references.insert((previousLuma, match.shift), at: 0)
+            if references.count > 3 { references.removeLast() }
             previous = frame
             previousLuma = currentLuma
             lastFrame = frame
             lastFingerprint = fingerprint
             lastShift = match.shift
+            checkpoints.append(mark)
             acceptedFrames += 1
             return .appended(
                 shift: match.shift,
@@ -588,266 +716,158 @@ private final class ScrollStitcher: @unchecked Sendable {
         }
     }
 
-    func finish() -> CGImage? {
-        if footerDetached,
-           footerRows > 0,
-           canvas.height + footerRows <= 30_000 {
-            try? canvas.append(
-                lastFrame,
-                startRow: max(0, lastFrame.height - footerRows),
-                rowCount: footerRows
-            )
+    var parts: Int { (outputHeight + canvas.pageRows - 1) / canvas.pageRows }
+    func finish(page: Int = 0) -> CGImage? {
+        if footerDetached && footerRows > 0 {
+            do {
+                try canvas.append(lastFrame, startRow: lastFrame.height - footerRows, rowCount: footerRows)
+                footerDetached = false
+            } catch { return nil }
         }
-        return canvas.makeImage()
+        return canvas.makeImage(page: page)
     }
 
     var outputHeight: Int {
-        canvas.height
+        canvas.height + (footerDetached ? footerRows : 0)
     }
 
-    private func acceptNoMovement(
-        _ frame: PixelFrame,
-        luma: LumaFrame,
-        fingerprint: UInt64
-    ) {
-        previous = frame
-        previousLuma = luma
-        lastFrame = frame
-        lastFingerprint = fingerprint
-    }
-
-    private static func match(
-        previous: PixelFrame,
-        current: PixelFrame,
-        previousLuma: LumaFrame,
-        currentLuma: LumaFrame
-    ) -> ScrollMatchResult {
-        let coarse = coarseOffset(
-            previous: previousLuma,
-            current: currentLuma
-        )
-        guard let coarse else {
-            return .failed
-        }
-        let scaleY = Double(current.height) / Double(currentLuma.height)
-        let center = Int(
-            (Double(coarse.offset) * scaleY).rounded()
-        )
-        let radius = max(3, Int((8.0 / max(scaleY, 0.25)).rounded()))
-        let lower = max(1, center - radius)
-        let upper = min(
-            Int(Double(current.height) * 0.82),
-            center + radius
-        )
-        guard lower <= upper else {
-            return .failed
-        }
-        var bestOffset = 0
-        var bestScore = Double.infinity
-        for offset in lower...upper {
-            let score = physicalScore(
-                previous: previous,
-                current: current,
-                offset: offset
-            )
-            if score < bestScore {
-                bestScore = score
-                bestOffset = offset
-            }
-        }
-        let zeroScore = physicalScore(
-            previous: previous,
-            current: current,
-            offset: 0
-        )
-        if bestOffset <= 0 ||
-            bestScore > 22 ||
-            (bestScore > zeroScore * 0.82 &&
-                abs(bestScore - zeroScore) < 1.8) {
-            return bestScore <= 22 ? .noMovement : .failed
-        }
-        let fixedBottom = detectFixedBottom(
-            previous: previous,
-            current: current,
-            shift: bestOffset
-        )
-        return .matched(
-            ScrollMatch(
-                shift: bestOffset,
-                fixedBottom: fixedBottom,
-                score: bestScore,
-                moved: true
-            )
-        )
-    }
-
-    private static func coarseOffset(
-        previous: LumaFrame,
-        current: LumaFrame
-    ) -> (offset: Int, score: Double)? {
-        guard previous.width == current.width,
-              previous.height == current.height else {
-            return nil
-        }
-        let height = current.height
-        let width = current.width
-        let top = max(2, height * 5 / 100)
-        let bottom = max(2, height * 4 / 100)
-        let maxOffset = min(
-            height * 78 / 100,
-            height - top - bottom - 24
-        )
-        guard maxOffset > 8 else {
-            return nil
-        }
-        let columnMargin = max(1, width / 24)
-        let usableWidth = width - columnMargin * 2
-        let bandWidth = max(1, usableWidth / 3)
-        var best: (offset: Int, score: Double)?
-        for offset in 1...maxOffset {
-            let overlap = height - bottom - offset - top
-            guard overlap >= 24 else {
-                continue
-            }
-            let rowStep = max(1, overlap / 56)
-            var bandScores: [(score: Double, activity: Double)] = []
-            for band in 0..<3 {
-                let bandStart = columnMargin + band * bandWidth
-                let bandEnd = band == 2
-                    ? width - columnMargin
-                    : bandStart + bandWidth
-                let columnStep = max(1, max(1, bandEnd - bandStart) / 42)
-                var sum = 0.0
-                var lumaSum = 0.0
-                var lumaSquareSum = 0.0
-                var count = 0
-                var y = top
-                while y < height - bottom - offset {
-                    let previousY = y + offset
-                    var x = bandStart
-                    while x < bandEnd {
-                        sum += Double(abs(
-                            previous.value(x: x, y: previousY)
-                                - current.value(x: x, y: y)
-                        ))
-                        let luma = Double(current.value(x: x, y: y))
-                        lumaSum += luma
-                        lumaSquareSum += luma * luma
-                        count += 1
-                        x += columnStep
+    // 从边缘向内找连续静止带。只对匹配降权，不裁掉用户选择的侧栏。
+    private struct MotionArea {
+        let left, right, top, bottom: Int
+        init(_ a: LumaFrame, _ b: LumaFrame) {
+            func edge(_ count: Int, _ span: Int, _ horizontal: Bool, _ reverse: Bool) -> Int {
+                var busy = 0
+                for i in 0..<(count / 3) {
+                    let n = reverse ? count - i - 1 : i
+                    var changed = 0
+                    for p in stride(from: 0, to: span, by: max(1, span / 90)) {
+                        let x = horizontal ? p : n, y = horizontal ? n : p
+                        if abs(a.value(x: x, y: y) - b.value(x: x, y: y)) > 9 { changed += 1 }
                     }
-                    y += rowStep
+                    busy = changed >= 2 ? busy + 1 : 0
+                    if busy >= 2 { return max(0, i - 1) }
                 }
-                guard count > 0 else {
-                    bandScores.append((.infinity, 0))
-                    continue
-                }
-                let mean = lumaSum / Double(count)
-                let variance = max(
-                    0,
-                    lumaSquareSum / Double(count) - mean * mean
-                )
-                bandScores.append((
-                    score: sum / Double(count),
-                    activity: sqrt(variance)
-                ))
+                return count / 3
             }
-            let score = robustBandScore(bandScores)
-            if best == nil || score < best!.score {
-                best = (offset, score)
-            }
+            left = edge(a.width, a.height, false, false)
+            right = a.width - edge(a.width, a.height, false, true)
+            top = edge(a.height, a.width, true, false)
+            bottom = a.height - edge(a.height, a.width, true, true)
         }
-        return best
     }
 
-    private static func physicalScore(
-        previous: PixelFrame,
-        current: PixelFrame,
-        offset: Int
-    ) -> Double {
-        guard offset >= 0,
-              offset < current.height,
-              previous.width == current.width,
-              previous.height == current.height else {
-            return .infinity
-        }
-        let height = current.height
-        let width = current.width
-        let top = max(2, height * 5 / 100)
-        let bottom = max(2, height * 4 / 100)
-        let lower = top
-        let upper = height - bottom - offset
-        guard upper - lower >= 8 else {
-            return .infinity
-        }
-        let rowStep = max(1, (upper - lower) / 96)
-        let margin = max(2, width / 24)
-        let usable = max(1, width - margin * 2)
-        let bandWidth = max(1, usable / 3)
-        var bands: [(score: Double, activity: Double)] = []
-        for band in 0..<3 {
-            let startX = margin + band * bandWidth
-            let endX = band == 2
-                ? width - margin
-                : startX + bandWidth
-            let columnStep = max(1, max(1, endX - startX) / 72)
-            var sum = 0.0
-            var lumaSum = 0.0
-            var lumaSquareSum = 0.0
-            var count = 0
-            var y = lower
-            while y < upper {
-                let currentRow = y * current.bytesPerRow
-                let previousRow = (y + offset) * previous.bytesPerRow
-                var x = startX
-                while x < endX {
-                    let currentIndex = currentRow + x * 4
-                    let previousIndex = previousRow + x * 4
-                    let difference =
-                        abs(Int(current.pixels[currentIndex])
-                            - Int(previous.pixels[previousIndex]))
-                        + abs(Int(current.pixels[currentIndex + 1])
-                            - Int(previous.pixels[previousIndex + 1]))
-                        + abs(Int(current.pixels[currentIndex + 2])
-                            - Int(previous.pixels[previousIndex + 2]))
-                    sum += Double(difference) / 3.0
-                    let luma = Double(current.pixels[currentIndex])
-                    lumaSum += luma
-                    lumaSquareSum += luma * luma
+    // 先在缩略灰度图中取多个互不相邻的候选位移，保留重复表格的歧义信息。
+    private static func candidates(_ a: LumaFrame, _ b: LumaFrame, _ area: MotionArea) -> [Int] {
+        let end = min(a.height * 80 / 100, area.bottom - area.top - 12)
+        guard end >= 1 else { return [] }
+        var scores: [(Int, Double)] = []
+        for dy in 1...end {
+            let rows = area.bottom - area.top - dy
+            var sum = 0, count = 0
+            for y in stride(from: area.top, to: area.bottom - dy, by: max(1, rows / 56)) {
+                for x in stride(from: area.left, to: area.right, by: max(1, (area.right - area.left) / 48)) {
+                    let v = b.value(x: x, y: y)
+                    let old = a.value(x: x, y: y)
+                    let aligned = a.value(x: x, y: y + dy)
+                    if abs(old - v) < 5 && abs(v - aligned) < 5 { continue }
+                    sum += min(60, abs(aligned - v))
                     count += 1
-                    x += columnStep
                 }
-                y += rowStep
             }
-            guard count > 0 else {
-                bands.append((.infinity, 0))
-                continue
-            }
-            let mean = lumaSum / Double(count)
-            let variance = max(
-                0,
-                lumaSquareSum / Double(count) - mean * mean
-            )
-            bands.append((
-                score: sum / Double(count),
-                activity: sqrt(variance)
-            ))
+            if count >= 12 { scores.append((dy, Double(sum) / Double(count))) }
         }
-        return robustBandScore(bands)
+        var result: [Int] = []
+        for (offset, _) in scores.sorted(by: { $0.1 < $1.1 }) {
+            if result.allSatisfy({ abs($0 - offset) > 2 }) { result.append(offset) }
+            if result.count == 4 { break }
+        }
+        return result
     }
 
-    private static func robustBandScore(
-        _ bands: [(score: Double, activity: Double)]
-    ) -> Double {
-        let active = bands
-            .filter { $0.activity >= 1.0 }
-            .map(\.score)
-            .sorted()
-        if !active.isEmpty {
-            return active[active.count / 2]
+    private struct Evidence {
+        let offset: Int
+        let cost, agreement: Double
+        let seamOK: Bool
+    }
+
+    // 3 × 4 独立区域投票。仅使用有位移信息的像素，允许少数动画块不一致。
+    private static func evidence(_ a: PixelFrame, _ b: PixelFrame, _ area: MotionArea,
+                                 _ scale: (x: Double, y: Double), _ dy: Int) -> Evidence? {
+        let left = Int(Double(area.left) * scale.x), right = Int(Double(area.right) * scale.x)
+        let top = Int(Double(area.top) * scale.y)
+        let end = min(a.height, Int(Double(area.bottom) * scale.y)) - dy
+        guard end - top >= 10, right > left else { return nil }
+        var errors: [Double] = []
+        var seamGood = 0, seamBad = 0
+        for iy in 0..<4 {
+            let y0 = top + (end - top) * iy / 4, y1 = top + (end - top) * (iy + 1) / 4
+            for ix in 0..<3 {
+                let x0 = left + (right - left) * ix / 3, x1 = left + (right - left) * (ix + 1) / 3
+                var error = 0, motion = 0, count = 0
+                for y in stride(from: y0, to: y1, by: max(1, (y1 - y0) / 18)) {
+                    for x in stride(from: x0, to: x1, by: max(1, (x1 - x0) / 24)) {
+                        let i = y * a.bytesPerRow + 4 * x
+                        let j = i + dy * a.bytesPerRow
+                        var diff = 0, zero = 0
+                        for c in 0..<3 {
+                            let v = Int(b.pixels[i + c])
+                            diff += abs(v - Int(a.pixels[j + c]))
+                            zero += abs(v - Int(a.pixels[i + c]))
+                        }
+                        if max(diff, zero) < 18 { continue }
+                        error += min(diff, 270)
+                        motion += min(zero, 270)
+                        count += 1
+                    }
+                }
+                guard count >= 5, motion >= count * 9 else { continue }
+                let ratio = Double(error) / Double(motion)
+                let score = Double(error) / Double(count * 3)
+                errors.append(min(90, score + 12 * ratio))
+                if iy == 3 {
+                    if score < 17 && ratio < 0.65 { seamGood += 1 } else { seamBad += 1 }
+                }
+            }
         }
-        let all = bands.map(\.score).sorted()
-        return all[all.count / 2]
+        guard errors.count >= 2 else { return nil }
+        errors.sort()
+        let kept = errors.prefix(errors.count - errors.count / 4)
+        let cost = kept.reduce(0, +) / Double(kept.count)
+        let agreement = Double(errors.filter { $0 < 22 }.count) / Double(errors.count)
+        return Evidence(offset: dy, cost: cost, agreement: agreement, seamOK: seamBad == 0 || seamGood >= seamBad)
+    }
+
+    private static func match(previous: PixelFrame, current: PixelFrame, previousLuma a: LumaFrame,
+                              currentLuma b: LumaFrame, references: [(frame: LumaFrame, distance: Int)],
+                              footer: Int) -> ScrollMatchResult {
+        let area = MotionArea(a, b)
+        let scale = (x: Double(current.width) / Double(b.width), y: Double(current.height) / Double(b.height))
+        var centers = candidates(a, b, area).map { Int((Double($0) * scale.y).rounded()) }
+        // 历史帧的累计位移换算成相对最后成功位置的增量，禁止把回滚当作新内容。
+        var votes: [Int] = []
+        for ref in references where ref.distance < current.height * 2 / 3 {
+            let prior = candidates(ref.frame, b, MotionArea(ref.frame, b))
+            guard let first = prior.first else { continue }
+            let dy = Int((Double(first) * scale.y).rounded()) - ref.distance
+            if dy > 0 { votes.append(dy); centers.append(dy) }
+        }
+        let radius = max(2, Int(ceil(scale.y * 1.5)))
+        var checked = Set<Int>(), options: [Evidence] = []
+        for center in centers {
+            for dy in max(1, center - radius)...(center + radius) where checked.insert(dy).inserted {
+                if let result = evidence(previous, current, area, scale, dy) { options.append(result) }
+            }
+        }
+        options.sort { $0.cost < $1.cost }
+        guard let best = options.first, best.agreement >= 0.6, best.cost < 20, best.seamOK else { return .failed }
+        let margin = (options.first { abs($0.offset - best.offset) > radius }?.cost ?? 90) - best.cost
+        let support = votes.filter { abs($0 - best.offset) <= radius }.count
+        guard margin > 0.8 || (best.cost < 0.05 && margin > 0.25) || (margin > 0.15 && support >= 2) else { return .failed }
+        if best.offset < 3 { return .noMovement }
+        let confidence = 0.55 * best.agreement + 0.3 * (1 - best.cost / 20) + 0.15 * min(1, margin / 6)
+        guard confidence >= 0.64 else { return .failed }
+        let bottom = footer > 0 ? footer : detectFixedBottom(previous: previous, current: current, shift: best.offset)
+        return .matched(ScrollMatch(shift: best.offset, fixedBottom: bottom))
     }
 
     private static func detectFixedBottom(
@@ -866,6 +886,8 @@ private final class ScrollStitcher: @unchecked Sendable {
         let rowStep = max(1, width / 80)
         var count = 0
         var unknown = 0
+        var textured = false
+        var fixedTexture = false
         for offset in 0..<maximum {
             let currentY = height - 1 - offset
             let previousMovedY = currentY + shift
@@ -880,6 +902,10 @@ private final class ScrollStitcher: @unchecked Sendable {
             var x = 0
             while x < width {
                 let currentIndex = currentRow + x * 4
+                // 纯色页边或行间空白也可能暂时不动，不能据此剥离页脚。
+                if abs(Int(current.pixels[currentIndex]) - Int(current.pixels[(height - 1) * current.bytesPerRow])) > 8 {
+                    textured = true
+                }
                 let fixedIndex = fixedRow + x * 4
                 let movedIndex = movedRow.map { $0 + x * 4 }
                 fixedDifference += Double(
@@ -911,6 +937,7 @@ private final class ScrollStitcher: @unchecked Sendable {
             if fixedDifference <= 4 &&
                 movedDifference >= fixedDifference + 5 {
                 count = offset + 1
+                fixedTexture = textured
                 unknown = 0
             } else if fixedDifference <= 8 && count > 0 {
                 unknown += 1
@@ -921,7 +948,7 @@ private final class ScrollStitcher: @unchecked Sendable {
                 break
             }
         }
-        return count >= 6 ? count : 0
+        return count >= 6 && fixedTexture ? count : 0
     }
 }
 
@@ -989,7 +1016,13 @@ private final class ScrollCaptureOutlineController {
 
 private final class ScrollCaptureHUDController {
     private let panelWidth: CGFloat = 360
-    private let panelHeight: CGFloat = 105
+    private let panelHeight: CGFloat = 244
+    private let preview = NSImageView()
+    private let progress = NSTextField(labelWithString: "")
+    private let pauseButton = HUDButton(title: "暂停", target: nil, action: nil)
+    private let undoButton = HUDButton(title: "撤销上段", target: nil, action: nil)
+    var onPause: (() -> Void)?
+    var onUndo: (() -> Void)?
     private let panel: NSPanel
     private let statusLabel = NSTextField(labelWithString: "请向下滚动")
     private let detailLabel = NSTextField(labelWithString: "准备开始…")
@@ -1014,7 +1047,7 @@ private final class ScrollCaptureHUDController {
 
     init(selectionScreenRect: NSRect) {
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 105),
+            contentRect: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -1035,7 +1068,7 @@ private final class ScrollCaptureHUDController {
         panel.sharingType = .none
 
         let effect = NSVisualEffectView(
-            frame: NSRect(x: 0, y: 0, width: 360, height: 105)
+            frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight)
         )
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
@@ -1083,11 +1116,31 @@ private final class ScrollCaptureHUDController {
 
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        pauseButton.target = self
+        pauseButton.action = #selector(togglePause)
+        undoButton.target = self
+        undoButton.action = #selector(undoStep)
+        for button in [pauseButton, undoButton] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            buttons.addArrangedSubview(button)
+        }
         buttons.addArrangedSubview(autoButton)
         buttons.addArrangedSubview(spacer)
         buttons.addArrangedSubview(cancelButton)
         buttons.addArrangedSubview(finishButton)
 
+        preview.imageScaling = .scaleProportionallyUpOrDown
+        preview.wantsLayer = true
+        preview.layer?.cornerRadius = 6
+        preview.layer?.masksToBounds = true
+        preview.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+        progress.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        progress.textColor = .secondaryLabelColor
+        root.addArrangedSubview(preview)
+        root.addArrangedSubview(progress)
+        preview.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 106).isActive = true
         root.addArrangedSubview(statusLabel)
         root.addArrangedSubview(detailLabel)
         root.addArrangedSubview(buttons)
@@ -1109,6 +1162,13 @@ private final class ScrollCaptureHUDController {
         var originY = selectionScreenRect.maxY + 8
         if originY + panelHeight > visible.maxY {
             originY = selectionScreenRect.minY - panelHeight - 8
+        }
+        if selectionScreenRect.maxX + panelWidth + 16 <= visible.maxX {
+            originX = selectionScreenRect.maxX + 8
+            originY = selectionScreenRect.maxY - panelHeight
+        } else if selectionScreenRect.minX - panelWidth - 16 >= visible.minX {
+            originX = selectionScreenRect.minX - panelWidth - 8
+            originY = selectionScreenRect.maxY - panelHeight
         }
         originX = min(
             max(visible.minX + 8, originX),
@@ -1133,6 +1193,19 @@ private final class ScrollCaptureHUDController {
         statusLabel.stringValue = status
         detailLabel.stringValue = detail
     }
+
+    func refresh(_ stitcher: ScrollStitcher, paused: Bool) {
+        if let image = stitcher.preview() {
+            preview.image = NSImage(cgImage: image, size: .zero)
+        }
+        progress.stringValue = "末尾预览   ·   " + String(stitcher.acceptedFrames + 1) + " 段   ·   " + String(stitcher.outputHeight) + " px"
+        if stitcher.parts > 1 { progress.stringValue += " · 分为 " + String(stitcher.parts) + " 张" }
+        undoButton.isEnabled = stitcher.canUndo
+        pauseButton.title = paused ? "继续" : "暂停"
+    }
+
+    @objc private func togglePause() { onPause?() }
+    @objc private func undoStep() { onUndo?() }
 
     func markAutoActive(_ active: Bool) {
         autoButton.isEnabled = !active
@@ -1159,7 +1232,7 @@ final class ScrollCaptureController {
     private let displayId: CGDirectDisplayID
     private let selection: NSRect
     private let screenFrame: NSRect
-    private let initialCapture: DisplayCapture
+    private var initialCapture: DisplayCapture?
     private let completion: (Result<ScrollCaptureOutput, Error>) -> Void
     private let globalSelection: NSRect
     private let cropRect: CGRect
@@ -1168,9 +1241,10 @@ final class ScrollCaptureController {
     private var stitcher: ScrollStitcher?
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
-    private var manualTimer: Timer?
     private var pollTimer: Timer?
     private var autoTask: Task<Void, Never>?
+    private var paused = false
+    private var undoPending = false
     private var captureInFlight = false
     private var autoScrollActive = false
     private var finishing = false
@@ -1179,8 +1253,11 @@ final class ScrollCaptureController {
     private var canceled = false
     private var lastScrollAt: TimeInterval = 0
     private var lastCaptureAt: TimeInterval = 0
-    private var lastSettledCaptureAt: TimeInterval = 0
+    private var fastUntil: TimeInterval = 0
     private var noNewContentCount = 0
+    private var lastAdvance: TimeInterval = 0
+    private var scrollAttempts = 0
+    private var recovering = false
     private var reachedLimit = false
 
     init(
@@ -1190,6 +1267,7 @@ final class ScrollCaptureController {
         selection: NSRect,
         screenFrame: NSRect,
         initialCapture: DisplayCapture,
+        regionOnly: Bool = false,
         completion: @escaping (Result<ScrollCaptureOutput, Error>) -> Void
     ) {
         self.request = request
@@ -1208,7 +1286,7 @@ final class ScrollCaptureController {
         let image = initialCapture.image
         let scaleX = CGFloat(image.width) / max(initialCapture.logicalSize.width, 1)
         let scaleY = CGFloat(image.height) / max(initialCapture.logicalSize.height, 1)
-        cropRect = CGRect(
+        cropRect = regionOnly ? CGRect(x: 0, y: 0, width: image.width, height: image.height) : CGRect(
             x: floor(selection.minX * scaleX),
             y: floor(selection.minY * scaleY),
             width: ceil(selection.width * scaleX),
@@ -1222,6 +1300,8 @@ final class ScrollCaptureController {
         selectionOutline = ScrollCaptureOutlineController(
             selectionScreenRect: globalSelection
         )
+        hud.onUndo = { [weak self] in self?.requestUndo() }
+        hud.onPause = { [weak self] in self?.togglePause() }
         hud.onAuto = { [weak self] in self?.startAutoScroll() }
         hud.onFinish = { [weak self] in
             self?.finish()
@@ -1231,9 +1311,10 @@ final class ScrollCaptureController {
 
     func start() {
         do {
-            guard let cropped = initialCapture.image.cropping(to: cropRect) else {
+            guard let cropped = initialCapture?.image.cropping(to: cropRect) else {
                 throw ScrollCaptureError.image("长截图选区无效")
             }
+            initialCapture = nil
             let first = try PixelFrame(cgImage: cropped)
             stitcher = try ScrollStitcher(firstFrame: first)
         } catch {
@@ -1242,20 +1323,47 @@ final class ScrollCaptureController {
         }
         hud.update(
             status: "请向下滚动",
-            detail: "只框选滚动内容效果最好 · 0 帧"
+            detail: "仅框选滚动内容效果最好"
         )
+        if let stitcher { hud.refresh(stitcher, paused: false) }
         hud.show()
         selectionOutline.show()
         installManualMonitors()
         applicationUnderScreenRect(globalSelection)?.activate(options: [])
     }
 
+    private func togglePause() {
+        guard !finishing, !reachedLimit, let stitcher else { return }
+        paused.toggle()
+        if paused { pollTimer?.invalidate() }
+        if !captureInFlight { hud.refresh(stitcher, paused: paused) }
+        hud.update(status: paused ? "已暂停" : "请向下滚动",
+                   detail: paused ? "继续前请将页面对齐到预览末尾" : "等待匹配滚动内容")
+        if !paused { beginManualCapture() }
+    }
+
+    private func requestUndo() {
+        guard !finishing, let stitcher else { return }
+        paused = true
+        pollTimer?.invalidate()
+        if captureInFlight { undoPending = true; return }
+        undoPending = false
+        if stitcher.undo() {
+            reachedLimit = false
+            noNewContentCount = 0
+            hud.update(status: "已撤销上一段", detail: "请向上回滚到预览位置，再点击继续")
+        } else {
+            hud.update(status: "已暂停", detail: "没有可撤销的内容")
+        }
+        hud.refresh(stitcher, paused: true)
+    }
+
     private func installManualMonitors() {
         globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: .scrollWheel
         ) { [weak self] event in
-            DispatchQueue.main.async {
-                self?.handleScroll(event)
+            performOnMain {
+                MainActor.assumeIsolated { self?.handleScroll(event) }
             }
         }
         localScrollMonitor = NSEvent.addLocalMonitorForEvents(
@@ -1264,27 +1372,25 @@ final class ScrollCaptureController {
             self?.handleScroll(event)
             return event
         }
-        let timer = Timer(
-            timeInterval: 0.12,
-            repeats: true
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.manualTick()
-            }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        manualTimer = timer
+        scheduleCapture(after: 0.18)
+    }
 
-        let pollTimer = Timer(
-            timeInterval: 0.16,
-            repeats: true
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.pollManualFrame()
-            }
+    private func scheduleCapture(after delay: TimeInterval) {
+        pollTimer?.invalidate()
+        guard !paused, !finishing, !canceled, !reachedLimit, !autoScrollActive else { return }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.beginManualCapture() }
         }
-        RunLoop.main.add(pollTimer, forMode: .common)
-        self.pollTimer = pollTimer
+        timer.tolerance = min(0.04, delay / 6)
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
+    }
+
+    private func reschedule() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let active = now - max(lastScrollAt, lastAdvance) < 0.7
+        let interval = now < fastUntil ? 0.065 : active ? 0.125 : 0.7
+        scheduleCapture(after: max(0.012, interval - (now - lastCaptureAt)))
     }
 
     private func removeMonitors() {
@@ -1296,26 +1402,13 @@ final class ScrollCaptureController {
             NSEvent.removeMonitor(monitor)
             localScrollMonitor = nil
         }
-        manualTimer?.invalidate()
-        manualTimer = nil
         pollTimer?.invalidate()
         pollTimer = nil
     }
 
-    private func pollManualFrame() {
-        guard !finishing,
-              !autoScrollActive,
-              !captureInFlight,
-              !canceled else {
-            return
-        }
-        beginManualCapture()
-    }
-
     private func handleScroll(_ event: NSEvent) {
-        guard !finishing,
-              !autoScrollActive,
-              !captureInFlight else {
+        guard !finishing, !paused, !reachedLimit,
+              !autoScrollActive else {
             return
         }
         let point = NSEvent.mouseLocation
@@ -1323,69 +1416,50 @@ final class ScrollCaptureController {
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        lastScrollAt = now
         if abs(event.scrollingDeltaY) < 0.5 {
             return
         }
+        lastScrollAt = now
+        if abs(event.scrollingDeltaY) > 16 { fastUntil = now + 0.28 }
+        if !captureInFlight && now - lastCaptureAt >= 0.06 { beginManualCapture() }
+        if event.scrollingDeltaY < 0 { scrollAttempts += 1 }
         hud.update(
             status: "抓取滚动画面",
             detail: "向下滚动，系统会自动记录新增内容"
         )
     }
 
-    private func manualTick() {
-        guard !finishing,
-              !autoScrollActive,
-              !captureInFlight,
-              lastScrollAt > 0 else {
-            return
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        let sinceScroll = now - lastScrollAt
-        let sinceCapture = now - lastCaptureAt
-        guard sinceScroll <= 0.9, sinceCapture >= 0.14 else {
-            return
-        }
-        let needsSettledFrame =
-            sinceScroll >= 0.42 &&
-            lastSettledCaptureAt < lastScrollAt + 0.32
-        if sinceScroll < 0.42 || needsSettledFrame {
-            beginManualCapture()
-        }
-    }
-
-    private func beginManualCapture() {
-        guard !captureInFlight,
-              !finishing,
+    private func beginManualCapture(final: Bool = false) {
+        guard !captureInFlight, !paused, !reachedLimit,
+              (!finishing || final),
               !canceled,
               let stitcher else {
             return
         }
+        pollTimer?.invalidate()
         captureInFlight = true
         lastCaptureAt = ProcessInfo.processInfo.systemUptime
-        if lastScrollAt > 0 &&
-            lastCaptureAt - lastScrollAt >= 0.4 {
-            lastSettledCaptureAt = lastCaptureAt
-        }
         let captureSession = session
         let targetDisplayId = displayId
-        let targetCropRect = cropRect
+        let targetRegion = selection
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let capture = try await captureSession.capture(displayId: targetDisplayId)
-                guard let cropped = capture.image.cropping(to: targetCropRect) else {
-                    throw ScrollCaptureError.image("无法裁剪长截图画面")
-                }
+                let cropped = try await captureSession.captureRegion(displayId: targetDisplayId, selection: targetRegion)
                 let pixelFrame = try PixelFrame(cgImage: cropped)
                 let outcome = stitcher.add(pixelFrame)
                 performOnMain {
                     MainActor.assumeIsolated {
                         guard let self, !self.canceled else { return }
                         self.captureInFlight = false
+                        if self.undoPending && !self.finishing { self.requestUndo(); return }
                         self.handle(outcome: outcome, stitcher: stitcher)
-                        if self.finishRequested {
-                            self.generateFinalImage()
+                        if final, case .noMatch = outcome { self.reviewLastFrame(); return }
+                        if self.paused {
+                            self.hud.refresh(stitcher, paused: true)
+                            self.hud.update(status: "已暂停", detail: "继续前请将页面对齐到预览末尾")
                         }
+                        if self.finishRequested { self.finishAfterCapture(final: final) }
+                        else { self.reschedule() }
                     }
                 }
             } catch {
@@ -1393,13 +1467,14 @@ final class ScrollCaptureController {
                     MainActor.assumeIsolated {
                         guard let self, !self.canceled else { return }
                         self.captureInFlight = false
+                        if final { self.reviewLastFrame(); return }
                         self.hud.update(
                             status: "抓帧失败",
                             detail: error.localizedDescription
                         )
-                        if self.finishRequested {
-                            self.generateFinalImage()
-                        }
+                        if self.undoPending && !self.finishing { self.requestUndo(); return }
+                        if self.finishRequested { self.finishAfterCapture(final: final) }
+                        else { self.reschedule() }
                     }
                 }
             }
@@ -1421,18 +1496,9 @@ final class ScrollCaptureController {
             }
         }
         lastCaptureAt = ProcessInfo.processInfo.systemUptime
-        if lastScrollAt > 0 &&
-            lastCaptureAt - lastScrollAt >= 0.4 {
-            lastSettledCaptureAt = lastCaptureAt
-        }
         do {
-            let capture = try await session.capture(displayId: displayId)
-            guard !finishing, !canceled else {
-                return
-            }
-            guard let cropped = capture.image.cropping(to: cropRect) else {
-                throw ScrollCaptureError.image("无法裁剪长截图画面")
-            }
+            let cropped = try await session.captureRegion(displayId: displayId, selection: selection)
+            guard !finishing, !canceled else { return }
             let pixelFrame = try PixelFrame(cgImage: cropped)
             let outcome = await Task.detached(priority: .userInitiated) {
                 stitcher.add(pixelFrame)
@@ -1459,31 +1525,29 @@ final class ScrollCaptureController {
     ) {
         switch outcome {
         case .appended(let shift, let totalHeight):
+            hud.refresh(stitcher, paused: paused)
             noNewContentCount = 0
-            hud.update(
-                status: "正在拼接",
-                detail: "新增 \(shift)px · 总高度 \(totalHeight)px"
-            )
+            scrollAttempts = 0
+            lastAdvance = ProcessInfo.processInfo.systemUptime
+            let status = recovering ? "已重新对齐" : "正在拼接"
+            recovering = false
+            hud.update(status: status, detail: "新增 \(shift) px · 总高度 \(totalHeight) px")
         case .noMovement:
             noNewContentCount += 1
-            if stitcher.acceptedFrames > 0 {
-                hud.update(
-                    status: autoScrollActive ? "等待新增内容" : "画面没有继续滚动",
-                    detail: "完成后会保留已经拼接的部分"
-                )
+            let now = ProcessInfo.processInfo.systemUptime
+            if recovering {
+                recovering = false
+                hud.update(status: "已回到上次位置", detail: "请继续缓慢向下滚动")
+            } else if stitcher.acceptedFrames > 0, scrollAttempts >= 2, noNewContentCount >= 3,
+                      now - lastAdvance > 0.55, now - lastScrollAt < 1.8 {
+                hud.update(status: "可能已到底", detail: "如有延迟加载可继续滚动，或点击完成")
             }
-            if autoScrollActive && noNewContentCount >= 8 {
-                stopAutoScroll()
-                hud.update(
-                    status: "可能已到底",
-                    detail: "已停止自动滚动，请检查后点击完成"
-                )
-            }
+            if autoScrollActive && noNewContentCount >= 8 { stopAutoScroll() }
         case .noMatch:
-            hud.update(
-                status: "滚动可能过快",
-                detail: "请稍微放慢滚动速度，或重新选择更窄的区域"
-            )
+            noNewContentCount = 0
+            scrollAttempts = 0
+            recovering = true
+            hud.update(status: "暂未对齐，已保留上段", detail: "请向上回滚至预览末尾，再慢慢向下滚动")
         case .heightLimit:
             reachedLimit = true
             stopAutoScroll()
@@ -1567,6 +1631,7 @@ final class ScrollCaptureController {
         autoTask?.cancel()
         autoTask = nil
         hud.markAutoActive(false)
+        if !captureInFlight { reschedule() }
     }
 
     private func finish() {
@@ -1575,14 +1640,29 @@ final class ScrollCaptureController {
         finishRequested = true
         stopAutoScroll()
         removeMonitors()
-        guard let stitcher else { return }
-        hud.update(
-            status: "正在生成图片",
-            detail: "\(stitcher.outputHeight)px"
-        )
-        if !captureInFlight {
+        hud.update(status: "正在收尾", detail: "正在检查最后一段…")
+        if !captureInFlight { finishAfterCapture(final: false) }
+    }
+
+    private func reviewLastFrame() {
+        finishing = false
+        finishRequested = false
+        paused = true
+        if let stitcher { hud.refresh(stitcher, paused: true) }
+        hud.update(status: "末段未对齐，已暂停", detail: "回滚后继续，或再次点击完成仅保存预览中的内容")
+        installManualMonitors()
+    }
+
+    private func finishAfterCapture(final: Bool) {
+        if final || paused || reachedLimit {
             generateFinalImage()
+            return
         }
+        // 等待触控板惯性结束。暂停、撤销后完成时不重新追加已经丢弃的内容。
+        let timer = Timer(timeInterval: 0.24, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.beginManualCapture(final: true) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func generateFinalImage() {
@@ -1594,36 +1674,55 @@ final class ScrollCaptureController {
         }
         finalizing = true
         let outputPath = request.outputPath
+        hud.update(status: "正在保存", detail: stitcher.parts > 1 ? "各段将保存到历史，先打开第一张" : "正在生成长截图…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self, stitcher] in
-            let image = stitcher.finish()
+            let result = Result { try Self.export(stitcher, to: URL(fileURLWithPath: outputPath)) }
             performOnMain {
                 MainActor.assumeIsolated {
-                    guard let self, !self.canceled else { return }
-                    guard let image else {
-                        self.closeOverlays()
-                        self.completion(.failure(ScrollCaptureError.image("无法生成长截图")))
-                        return
-                    }
-                    do {
-                        try Self.writePNG(
-                            image,
-                            to: URL(fileURLWithPath: outputPath)
-                        )
-                        self.closeOverlays()
-                        self.completion(.success(
-                            ScrollCaptureOutput(
-                                path: outputPath,
-                                width: image.width,
-                                height: image.height
-                            )
-                        ))
-                    } catch {
-                        self.closeOverlays()
-                        self.completion(.failure(error))
-                    }
+                    guard let self else { return }
+                    self.closeOverlays()
+                    self.completion(result)
                 }
             }
         }
+    }
+
+    nonisolated fileprivate static func export(_ stitcher: ScrollStitcher, to url: URL) throws -> ScrollCaptureOutput {
+        var files: [URL] = [], parts: [ScrollPart] = []
+        do {
+            for index in 0..<stitcher.parts {
+                try autoreleasepool {
+                    guard let image = stitcher.finish(page: index) else { throw ScrollCaptureError.image("无法生成长截图") }
+                    let output = index == 0 ? url : url.deletingPathExtension()
+                        .appendingPathExtension("part-\(index + 1).png")
+                    files.append(output)
+                    try writePNG(image, to: output)
+                    parts.append(ScrollPart(path: output.path, width: image.width, height: image.height,
+                                            preview: thumbnail(image)))
+                }
+            }
+        } catch {
+            for file in files { try? FileManager.default.removeItem(at: file) }
+            throw error
+        }
+        let first = parts[0]
+        return ScrollCaptureOutput(parts: parts, path: first.path, width: first.width, height: first.height)
+    }
+
+    nonisolated private static func thumbnail(_ image: CGImage) -> Data? {
+        let ratio = min(1, min(320 / Double(image.width), 240 / Double(image.height)))
+        let w = max(1, Int(Double(image.width) * ratio)), h = max(1, Int(Double(image.height) * ratio))
+        let data = NSMutableData()
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { return nil }
+        ctx.interpolationQuality = .low
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let scaled = ctx.makeImage() else { return nil }
+        CGImageDestinationAddImage(dest, scaled, nil)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 
     private func closeOverlays() {

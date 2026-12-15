@@ -26,7 +26,6 @@ const WINDOW_LABEL_PREFIX: &str = "capture-overlay-v2";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnifiedCaptureIntent {
     Region,
-    Window,
     Fullscreen,
     Long,
     Ocr,
@@ -36,8 +35,7 @@ pub enum UnifiedCaptureIntent {
 impl UnifiedCaptureIntent {
     pub fn from_mode(mode: &str) -> Result<Self, String> {
         match mode {
-            "region" => Ok(Self::Region),
-            "window" => Ok(Self::Window),
+            "region" | "window" => Ok(Self::Region),
             "fullscreen" => Ok(Self::Fullscreen),
             "long" => Ok(Self::Long),
             "ocr" => Ok(Self::Ocr),
@@ -49,7 +47,6 @@ impl UnifiedCaptureIntent {
     fn query_value(self) -> &'static str {
         match self {
             Self::Region => "region",
-            Self::Window => "window",
             Self::Fullscreen => "fullscreen",
             Self::Long => "long",
             Self::Ocr => "ocr",
@@ -59,7 +56,6 @@ impl UnifiedCaptureIntent {
 
     fn record_mode(self) -> &'static str {
         match self {
-            Self::Window => "window",
             Self::Long => "long",
             _ => "region",
         }
@@ -1699,10 +1695,7 @@ pub async fn get_unified_window_candidates(
         if session.id != id {
             return Err("截图覆盖层请求已失效".to_string());
         }
-        if !matches!(
-            session.intent,
-            UnifiedCaptureIntent::Window | UnifiedCaptureIntent::Region
-        ) {
+        if !matches!(session.intent, UnifiedCaptureIntent::Region) {
             return Err("当前模式不支持窗口识别".to_string());
         }
         session
@@ -2260,7 +2253,7 @@ mod tests {
         );
         assert_eq!(
             UnifiedCaptureIntent::from_mode("window").unwrap(),
-            UnifiedCaptureIntent::Window
+            UnifiedCaptureIntent::Region
         );
         assert_eq!(
             UnifiedCaptureIntent::from_mode("fullscreen").unwrap(),

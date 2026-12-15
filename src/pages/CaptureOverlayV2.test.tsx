@@ -77,6 +77,7 @@ describe("统一截图覆盖层", () => {
       copiedToClipboard: true,
       previewDataUrl: "",
     });
+    captureApi.startUnifiedLongCapture.mockClear();
     captureApi.prepareOverlayImage.mockReset();
     captureApi.prepareOverlayImage.mockResolvedValue({
       path: "/tmp/crop.png",
@@ -109,6 +110,8 @@ describe("统一截图覆盖层", () => {
       createPattern: vi.fn(() => ({})),
       drawImage: vi.fn(),
       fill: vi.fn(),
+      fillRect: vi.fn(),
+      setLineDash: vi.fn(),
       fillText: vi.fn(),
       lineTo: vi.fn(),
       moveTo: vi.fn(),
@@ -284,7 +287,7 @@ describe("统一截图覆盖层", () => {
     );
     act(() =>
       eventApi.listeners.get("capture-overlay-v2-session")?.({
-        payload: { ...memorySession, id: "resident-2", intent: "window" },
+        payload: { ...memorySession, id: "resident-2", intent: "region" },
       }),
     );
     const root = screen.getByRole("main");
@@ -525,6 +528,19 @@ describe("统一截图覆盖层", () => {
       container.querySelector(".capture-overlay-v2-toolbar"),
     ).toHaveAttribute("data-tooltip-placement", "top");
 
+    const canvas = container.querySelector(".capture-overlay-v2-editor-canvas canvas")!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 720, 450));
+    fireEvent.click(screen.getByRole("button", { name: "实色遮挡" }));
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 2, clientX: 140, clientY: 135 });
+    fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 320, clientY: 220 });
+    fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 320, clientY: 220 });
+    const long = screen.getByRole("button", { name: "长截图" });
+    expect(long).toBeDisabled();
+    fireEvent.click(long);
+    expect(captureApi.startUnifiedLongCapture).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(long).toBeEnabled();
+
     const copy = screen.getByRole("button", { name: "复制截图" });
     await waitFor(() => expect(copy).toBeEnabled());
     fireEvent.click(copy);
@@ -664,7 +680,7 @@ describe("统一截图覆盖层", () => {
   async function assistFrame() {
     captureApi.getUnifiedCaptureOverlay.mockResolvedValue(memorySession);
     captureApi.getUnifiedWindowCandidates.mockResolvedValue([
-      { id: 7, ownerName: "测试窗口", x: 20, y: 30, width: 420, height: 210 },
+      { id: 7, ownerName: "测试窗口", title: "项目文档", x: 20, y: 30, width: 420, height: 210 },
     ]);
     const tile = new Uint8Array(17 * 13 * 4);
     tile.set([22, 119, 255, 255], 110 * 4);
@@ -684,6 +700,7 @@ describe("统一截图覆盖层", () => {
 
   it("悬停只预选窗口，Option 暂停，单击吸附后可以微调", async () => {
     const root = await assistFrame();
+    expect(root.querySelector(".capture-snap")).toHaveTextContent("项目文档");
     expect(root.querySelector(".capture-snap")).toHaveStyle({
       left: "20px",
       top: "30px",
