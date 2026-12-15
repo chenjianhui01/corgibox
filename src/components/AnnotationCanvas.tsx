@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { toolStatus } from "./AnnotationTools";
 import type { EditorTool, AnnotationPoint, AnnotationShape } from "../types";
 
 export interface AnnotationCrop {
@@ -209,6 +210,52 @@ function drawMosaicShape(
   context.restore();
 }
 
+function markerRadius(shape: AnnotationShape) {
+  return 12 + shape.lineWidth * 2.5;
+}
+
+function highlightWidth(shape: AnnotationShape) {
+  return Math.max(12, shape.lineWidth * 5);
+}
+
+// 序号跟随图中顺序。实色遮挡始终在最上层，后画的马赛克不能重新带出底图。
+function orderedShapes(shapes: AnnotationShape[]) {
+  let number = 0;
+  const ordinary: AnnotationShape[] = [];
+  const masks: AnnotationShape[] = [];
+  for (const shape of shapes) {
+    if (shape.tool === "redact") masks.push(shape);
+    else if (shape.tool === "number")
+      ordinary.push({ ...shape, text: String(++number) });
+    else ordinary.push(shape);
+  }
+  return ordinary.concat(masks);
+}
+
+function drawMarker(
+  context: CanvasRenderingContext2D,
+  shape: AnnotationShape,
+  point: AnnotationPoint,
+) {
+  const radius = markerRadius(shape);
+  const rgb = parseInt(shape.color.slice(1), 16);
+  const bright =
+    (rgb >> 16) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114 > 145000;
+  context.save();
+  context.beginPath();
+  context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+  context.fill();
+  context.lineWidth = Math.max(1, radius / 12);
+  context.strokeStyle = bright ? "#0006" : "#fffd";
+  context.stroke();
+  context.fillStyle = bright ? "#15171b" : "#ffffff";
+  context.font = `bold ${Math.round(radius * 1.24)}px -apple-system, sans-serif`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(shape.text ?? "", point.x, point.y, radius * 1.65);
+  context.restore();
+}
+
 function drawShape(
   context: CanvasRenderingContext2D,
   shape: AnnotationShape,
@@ -234,13 +281,51 @@ function drawShape(
 
   if (shape.tool === "rect") {
     context.strokeRect(first.x, first.y, last.x - first.x, last.y - first.y);
+  } else if (shape.tool === "redact") {
+    // 按像素向外取整，防止边缘抗锯齿透出底图。
+    const x = Math.floor(Math.min(first.x, last.x));
+    const y = Math.floor(Math.min(first.y, last.y));
+    context.save();
+    context.globalAlpha = 1;
+    context.fillStyle = "#000000";
+    context.fillRect(
+      x,
+      y,
+      Math.ceil(Math.max(first.x, last.x)) - x,
+      Math.ceil(Math.max(first.y, last.y)) - y,
+    );
+    context.restore();
+  } else if (shape.tool === "number") {
+    drawMarker(context, shape, first);
+  } else if (shape.tool === "ellipse") {
+    context.beginPath();
+    context.ellipse(
+      (first.x + last.x) / 2,
+      (first.y + last.y) / 2,
+      Math.abs(last.x - first.x) / 2,
+      Math.abs(last.y - first.y) / 2,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    context.stroke();
   } else if (shape.tool === "arrow") {
     drawArrow(context, first, last, shape.lineWidth);
-  } else if (shape.tool === "pen") {
+  } else if (
+    shape.tool === "pen" ||
+    shape.tool === "line" ||
+    shape.tool === "highlight"
+  ) {
+    context.save();
+    if (shape.tool === "highlight") {
+      context.lineWidth = highlightWidth(shape);
+      context.globalAlpha = 0.38;
+    }
     context.beginPath();
     context.moveTo(first.x, first.y);
     shape.points.slice(1).forEach((point) => context.lineTo(point.x, point.y));
     context.stroke();
+    context.restore();
   } else if (shape.tool === "text" && shape.text) {
     context.font = `${shape.fontSize ?? DEFAULT_FONT_SIZE}px -apple-system, sans-serif`;
     context.textAlign = "left";
@@ -284,7 +369,13 @@ function shapeBounds(shape: AnnotationShape): Bounds | null {
   const padding =
     shape.tool === "mosaic"
       ? mosaicBrushWidth(shape.lineWidth) / 2
-      : Math.max(4, shape.lineWidth / 2);
+      : shape.tool === "number"
+        ? markerRadius(shape)
+        : shape.tool === "highlight"
+          ? highlightWidth(shape) / 2
+          : shape.tool === "redact"
+            ? 0
+            : Math.max(4, shape.lineWidth / 2);
   return {
     left: left - padding,
     top: top - padding,
@@ -340,7 +431,19 @@ function hitTestShape(shape: AnnotationShape, point: AnnotationPoint) {
       point.y <= bounds.bottom + padding
     );
   }
-  if (shape.tool === "rect") {
+  if (shape.tool === "number")
+    return pointDistance(first, point) <= markerRadius(shape) + 3;
+  if (shape.tool === "ellipse") {
+    const pad = Math.max(4, shape.lineWidth / 2);
+    const dx =
+      (point.x - (first.x + last.x) / 2) /
+      (Math.abs(last.x - first.x) / 2 + pad);
+    const dy =
+      (point.y - (first.y + last.y) / 2) /
+      (Math.abs(last.y - first.y) / 2 + pad);
+    return dx * dx + dy * dy <= 1;
+  }
+  if (shape.tool === "rect" || shape.tool === "redact") {
     const bounds = shapeBounds(shape);
     return Boolean(
       bounds &&
@@ -350,23 +453,18 @@ function hitTestShape(shape: AnnotationShape, point: AnnotationPoint) {
         point.y <= bounds.bottom,
     );
   }
-  if (shape.tool === "arrow") {
+  if (shape.tool === "arrow" || shape.tool === "line") {
     return (
       pointSegmentDistance(point, first, last) <=
       Math.max(9, shape.lineWidth * 2)
     );
   }
-  if (shape.tool === "pen") {
-    const threshold = Math.max(7, shape.lineWidth + 4);
-    if (shape.points.length === 1) {
-      return pointDistance(point, first) <= threshold;
-    }
-    return shape.points.some((start, index) => {
-      const end = shape.points[index + 1];
-      return end ? pointSegmentDistance(point, start, end) <= threshold : false;
-    });
-  }
-  const threshold = mosaicBrushWidth(shape.lineWidth) / 2 + 4;
+  const threshold =
+    shape.tool === "mosaic"
+      ? mosaicBrushWidth(shape.lineWidth) / 2 + 4
+      : shape.tool === "highlight"
+        ? highlightWidth(shape) / 2 + 4
+        : Math.max(7, shape.lineWidth + 4);
   if (shape.points.length === 1) {
     return pointDistance(point, first) <= threshold;
   }
@@ -423,16 +521,6 @@ function drawSelection(
   );
   context.setLineDash?.([]);
   context.restore();
-}
-
-function toolStatus(tool: EditorTool) {
-  if (tool === "move") {
-    return "拖动画布可移动截图";
-  }
-  if (tool === "select") {
-    return "点击标注对象进行选择，拖动可移动";
-  }
-  return tool === "mosaic" ? "拖动鼠标涂抹马赛克" : "拖动鼠标进行标注";
 }
 
 export const AnnotationCanvas = forwardRef<
@@ -528,14 +616,14 @@ export const AnnotationCanvas = forwardRef<
     nextUndo: AnnotationShape[][],
     nextRedo: AnnotationShape[][],
   ) => {
-    shapesRef.current = nextShapes;
+    shapesRef.current = orderedShapes(nextShapes);
     undoStackRef.current = nextUndo.slice(-HISTORY_LIMIT);
     redoStackRef.current = nextRedo.slice(-HISTORY_LIMIT);
     callbacksRef.current.onHistoryChange?.(
       undoStackRef.current.length,
       redoStackRef.current.length,
     );
-    callbacksRef.current.onShapesChange?.(nextShapes);
+    callbacksRef.current.onShapesChange?.(shapesRef.current);
     setRenderVersion((version) => version + 1);
   };
 
@@ -612,6 +700,17 @@ export const AnnotationCanvas = forwardRef<
     drawShape(context, shape, mosaicSource.current);
   };
 
+  const paintMasks = (context: CanvasRenderingContext2D) => {
+    const shapes = shapesRef.current;
+    for (
+      let i = shapes.length - 1;
+      i >= 0 && shapes[i].tool === "redact";
+      i--
+    ) {
+      paintShape(context, shapes[i]);
+    }
+  };
+
   const clearGesture = () => {
     if (gestureFrame.current !== null) {
       cancelAnimationFrame(gestureFrame.current);
@@ -636,7 +735,10 @@ export const AnnotationCanvas = forwardRef<
     shapesRef.current.forEach((shape, index) => {
       if (index !== omitIndex) paintShape(context, shape);
     });
-    if (currentDraft) paintShape(context, currentDraft);
+    if (currentDraft) {
+      paintShape(context, currentDraft);
+      if (currentDraft.tool !== "redact") paintMasks(context);
+    }
     const selected = selectedIndexRef.current;
     if (includeSelection && selected !== null && shapesRef.current[selected]) {
       drawSelection(context, shapesRef.current[selected]);
@@ -674,6 +776,7 @@ export const AnnotationCanvas = forwardRef<
     }
     context.clearRect(0, 0, layer.width, layer.height);
     paintShape(context, shape);
+    if (shape.tool !== "redact") paintMasks(context);
     if (moving) drawSelection(context, shape);
   };
 
@@ -833,6 +936,8 @@ export const AnnotationCanvas = forwardRef<
     () => ({
       deleteSelected,
       async exportPng() {
+        if (draft.current || moveState.current)
+          throw new Error("请先完成当前标注");
         redraw(null, false);
         const canvas = canvasRef.current;
         if (!canvas) {
@@ -896,6 +1001,27 @@ export const AnnotationCanvas = forwardRef<
       };
       paintGesture();
       onStatus?.("拖动可移动选中标注");
+      return;
+    }
+    if (tool === "number") {
+      const marker = {
+        tool,
+        color,
+        lineWidth,
+        points: [point],
+      } satisfies AnnotationShape;
+      const radius = markerRadius(marker);
+      const clamp = (n: number, size: number) =>
+        size < 2 * radius
+          ? size / 2
+          : Math.max(radius, Math.min(size - radius, n));
+      marker.points = [
+        {
+          x: clamp(point.x, event.currentTarget.width),
+          y: clamp(point.y, event.currentTarget.height),
+        },
+      ];
+      commitAnnotations([...shapesRef.current, marker]);
       return;
     }
     if (tool === "text") {
@@ -963,6 +1089,41 @@ export const AnnotationCanvas = forwardRef<
     paintGesture();
   };
 
+  const updateDrawing = (
+    shape: AnnotationShape,
+    event: React.PointerEvent<HTMLCanvasElement>,
+  ) => {
+    const point = pointFromEvent(event);
+    if (
+      shape.tool === "pen" ||
+      shape.tool === "mosaic" ||
+      shape.tool === "highlight"
+    ) {
+      shape.points.push(point);
+      return;
+    }
+    const start = shape.points[0];
+    const dx = point.x - start.x;
+    const dy = point.y - start.y;
+    if (event.shiftKey && shape.tool === "line") {
+      const step = Math.PI / 4;
+      const angle = Math.round(Math.atan2(dy, dx) / step) * step;
+      const length = Math.hypot(dx, dy);
+      shape.points[1] = {
+        x: start.x + length * Math.cos(angle),
+        y: start.y + length * Math.sin(angle),
+      };
+    } else if (event.shiftKey && shape.tool === "ellipse") {
+      const side = Math.max(Math.abs(dx), Math.abs(dy));
+      shape.points[1] = {
+        x: start.x + (dx < 0 ? -side : side),
+        y: start.y + (dy < 0 ? -side : side),
+      };
+    } else {
+      shape.points[1] = point;
+    }
+  };
+
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (moveState.current) {
       const point = pointFromEvent(event);
@@ -991,16 +1152,11 @@ export const AnnotationCanvas = forwardRef<
     if (!draft.current) {
       return;
     }
-    const point = pointFromEvent(event);
-    if (draft.current.tool === "pen" || draft.current.tool === "mosaic") {
-      draft.current.points.push(point);
-    } else {
-      draft.current.points[1] = point;
-    }
+    updateDrawing(draft.current, event);
     scheduleGesture();
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
     clearGesture();
     if (moveState.current) {
       const previous = moveState.current.originalShapes;
@@ -1014,6 +1170,23 @@ export const AnnotationCanvas = forwardRef<
     }
     const completed = draft.current;
     draft.current = null;
+    if (completed.tool === "highlight") updateDrawing(completed, event);
+    if (
+      completed.tool === "line" ||
+      completed.tool === "ellipse" ||
+      completed.tool === "redact"
+    ) {
+      updateDrawing(completed, event);
+      const [a, b] = completed.points;
+      if (
+        completed.tool === "line"
+          ? pointDistance(a, b) < 1
+          : a.x === b.x || a.y === b.y
+      ) {
+        redraw();
+        return;
+      }
+    }
     commitAnnotations([...shapesRef.current, completed]);
   };
 

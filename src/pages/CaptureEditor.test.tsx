@@ -75,6 +75,7 @@ let editorPrepareListener:
 
 describe("截图编辑器窗口拖动", () => {
   beforeEach(() => {
+    localStorage.clear();
     Object.defineProperty(window, "PointerEvent", {
       configurable: true,
       value: MouseEvent,
@@ -512,5 +513,39 @@ describe("截图编辑器窗口拖动", () => {
     );
     expect(editorApi.saveCaptureCopyFromFile).not.toHaveBeenCalled();
     expect(windowApi.hide).not.toHaveBeenCalled();
+  });
+
+  it("再次打开编辑器保留样式，荧光笔颜色独立，遮挡提示历史保留原图", () => {
+    const { unmount } = render(<CaptureEditor />);
+    const select = (name: string) =>
+      fireEvent.click(screen.getByRole("button", { name }));
+    const color = () => screen.getByLabelText("颜色");
+    select("椭圆");
+    fireEvent.change(color(), { target: { value: "#3b65c4" } });
+    fireEvent.change(screen.getByLabelText("粗细"), { target: { value: "9" } });
+    select("荧光笔");
+    expect(color()).toHaveValue("#ffdc32");
+    fireEvent.change(color(), { target: { value: "#9dec25" } });
+    unmount();
+    render(<CaptureEditor />);
+    select("直线");
+    expect(color()).toHaveValue("#3b65c4");
+    expect(screen.getByLabelText("粗细")).toHaveValue("9");
+    select("荧光笔");
+    expect(color()).toHaveValue("#9dec25");
+    select("实色遮挡");
+    expect(screen.queryByLabelText("颜色")).toBeNull();
+    expect(screen.getByText("历史保留原图")).toBeInTheDocument();
+  });
+
+  it("损坏或越界的画笔偏好回退到默认值", () => {
+    localStorage.setItem(
+      "corgibox.annotation.style.v1",
+      JSON.stringify({ color: "bad", lineWidth: 99 }),
+    );
+    render(<CaptureEditor />);
+    fireEvent.click(screen.getByRole("button", { name: "画笔" }));
+    expect(screen.getByLabelText("颜色")).toHaveValue("#ff3b30");
+    expect(screen.getByLabelText("粗细")).toHaveValue("4");
   });
 });

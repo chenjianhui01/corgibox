@@ -1,4 +1,5 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
+import type { EditorTool, AnnotationShape } from "../types";
 import { createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -22,6 +23,8 @@ describe("AnnotationCanvas", () => {
     });
     context = {
       arc: vi.fn(),
+      ellipse: vi.fn(),
+      fillRect: vi.fn(),
       beginPath: vi.fn(),
       clearRect,
       createPattern: vi.fn(() => ({})),
@@ -438,5 +441,161 @@ describe("AnnotationCanvas", () => {
       expect(ref.current?.getShapes()[0].text).toBe("Updated"),
     );
     expect(ref.current?.getShapes()[0].points).toEqual([{ x: 100, y: 120 }]);
+  });
+
+  async function setupTool(
+    tool: EditorTool,
+    initialShapes: AnnotationShape[] = [],
+  ) {
+    const ref = createRef<AnnotationCanvasHandle>();
+    const source = {
+      id: "tools",
+      imageSource: "asset://tools.png",
+      imageWidth: 800,
+      imageHeight: 600,
+      logicalWidth: 800,
+      logicalHeight: 600,
+      initialShapes,
+    };
+    const draw = (next: EditorTool) => (
+      <AnnotationCanvas
+        ref={ref}
+        tool={next}
+        source={source}
+        color="#ff3b30"
+        lineWidth={4}
+        fontSize={32}
+      />
+    );
+    const { container, rerender } = render(draw(tool));
+    const canvas = container.querySelector("canvas")!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 800, 600),
+    );
+    await waitFor(() => expect(clearRect).toHaveBeenCalled());
+    const drag = (x: number, y: number, u = x, v = y, shiftKey = false) => {
+      fireEvent.pointerDown(canvas, { clientX: x, clientY: y });
+      fireEvent.pointerMove(canvas, { clientX: u, clientY: v, shiftKey });
+      fireEvent.pointerUp(canvas, { clientX: u, clientY: v, shiftKey });
+    };
+    return {
+      ref,
+      canvas,
+      drag,
+      select: (next: EditorTool) => rerender(draw(next)),
+      shapes: () => ref.current!.getShapes(),
+    };
+  }
+
+  it("自动序号从 1 递增，移动后不变，删除重排支持撤销和重做", async () => {
+    const { ref, drag, select, shapes } = await setupTool("number");
+    drag(55, 66);
+    drag(150, 180);
+    drag(300, 350);
+    const labels = () => shapes().map((s) => s.text);
+    expect(labels()).toEqual(["1", "2", "3"]);
+    select("select");
+    drag(155, 180, 175, 190);
+    expect(shapes()[1].points).toEqual([{ x: 170, y: 190 }]);
+    act(() => ref.current!.deleteSelected());
+    expect(labels()).toEqual(["1", "2"]);
+    expect(shapes()[1].points[0].x).toBe(300);
+    act(() => ref.current!.undo());
+    expect(labels()).toEqual(["1", "2", "3"]);
+    act(() => ref.current!.redo());
+    expect(labels()).toEqual(["1", "2"]);
+    select("number");
+    drag(500, 440);
+    expect(labels()).toEqual(["1", "2", "3"]);
+  });
+
+  it("反向绘制椭圆，Shift 绘制正圆，角落不误选", async () => {
+    const { ref, drag, select, shapes } = await setupTool("ellipse");
+    drag(200, 150, 100, 90);
+    expect(context.ellipse).toHaveBeenLastCalledWith(
+      150,
+      120,
+      50,
+      30,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    drag(300, 280, 360, 300, true);
+    expect(shapes()[1].points[1]).toEqual({ x: 360, y: 340 });
+    select("select");
+    drag(100, 90);
+    act(() => ref.current!.deleteSelected());
+    expect(shapes()).toHaveLength(2);
+    drag(150, 120);
+    act(() => ref.current!.deleteSelected());
+    expect(shapes()).toHaveLength(1);
+  });
+
+  it("直线支持 Shift 约束和按线段命中，忽略无长度的点击", async () => {
+    const { drag, select, shapes } = await setupTool("line");
+    drag(10, 10);
+    expect(shapes()).toEqual([]);
+    drag(100, 80, 200, 90, true);
+    expect(shapes()[0].points[1].y).toBeCloseTo(80);
+    select("select");
+    drag(140, 80, 160, 100);
+    expect(shapes()[0].points[0]).toEqual({ x: 120, y: 100 });
+  });
+
+  it("荧光笔按连续路径半透明加粗绘制，可按笔触选中", async () => {
+    const { ref, drag, select, shapes } = await setupTool("highlight");
+    const styles: number[][] = [];
+    vi.mocked(context.stroke).mockImplementation(() => {
+      styles.push([context.globalAlpha, context.lineWidth]);
+    });
+    drag(50, 50, 200, 50);
+    expect(styles).toContainEqual([0.38, 20]);
+    select("select");
+    drag(120, 59);
+    act(() => ref.current!.deleteSelected());
+    expect(shapes()).toHaveLength(0);
+  });
+
+  it("实色遮挡边界向外取整，在马赛克及荧光笔之后导出不透明像素", async () => {
+    const { drag, select, shapes, ref, canvas } = await setupTool("redact");
+    const styles: unknown[][] = [];
+    vi.mocked(context.fillRect).mockImplementation((...args) =>
+      styles.push([context.globalAlpha, context.fillStyle, ...args]),
+    );
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0.25, 0.25, 800, 600),
+    );
+    drag(95, 80, 10, 20);
+    select("highlight");
+    drag(10, 40, 150, 40);
+    select("mosaic");
+    drag(45, 52);
+    expect(shapes().map((s) => s.tool)).toEqual([
+      "highlight",
+      "mosaic",
+      "redact",
+    ]);
+    vi.spyOn(canvas, "toBlob").mockImplementation((cb) =>
+      cb({ arrayBuffer: async () => new ArrayBuffer(4) } as Blob),
+    );
+    await ref.current!.exportPng();
+    expect(styles.at(-1)).toEqual([1, "#000000", 9, 19, 86, 61]);
+    expect(
+      vi.mocked(context.fillRect).mock.invocationCallOrder.at(-1)!,
+    ).toBeGreaterThan(vi.mocked(context.fill).mock.invocationCallOrder.at(-1)!);
+    select("select");
+    drag(45, 52);
+    act(() => ref.current!.deleteSelected());
+    expect(shapes().map((s) => s.tool)).toEqual(["highlight", "mosaic"]);
+  });
+
+  it("正在画遮挡时禁止导出，取消手势不写入历史", async () => {
+    const { canvas, ref, shapes } = await setupTool("redact");
+    fireEvent.pointerDown(canvas, { clientX: 10, clientY: 20 });
+    fireEvent.pointerMove(canvas, { clientX: 80, clientY: 60 });
+    await expect(ref.current!.exportPng()).rejects.toThrow("请先完成当前标注");
+    fireEvent.pointerCancel(canvas);
+    expect(shapes()).toEqual([]);
   });
 });

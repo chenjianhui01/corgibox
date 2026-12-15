@@ -1,26 +1,25 @@
 import {
-  ArrowUpRight,
-  Blocks,
   ChevronLeft,
   Copy,
   GalleryVerticalEnd,
   Languages,
-  MousePointer2,
   Pencil,
   Pin,
   Redo2,
   Save,
   ScanText,
-  Square,
-  Type,
   Undo2,
   Trash2,
   X,
 } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CaptureAssist } from "../components/CaptureAssist";
+import {
+  AnnotationTools,
+  useAnnotationStyle,
+} from "../components/AnnotationTools";
 import {
   AnnotationCanvas,
   type AnnotationCanvasHandle,
@@ -54,27 +53,6 @@ import {
   type Point,
   type Selection,
 } from "../lib/captureSelection";
-
-const EDITOR_TOOLS: Array<{
-  id: EditorTool;
-  label: string;
-  icon: typeof Square;
-}> = [
-  { id: "select", label: "选择标注", icon: MousePointer2 },
-  { id: "rect", label: "矩形", icon: Square },
-  { id: "arrow", label: "箭头", icon: ArrowUpRight },
-  { id: "pen", label: "画笔", icon: Pencil },
-  { id: "mosaic", label: "马赛克", icon: Blocks },
-  { id: "text", label: "文字", icon: Type },
-];
-const MIN_FONT_SIZE = 12;
-const MAX_FONT_SIZE = 96;
-const DEFAULT_FONT_SIZE = 32;
-
-function rangeProgress(value: number, minimum: number, maximum: number) {
-  const progress = ((value - minimum) / Math.max(maximum - minimum, 1)) * 100;
-  return `${Math.min(100, Math.max(0, progress)).toFixed(1)}%`;
-}
 
 function pointFromEvent(event: React.PointerEvent<HTMLElement>): Point {
   const rect = event.currentTarget.getBoundingClientRect();
@@ -204,10 +182,9 @@ function OverlaySession({
   const [hasEditor, setHasEditor] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editorTool, setEditorTool] = useState<EditorTool>("rect");
-  const [annotationColor, setAnnotationColor] = useState("#ff3b30");
-  const [annotationLineWidth, setAnnotationLineWidth] = useState(4);
-  const [annotationFontSize, setAnnotationFontSize] =
-    useState(DEFAULT_FONT_SIZE);
+  const annotationStyle = useAnnotationStyle(editorTool);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const [toolbarSize, setToolbarSize] = useState({ width: 310, height: 44 });
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
   const [hasSelectedAnnotation, setHasSelectedAnnotation] = useState(false);
@@ -438,20 +415,35 @@ function OverlaySession({
     selection?.height,
   ]);
 
-  const toolbarAbove =
-    selection !== null &&
-    selection.y + selection.height > window.innerHeight - 68;
-  const toolbarWidth = editing ? 760 : 310;
-  const toolbarLeft =
-    selection === null
-      ? 8
-      : Math.max(8, Math.min(selection.x, window.innerWidth - toolbarWidth));
+  // 工具栏可能随工具、属性和屏幕宽度换行，按实际尺寸避让选区。
+  const toolbarVisible = claimed && !dragging && !!selection;
+  useLayoutEffect(() => {
+    const element = toolbarRef.current;
+    if (!toolbarVisible || !element) return;
+    const measure = () => {
+      const { offsetWidth: width, offsetHeight: height } = element;
+      if (width && height)
+        setToolbarSize((current) =>
+          current.width === width && current.height === height
+            ? current
+            : { width, height },
+        );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [toolbarVisible, editing, editorTool]);
+  const toolbarLeft = Math.max(
+    8,
+    Math.min(selection?.x ?? 8, window.innerWidth - toolbarSize.width - 8),
+  );
+  const below = (selection?.y ?? 0) + (selection?.height ?? 0) + 8;
   const toolbarTop =
-    selection === null
-      ? 8
-      : toolbarAbove
-        ? Math.max(8, selection.y - 52)
-        : Math.min(window.innerHeight - 52, selection.y + selection.height + 8);
+    below + toolbarSize.height <= window.innerHeight - 8
+      ? below
+      : Math.max(8, (selection?.y ?? 0) - toolbarSize.height - 8);
 
   const adjustable =
     intent === "region" && !hasEditor && !activeAction && !selectionLocked;
@@ -908,9 +900,9 @@ function OverlaySession({
                 source={annotationSource}
                 tool={editorTool}
                 active={editing}
-                color={annotationColor}
-                lineWidth={annotationLineWidth}
-                fontSize={annotationFontSize}
+                color={annotationStyle.color}
+                lineWidth={annotationStyle.lineWidth}
+                fontSize={annotationStyle.fontSize}
                 onHistoryChange={(nextUndo, nextRedo) => {
                   setUndoDepth(nextUndo);
                   setRedoDepth(nextRedo);
@@ -927,6 +919,7 @@ function OverlaySession({
             </div>
           )}
           <div
+            ref={toolbarRef}
             hidden={dragging || !claimed}
             className={`capture-overlay-v2-toolbar${editing ? " is-editing" : ""}`}
             data-tooltip-placement={toolbarTop < 48 ? "bottom" : "top"}
@@ -948,111 +941,13 @@ function OverlaySession({
                   <ChevronLeft size={16} />
                 </button>
                 <span className="capture-overlay-v2-toolbar-divider" />
-                {EDITOR_TOOLS.map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={editorTool === id ? "active" : ""}
-                    aria-label={label}
-                    data-tooltip={label}
-                    disabled={activeAction !== null}
-                    onClick={() => setEditorTool(id)}
-                  >
-                    <Icon size={16} />
-                  </button>
-                ))}
-                {editorTool !== "select" && editorTool !== "mosaic" && (
-                  <label
-                    className="capture-overlay-v2-color"
-                    data-tooltip="标注颜色"
-                  >
-                    <input
-                      aria-label="颜色"
-                      type="color"
-                      value={annotationColor}
-                      onChange={(event) =>
-                        setAnnotationColor(event.target.value)
-                      }
-                    />
-                  </label>
-                )}
-                {editorTool !== "select" && editorTool === "text" ? (
-                  <label className="capture-overlay-v2-property">
-                    字号
-                    <input
-                      aria-label="字号"
-                      type="range"
-                      min={MIN_FONT_SIZE}
-                      max={MAX_FONT_SIZE}
-                      step="2"
-                      value={annotationFontSize}
-                      style={
-                        {
-                          "--range-progress": rangeProgress(
-                            annotationFontSize,
-                            MIN_FONT_SIZE,
-                            MAX_FONT_SIZE,
-                          ),
-                        } as React.CSSProperties
-                      }
-                      onChange={(event) =>
-                        setAnnotationFontSize(Number(event.target.value))
-                      }
-                    />
-                  </label>
-                ) : editorTool !== "select" ? (
-                  <label className="capture-overlay-v2-property">
-                    {editorTool === "mosaic" ? "范围" : "粗细"}
-                    <input
-                      aria-label={editorTool === "mosaic" ? "范围" : "粗细"}
-                      type="range"
-                      min="2"
-                      max="12"
-                      value={annotationLineWidth}
-                      style={
-                        {
-                          "--range-progress": rangeProgress(
-                            annotationLineWidth,
-                            2,
-                            12,
-                          ),
-                        } as React.CSSProperties
-                      }
-                      onChange={(event) =>
-                        setAnnotationLineWidth(Number(event.target.value))
-                      }
-                    />
-                  </label>
-                ) : null}
-                <span className="capture-overlay-v2-toolbar-divider" />
-                <button
-                  type="button"
-                  aria-label="删除选中标注"
-                  data-tooltip="删除选中标注"
-                  disabled={!hasSelectedAnnotation || activeAction !== null}
-                  onClick={() => annotationRef.current?.deleteSelected()}
-                >
-                  <Trash2 size={16} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="撤销"
-                  data-tooltip="撤销"
-                  disabled={undoDepth === 0 || activeAction !== null}
-                  onClick={() => annotationRef.current?.undo()}
-                >
-                  <Undo2 size={16} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="重做"
-                  data-tooltip="重做"
-                  disabled={redoDepth === 0 || activeAction !== null}
-                  onClick={() => annotationRef.current?.redo()}
-                >
-                  <Redo2 size={16} />
-                </button>
-                <span className="capture-overlay-v2-toolbar-divider" />
+                <AnnotationTools
+                  tool={editorTool}
+                  onSelect={setEditorTool}
+                  style={annotationStyle}
+                  overlay
+                  disabled={activeAction !== null}
+                />
               </>
             ) : (
               <>
@@ -1072,81 +967,116 @@ function OverlaySession({
                 <span className="capture-overlay-v2-toolbar-divider" />
               </>
             )}
-            <button
-              type="button"
-              aria-label="复制截图"
-              data-tooltip="复制截图（⌘C / Enter）"
-              disabled={
-                activeAction !== null || (hasEditor && !annotationReady)
-              }
-              onClick={() => void completeSelection("copy")}
-            >
-              <Copy size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="贴到桌面"
-              data-tooltip="贴到桌面"
-              disabled={
-                activeAction !== null || (hasEditor && !annotationReady)
-              }
-              onClick={() => void completeSelection("pin")}
-            >
-              <Pin size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="另存截图"
-              data-tooltip="另存截图"
-              disabled={
-                activeAction !== null || (hasEditor && !annotationReady)
-              }
-              onClick={() => void completeSelection("save")}
-            >
-              <Save size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="识别截图文字"
-              data-tooltip="识别截图文字"
-              disabled={
-                activeAction !== null || (hasEditor && !annotationReady)
-              }
-              onClick={() => void completeSelection("ocr")}
-            >
-              <ScanText size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="长截图"
-              data-tooltip="长截图"
-              disabled={
-                activeAction !== null || (hasEditor && !annotationReady)
-              }
-              onClick={() => void completeSelection("long")}
-            >
-              <GalleryVerticalEnd size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="翻译截图"
-              data-tooltip="翻译截图"
-              disabled={
-                activeAction !== null || (hasEditor && !annotationReady)
-              }
-              onClick={() => void completeSelection("translate")}
-            >
-              <Languages size={16} />
-            </button>
-            <button
-              type="button"
-              aria-label="关闭覆盖层"
-              data-tooltip="关闭覆盖层（Esc）"
-              disabled={activeAction !== null}
-              onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
-            >
-              <X size={16} />
-            </button>
+            <div className="annotation-commands">
+              {editing && (
+                <>
+                  <span className="capture-overlay-v2-toolbar-divider" />
+                  <button
+                    type="button"
+                    aria-label="删除选中标注"
+                    data-tooltip="删除选中标注"
+                    disabled={!hasSelectedAnnotation || activeAction !== null}
+                    onClick={() => annotationRef.current?.deleteSelected()}
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="撤销"
+                    data-tooltip="撤销"
+                    disabled={undoDepth === 0 || activeAction !== null}
+                    onClick={() => annotationRef.current?.undo()}
+                  >
+                    <Undo2 size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="重做"
+                    data-tooltip="重做"
+                    disabled={redoDepth === 0 || activeAction !== null}
+                    onClick={() => annotationRef.current?.redo()}
+                  >
+                    <Redo2 size={16} />
+                  </button>
+                  <span className="capture-overlay-v2-toolbar-divider" />
+                </>
+              )}
+              <button
+                type="button"
+                aria-label="复制截图"
+                data-tooltip="复制截图（⌘C / Enter）"
+                disabled={
+                  activeAction !== null || (hasEditor && !annotationReady)
+                }
+                onClick={() => void completeSelection("copy")}
+              >
+                <Copy size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="贴到桌面"
+                data-tooltip="贴到桌面"
+                disabled={
+                  activeAction !== null || (hasEditor && !annotationReady)
+                }
+                onClick={() => void completeSelection("pin")}
+              >
+                <Pin size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="另存截图"
+                data-tooltip="另存截图"
+                disabled={
+                  activeAction !== null || (hasEditor && !annotationReady)
+                }
+                onClick={() => void completeSelection("save")}
+              >
+                <Save size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="识别截图文字"
+                data-tooltip="识别截图文字"
+                disabled={
+                  activeAction !== null || (hasEditor && !annotationReady)
+                }
+                onClick={() => void completeSelection("ocr")}
+              >
+                <ScanText size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="长截图"
+                data-tooltip="长截图"
+                disabled={
+                  activeAction !== null || (hasEditor && !annotationReady)
+                }
+                onClick={() => void completeSelection("long")}
+              >
+                <GalleryVerticalEnd size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="翻译截图"
+                data-tooltip="翻译截图"
+                disabled={
+                  activeAction !== null || (hasEditor && !annotationReady)
+                }
+                onClick={() => void completeSelection("translate")}
+              >
+                <Languages size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="关闭覆盖层"
+                data-tooltip="关闭覆盖层（Esc）"
+                disabled={activeAction !== null}
+                onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
+              >
+                <X size={16} />
+              </button>
+            </div>
           </div>
           {actionError && (
             <div
@@ -1154,7 +1084,10 @@ function OverlaySession({
               role="alert"
               style={{
                 left: toolbarLeft,
-                top: Math.min(window.innerHeight - 28, toolbarTop + 48),
+                top: Math.min(
+                  window.innerHeight - 28,
+                  toolbarTop + toolbarSize.height + 4,
+                ),
               }}
             >
               {actionError}

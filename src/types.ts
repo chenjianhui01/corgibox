@@ -127,7 +127,18 @@ export interface HistoryMaintenanceStatus {
   message: string | null;
 }
 
-export type AnnotationTool = "move" | "rect" | "arrow" | "pen" | "mosaic" | "text";
+export type AnnotationTool =
+  | "move"
+  | "rect"
+  | "ellipse"
+  | "arrow"
+  | "line"
+  | "pen"
+  | "highlight"
+  | "number"
+  | "text"
+  | "mosaic"
+  | "redact";
 export type EditorTool = AnnotationTool | "select";
 export type AnnotationShapeTool = Exclude<AnnotationTool, "move">;
 

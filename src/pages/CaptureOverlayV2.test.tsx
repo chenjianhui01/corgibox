@@ -43,6 +43,7 @@ vi.mock("../lib/tauri", () => captureApi);
 
 describe("统一截图覆盖层", () => {
   beforeEach(() => {
+    localStorage.clear();
     Object.defineProperty(window, "PointerEvent", {
       configurable: true,
       value: MouseEvent,
@@ -187,7 +188,8 @@ describe("统一截图覆盖层", () => {
   });
 
   it("收到冻结画面完成事件后再加载图片", async () => {
-    captureApi.getUnifiedCaptureOverlay.mockResolvedValueOnce({
+    // 轮询同样保持未就绪，只有下方事件可以解锁原图。
+    captureApi.getUnifiedCaptureOverlay.mockResolvedValue({
       id: "freeze-1",
       displayId: 1,
       imagePath: "/tmp/frozen.png",
@@ -762,5 +764,38 @@ describe("统一截图覆盖层", () => {
     pick("resident-1", 1);
     await screen.findByText("取色失败，请重试");
     expect(captureApi.copyOverlayColor).not.toHaveBeenCalled();
+  });
+
+  it("浮层复用新工具并跨截图记忆颜色和粗细，遮挡隐藏样式控件", async () => {
+    await selectMemoryFrame();
+    fireEvent.click(screen.getByRole("button", { name: "编辑截图" }));
+    const button = (name: string) => screen.getByRole("button", { name });
+    for (const name of ["椭圆", "直线", "自动序号", "荧光笔", "实色遮挡"]) {
+      fireEvent.click(button(name));
+      expect(button(name)).toHaveAttribute("aria-pressed", "true");
+    }
+    expect(screen.queryByLabelText("颜色")).toBeNull();
+    expect(screen.queryByLabelText("粗细")).toBeNull();
+    fireEvent.click(button("直线"));
+    fireEvent.change(screen.getByLabelText("颜色"), {
+      target: { value: "#3174ab" },
+    });
+    fireEvent.change(screen.getByLabelText("粗细"), { target: { value: "8" } });
+    act(() =>
+      eventApi.listeners.get("capture-overlay-v2-session")?.({
+        payload: { ...memorySession, id: "new-shot" },
+      }),
+    );
+    const root = screen.getByRole("main");
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1440, 900),
+    );
+    fireEvent.load(root.querySelector(".is-preview")!);
+    fireEvent.pointerDown(root, { clientX: 20, clientY: 40 });
+    fireEvent.pointerUp(root, { clientX: 420, clientY: 260 });
+    fireEvent.click(await screen.findByRole("button", { name: "编辑截图" }));
+    expect(screen.getByLabelText("颜色")).toHaveValue("#3174ab");
+    expect(screen.getByLabelText("粗细")).toHaveValue("8");
+    await waitFor(() => expect(button("复制截图")).toBeEnabled());
   });
 });

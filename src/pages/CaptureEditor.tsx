@@ -1,30 +1,27 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
-  ArrowUpRight,
-  Blocks,
   Copy,
   Download,
-  Hand,
   Languages,
-  MousePointer2,
-  Pencil,
   Pin,
   Redo2,
   ScanText,
-  Square,
-  Type,
   Undo2,
   Trash2,
   X,
 } from "lucide-react";
 import {
-  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
   useState,
 } from "react";
+import {
+  AnnotationTools,
+  useAnnotationStyle,
+  toolStatus,
+} from "../components/AnnotationTools";
 import {
   AnnotationCanvas,
   type AnnotationCanvasHandle,
@@ -60,36 +57,6 @@ type EditorSource = {
   height: number;
 };
 
-const tools: Array<{ id: Tool; label: string; icon: typeof Square }> = [
-  { id: "move", label: "移动截图", icon: Hand },
-  { id: "select", label: "选择标注", icon: MousePointer2 },
-  { id: "rect", label: "矩形", icon: Square },
-  { id: "arrow", label: "箭头", icon: ArrowUpRight },
-  { id: "pen", label: "画笔", icon: Pencil },
-  { id: "mosaic", label: "马赛克", icon: Blocks },
-  { id: "text", label: "文字", icon: Type },
-];
-
-const MIN_FONT_SIZE = 12;
-const MAX_FONT_SIZE = 96;
-const DEFAULT_FONT_SIZE = 32;
-const DEFAULT_ANNOTATION_COLOR = "#ff3b30";
-
-function rangeProgress(value: number, minimum: number, maximum: number) {
-  const progress = ((value - minimum) / Math.max(maximum - minimum, 1)) * 100;
-  return `${Math.min(100, Math.max(0, progress)).toFixed(1)}%`;
-}
-
-function toolStatus(tool: Tool) {
-  if (tool === "move") {
-    return "拖动画布可移动截图";
-  }
-  if (tool === "select") {
-    return "点击标注对象进行选择，拖动可移动";
-  }
-  return tool === "mosaic" ? "拖动鼠标涂抹马赛克" : "拖动鼠标进行标注";
-}
-
 export function CaptureEditor() {
   const params = new URLSearchParams(window.location.search);
   const initialId = params.get("id") ?? "";
@@ -108,9 +75,8 @@ export function CaptureEditor() {
   const [hasSelectedShape, setHasSelectedShape] = useState(false);
   const [tool, setTool] = useState<Tool>("move");
   const toolRef = useRef<Tool>("move");
-  const [color, setColor] = useState(DEFAULT_ANNOTATION_COLOR);
-  const [lineWidth, setLineWidth] = useState(4);
-  const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+  const style = useAnnotationStyle(tool);
+  const { color, lineWidth, fontSize } = style;
   const [status, setStatus] = useState("正在载入截图…");
   const [loadError, setLoadError] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -485,8 +451,6 @@ export function CaptureEditor() {
     await getCurrentWindow().hide();
   };
 
-  const showAnnotationProperties = tool !== "move" && tool !== "select";
-
   return (
     <main className="editor-page" onPointerDown={handleBackgroundPointerDown}>
       <section className="editor-stage">
@@ -537,91 +501,7 @@ export function CaptureEditor() {
         <div className="editor-drag-handle" data-tauri-drag-region>
           截图标注
         </div>
-        <div className="editor-tools">
-          {tools.map(({ id: toolId, label, icon: Icon }) => (
-            <button
-              key={toolId}
-              className={tool === toolId ? "active" : ""}
-              aria-label={label}
-              title={label}
-              data-tooltip={label}
-              onClick={() => selectTool(toolId)}
-            >
-              <Icon size={17} />
-            </button>
-          ))}
-        </div>
-        {showAnnotationProperties && (
-          <div className="editor-properties">
-            {tool !== "mosaic" && (
-              <label>
-                颜色
-                <input
-                  type="color"
-                  value={color}
-                  onChange={(event) => setColor(event.target.value)}
-                />
-              </label>
-            )}
-            {tool === "text" ? (
-              <label className="editor-font-size">
-                字号
-                <input
-                  type="range"
-                  min={MIN_FONT_SIZE}
-                  max={MAX_FONT_SIZE}
-                  step="2"
-                  value={fontSize}
-                  style={
-                    {
-                      "--range-progress": rangeProgress(
-                        fontSize,
-                        MIN_FONT_SIZE,
-                        MAX_FONT_SIZE,
-                      ),
-                    } as CSSProperties
-                  }
-                  onChange={(event) => setFontSize(Number(event.target.value))}
-                />
-                <output>{fontSize}px</output>
-              </label>
-            ) : (
-              <label className={tool === "mosaic" ? "" : "editor-line-width"}>
-                {tool === "mosaic" ? "范围" : "粗细"}
-                <span className="editor-range-control">
-                  {tool !== "mosaic" && (
-                    <span
-                      className="editor-line-weight-icon thin"
-                      data-line-weight="thin"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <input
-                    type="range"
-                    min="2"
-                    max="12"
-                    value={lineWidth}
-                    style={
-                      {
-                        "--range-progress": rangeProgress(lineWidth, 2, 12),
-                      } as CSSProperties
-                    }
-                    onChange={(event) =>
-                      setLineWidth(Number(event.target.value))
-                    }
-                  />
-                  {tool !== "mosaic" && (
-                    <span
-                      className="editor-line-weight-icon thick"
-                      data-line-weight="thick"
-                      aria-hidden="true"
-                    />
-                  )}
-                </span>
-              </label>
-            )}
-          </div>
-        )}
+        <AnnotationTools tool={tool} onSelect={selectTool} style={style} />
         <div className="editor-actions">
           <button
             className="icon-button"
