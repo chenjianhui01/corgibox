@@ -80,6 +80,7 @@ struct FreezePreviewResponse: Encodable {
     let captureDurationMs: Int?
     let writeDurationMs: Int?
     let error: String?
+    var sample: Data?
 }
 
 enum SelectionAction: String, Encodable {
@@ -1734,12 +1735,65 @@ final class ResidentSelectionService {
     }
 }
 
+// 坐标以冻结图左上角为原点。越界部分保留透明像素，鼠标始终对应取样块中心。
+func sampleFrozenPixels(_ image: CGImage, _ region: PixelRegion) throws -> Data {
+    guard (1...33).contains(region.width), (1...33).contains(region.height),
+          (0..<image.width).contains(region.x), (0..<image.height).contains(region.y),
+          let space = CGColorSpace(name: CGColorSpace.sRGB) else {
+        throw CaptureFailure.image("取色区域无效")
+    }
+    let tile = CGRect(x: region.x - region.width / 2, y: region.y - region.height / 2,
+                      width: region.width, height: region.height)
+    let rect = tile.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    guard let part = image.cropping(to: rect) else { throw CaptureFailure.image("取色区域无效") }
+    var pixels = Data(count: region.width * region.height * 4)
+    try pixels.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+        guard let context = CGContext(data: bytes.baseAddress, width: region.width, height: region.height,
+            bitsPerComponent: 8, bytesPerRow: region.width * 4, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+        else { throw CaptureFailure.image("无法创建取色画布") }
+        context.interpolationQuality = .none
+        context.draw(part, in: CGRect(x: rect.minX - tile.minX, y: tile.maxY - rect.maxY,
+                                      width: rect.width, height: rect.height))
+    }
+    return pixels
+}
+
+private func testFrozenPixels() -> Bool {
+    // 上红绿、下蓝白。验证原点、RGBA 通道顺序和边缘的透明填充。
+    let pixels = Data([255, 0, 0, 255, 0, 255, 0, 255,
+                       0, 0, 255, 255, 255, 255, 255, 255])
+    guard let provider = CGDataProvider(data: pixels as CFData),
+          let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let image = CGImage(width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 32,
+              bytesPerRow: 8, space: space,
+              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+              provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    else { return false }
+    for y in 0...1 {
+        for x in 0...1 {
+            let region = PixelRegion(x: x, y: y, width: 3, height: 3)
+            guard let data = try? sampleFrozenPixels(image, region), data.count == 36 else { return false }
+            let offset = (y * 2 + x) * 4
+            guard data[16..<20] == pixels[offset..<(offset + 4)], data[x == 0 ? 15 : 23] == 0,
+                  data[y == 0 ? 7 : 31] == 0 else { return false }
+        }
+    }
+    return (try? sampleFrozenPixels(image, PixelRegion(x: 2, y: 1, width: 3, height: 3))) == nil
+}
+
 final class ResidentFreezeService {
     // 只保留一轮截图。所有读写都在主线程，旧会话的 release 不能影响新会话。
     private var frozen: (id: String, displays: [DisplayCapture])?
 
     private func handleFrameCommand(_ request: FreezePreviewRequest, startedAt: TimeInterval) throws {
-        if request.command == "release" {
+        var sample: Data?
+        if request.command == "sample" {
+            guard frozen?.id == request.id, let region = request.crop,
+                  let image = frozen?.displays.first(where: { $0.displayId == request.displayId })?.image
+            else { throw CaptureFailure.image("冻结原图已失效") }
+            sample = try autoreleasepool { try sampleFrozenPixels(image, region) }
+        } else if request.command == "release" {
             if frozen?.id == request.id { frozen = nil }
         } else {
             guard request.command == "crop", frozen?.id == request.id,
@@ -1768,7 +1822,8 @@ final class ResidentFreezeService {
         ScreenCaptureSelectionCLI.emitFreezePreview(FreezePreviewResponse(
             id: request.id, displays: [], preferredDisplayId: nil,
             durationMs: Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000),
-            ready: true, screenDurationMs: nil, captureDurationMs: nil, writeDurationMs: nil, error: nil
+            ready: true, screenDurationMs: nil, captureDurationMs: nil, writeDurationMs: nil, error: nil,
+            sample: sample
         ))
     }
 
@@ -1907,6 +1962,10 @@ struct ScreenCaptureSelectionCLI {
         }
         if CommandLine.arguments.count == 2,
            CommandLine.arguments[1] == "--self-test" {
+            guard testFrozenPixels() else {
+                fputs("frozen pixel self-test failed\n", stderr)
+                exit(1)
+            }
             exit(ScrollCaptureSelfTest.run() ? 0 : 1)
         }
         let application = NSApplication.shared
@@ -2259,7 +2318,17 @@ func captureFreezePreview(
         var capturesByDisplay: [CGDirectDisplayID: DisplayCapture] = [:]
         for await (displayId, capture) in group {
             if let capture {
-                capturesByDisplay[displayId] = capture
+                // ScreenCaptureKit 有时只标记 DeviceRGB。补上对应屏幕的 ICC 配置，
+                // 保留原始像素，让预览、PNG 回退和取色都能按相同的色彩空间渲染。
+                let image = capture.image
+                if image.colorSpace?.name == CGColorSpaceCreateDeviceRGB().name,
+                   let tagged = image.copy(colorSpace: CGDisplayCopyColorSpace(displayId)) {
+                    capturesByDisplay[displayId] = DisplayCapture(
+                        displayId: displayId, image: tagged, logicalSize: capture.logicalSize
+                    )
+                } else {
+                    capturesByDisplay[displayId] = capture
+                }
             }
         }
         return displayIds.compactMap { capturesByDisplay[$0] }

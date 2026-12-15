@@ -58,3 +58,30 @@ export function dragSelection(
     bottom = clamp(bottom + dy, y + minHeight, bounds.logicalHeight);
   return { x, y, width: right - x, height: bottom - y };
 }
+
+// 窗口列表保留系统的前后顺序。右、下边界属于相邻窗口。
+export function windowAt<T extends Selection>(windows: T[], point: Point) {
+  return windows.find(
+    (item) =>
+      point.x >= item.x &&
+      point.x < item.x + item.width &&
+      point.y >= item.y &&
+      point.y < item.y + item.height,
+  );
+}
+
+export function imagePixel(
+  point: Point,
+  bounds: Bounds,
+  width: number,
+  height: number,
+): Point {
+  return {
+    x: clamp(Math.floor((point.x * width) / bounds.logicalWidth), 0, width - 1),
+    y: clamp(
+      Math.floor((point.y * height) / bounds.logicalHeight),
+      0,
+      height - 1,
+    ),
+  };
+}

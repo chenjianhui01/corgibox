@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { dragSelection, handles, moveSelection } from "./captureSelection";
+import {
+  dragSelection,
+  handles,
+  moveSelection,
+  imagePixel,
+  windowAt,
+} from "./captureSelection";
 
 const bounds = { logicalWidth: 800, logicalHeight: 500 };
 const original = { x: 50, y: 40, width: 100, height: 80 };
@@ -30,5 +36,30 @@ describe("选区几何", () => {
     expect(
       dragSelection({ ...drag, mode: "se" }, { x: 800, y: 500 }, bounds),
     ).toEqual({ ...original, width: 750, height: 460 });
+  });
+});
+
+describe("辅助框选", () => {
+  it("重叠区域优先选择最上层窗口，公共边界只命中一个窗口", () => {
+    const top = { x: 40, y: 60, width: 60, height: 80 };
+    const bottom = { x: 0, y: 0, width: 180, height: 140 };
+    expect(windowAt([top, bottom], { x: 40, y: 60 })).toBe(top);
+    expect(windowAt([top, bottom], { x: 100, y: 60 })).toBe(bottom);
+    expect(windowAt([top, bottom], { x: 40, y: 140 })).toBeUndefined();
+  });
+
+  it("根据原图像素和逻辑尺寸分别换算两轴，边缘限制到最后一个像素", () => {
+    expect(imagePixel({ x: 10.5, y: 20.5 }, bounds, 1600, 1000)).toEqual({
+      x: 21,
+      y: 41,
+    });
+    expect(imagePixel({ x: 400, y: 250 }, bounds, 1200, 900)).toEqual({
+      x: 600,
+      y: 450,
+    });
+    expect(imagePixel({ x: 800, y: -2 }, bounds, 1600, 1000)).toEqual({
+      x: 1599,
+      y: 0,
+    });
   });
 });

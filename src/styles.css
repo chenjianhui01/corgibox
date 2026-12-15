@@ -192,6 +192,109 @@ html.capture-overlay-v2-root #root {
   display: none;
 }
 
+.capture-assist {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  font: 12px/1.4 -apple-system, sans-serif;
+  color: white;
+}
+.capture-snap {
+  position: absolute;
+  border: 2px solid #f0a35c;
+  background: rgb(240 163 92 / 6%);
+  box-shadow: 0 0 0 1px #18191c66;
+}
+.capture-snap span {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  padding: 3px 8px;
+  border-radius: 5px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: #1b1c20ed;
+}
+.capture-guide {
+  position: absolute;
+  background: #ffffff99;
+  box-shadow: 0 0 1px #000a;
+}
+.capture-guide.vertical {
+  inset-block: 0;
+  width: 1px;
+}
+.capture-guide.horizontal {
+  inset-inline: 0;
+  height: 1px;
+}
+.capture-loupe {
+  position: absolute;
+  z-index: 2;
+  background: #1b1c20f5;
+  border-radius: 10px;
+  border: 1px solid #ffffff42;
+  padding: 6px 8px;
+  box-shadow: 0 6px 22px #0005;
+  font: 12px/18px ui-monospace, Menlo, monospace;
+  width: 154px;
+}
+.capture-pixels {
+  position: relative;
+  width: 136px;
+  height: 104px;
+  background: #404144;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.capture-pixels canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.capture-pixels::before,
+.capture-pixels::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-size: 8px 8px;
+  background-image: linear-gradient(90deg, #0002 1px, transparent 1px),
+    linear-gradient(#0002 1px, transparent 1px);
+}
+.capture-pixels::after {
+  margin: auto;
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  box-shadow: 0 0 0 1px #fff, 0 0 0 2px #17181a;
+}
+.capture-coordinates, .capture-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.capture-coordinates {
+  justify-content: space-between;
+  padding-top: 3px;
+}
+.capture-coordinates, .capture-rgb, .capture-color span {
+  color: #c9cbd2;
+  font-size: 11px;
+}
+.capture-color i {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #fff6;
+  border-radius: 3px;
+}
+.capture-color span {
+  margin-left: auto;
+  color: #ffc78e;
+}
+
 .capture-overlay-v2-window-candidate {
   position: absolute;
   z-index: 3;

@@ -321,6 +321,7 @@ struct FreezeHelperDisplay {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FreezeHelperResponse {
+    sample: Option<String>,
     id: String,
     displays: Vec<FreezeHelperDisplay>,
     preferred_display_id: Option<u32>,
@@ -1263,7 +1264,11 @@ fn end_completion(app: &AppHandle) {
 }
 
 // 内存帧绑定生成它的进程，不允许在重启后的进程里重新截屏替代原图。
-fn frame_command(app: &AppHandle, id: &str, command: serde_json::Value) -> Result<u64, String> {
+fn frame_command(
+    app: &AppHandle,
+    id: &str,
+    command: serde_json::Value,
+) -> Result<FreezeHelperResponse, String> {
     let state = app.state::<ResidentFreezeHelperState>();
     let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
     let helper = guard.as_mut().ok_or("冻结原图已失效，请重新截图")?;
@@ -1282,7 +1287,7 @@ fn frame_command(app: &AppHandle, id: &str, command: serde_json::Value) -> Resul
     if !response.ready {
         return Err("冻结原图未就绪".into());
     }
-    Ok(response.duration_ms)
+    Ok(response)
 }
 
 fn write_native_crop(
@@ -1299,6 +1304,7 @@ fn write_native_crop(
             "outputDir": path.parent(), "outputPath": path, "crop": crop
         }),
     )
+    .map(|response| response.duration_ms)
 }
 
 // 成功走原生路径时只产生选区 PNG，标注直接使用文件，复制时只解码这张小图。
@@ -1517,8 +1523,111 @@ pub fn notify_unified_capture_overlay_painted(
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayPointer {
+    display_id: u32,
+    x: f64,
+    y: f64,
+}
+
+// 按键到达的是焦点窗口，鼠标可能已经移到了另一块屏幕。
 #[tauri::command]
-pub fn get_unified_window_candidates(
+pub fn overlay_pointer(
+    state: State<'_, UnifiedCaptureOverlayState>,
+    id: String,
+) -> Option<OverlayPointer> {
+    #[cfg(target_os = "macos")]
+    {
+        use core_graphics::{
+            event::CGEvent,
+            event_source::{CGEventSource, CGEventSourceStateID},
+        };
+        let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
+        let point = CGEvent::new(source).ok()?.location();
+        let guard = lock_session(&state);
+        let session = guard
+            .as_ref()
+            .filter(|s| s.id == id && s.intent == UnifiedCaptureIntent::Region)?;
+        session.displays.iter().find_map(|d| {
+            let x = point.x - d.position_x;
+            let y = point.y - d.position_y;
+            ((0.0..d.payload.logical_width).contains(&x)
+                && (0.0..d.payload.logical_height).contains(&y))
+            .then_some(OverlayPointer {
+                display_id: d.payload.display_id,
+                x,
+                y,
+            })
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+#[tauri::command]
+pub async fn sample_overlay_pixels(
+    app: AppHandle,
+    id: String,
+    display_id: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+) -> Result<String, String> {
+    let (w, h) = get_unified_capture_overlay(app.state(), display_id)
+        .filter(|p| p.id == id && p.intent == "region" && p.frame_ready)
+        .and_then(|p| p.pixels)
+        .ok_or("冻结原图已失效")?;
+    if x >= w || y >= h || !(1..=33).contains(&width) || !(1..=33).contains(&height) {
+        return Err("取色区域无效".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let response = frame_command(
+            &app,
+            &id,
+            serde_json::json!({
+                "command":"sample", "id":id, "displayId":display_id, "outputDir":"",
+                "crop": PixelCrop { x, y, width, height }
+            }),
+        )?;
+        response.sample.ok_or_else(|| "未收到取色结果".to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn copy_overlay_color(app: AppHandle, id: String, color: String) -> Result<(), String> {
+    if color.len() != 7
+        || !color.starts_with('#')
+        || !color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("颜色格式无效".into());
+    }
+    {
+        let state = app.state::<UnifiedCaptureOverlayState>();
+        let guard = lock_session(&state);
+        guard
+            .as_ref()
+            .filter(|s| {
+                s.id == id
+                    && s.intent == UnifiedCaptureIntent::Region
+                    && !s.processing
+                    && s.selected_display_id.is_none()
+            })
+            .ok_or("取色会话已结束")?;
+        arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set_text(color))
+            .map_err(|error| error.to_string())?;
+    }
+    close_unified_capture_overlay(app, id)
+}
+
+#[tauri::command]
+pub async fn get_unified_window_candidates(
     app: AppHandle,
     id: String,
     display_id: u32,
@@ -1532,8 +1641,11 @@ pub fn get_unified_window_candidates(
         if session.id != id {
             return Err("截图覆盖层请求已失效".to_string());
         }
-        if session.intent != UnifiedCaptureIntent::Window {
-            return Err("当前不是窗口截图模式".to_string());
+        if !matches!(
+            session.intent,
+            UnifiedCaptureIntent::Window | UnifiedCaptureIntent::Region
+        ) {
+            return Err("当前模式不支持窗口识别".to_string());
         }
         session
             .displays
@@ -1542,12 +1654,16 @@ pub fn get_unified_window_candidates(
             .cloned()
             .ok_or_else(|| "截图显示器已经失效".to_string())?
     };
-    crate::window_picker::unified_windows(
-        display.position_x,
-        display.position_y,
-        display.payload.logical_width,
-        display.payload.logical_height,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::window_picker::unified_windows(
+            display.position_x,
+            display.position_y,
+            display.payload.logical_width,
+            display.payload.logical_height,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

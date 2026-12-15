@@ -10,6 +10,9 @@ import { CaptureOverlayV2 } from "./CaptureOverlayV2";
 
 const captureApi = vi.hoisted(() => ({
   claimUnifiedCaptureOverlay: vi.fn(),
+  overlayPointer: vi.fn(),
+  sampleOverlayPixels: vi.fn(),
+  copyOverlayColor: vi.fn(),
   closeUnifiedCaptureOverlay: vi.fn(),
   completeUnifiedAnnotatedCapture: vi.fn(),
   completeUnifiedCaptureSelection: vi.fn(),
@@ -28,6 +31,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: () => "asset://localhost/frozen.png",
 }));
 vi.mock("@tauri-apps/api/event", () => ({
+  emit: vi.fn(),
   listen: vi.fn(
     async (event: string, handler: (event: { payload: unknown }) => void) => {
       eventApi.listeners.set(event, handler);
@@ -43,6 +47,9 @@ describe("统一截图覆盖层", () => {
       configurable: true,
       value: MouseEvent,
     });
+    captureApi.overlayPointer.mockReset().mockResolvedValue(null);
+    captureApi.sampleOverlayPixels.mockReset();
+    captureApi.copyOverlayColor.mockReset().mockResolvedValue(undefined);
     captureApi.claimUnifiedCaptureOverlay.mockReset();
     captureApi.claimUnifiedCaptureOverlay.mockResolvedValue(true);
     captureApi.closeUnifiedCaptureOverlay.mockReset();
@@ -108,6 +115,7 @@ describe("统一截图覆盖层", () => {
       save: vi.fn(),
       stroke: vi.fn(),
       strokeRect: vi.fn(),
+      putImageData: vi.fn(),
     } as unknown as CanvasRenderingContext2D;
     Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
       configurable: true,
@@ -126,6 +134,12 @@ describe("统一截图覆盖层", () => {
       configurable: true,
       value: vi.fn(),
     });
+    vi.stubGlobal(
+      "ImageData",
+      class {
+        constructor(public data: Uint8ClampedArray) {}
+      },
+    );
     vi.stubGlobal(
       "Image",
       class MockImage {
@@ -585,7 +599,7 @@ describe("统一截图覆盖层", () => {
       clientY: 600,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "长截图" }));
+    fireEvent.click(await screen.findByRole("button", { name: "长截图" }));
 
     await waitFor(() =>
       expect(captureApi.startUnifiedLongCapture).toHaveBeenCalledWith(
@@ -644,5 +658,109 @@ describe("统一截图覆盖层", () => {
         "ocr",
       ),
     );
+  });
+  async function assistFrame() {
+    captureApi.getUnifiedCaptureOverlay.mockResolvedValue(memorySession);
+    captureApi.getUnifiedWindowCandidates.mockResolvedValue([
+      { id: 7, ownerName: "测试窗口", x: 20, y: 30, width: 420, height: 210 },
+    ]);
+    const tile = new Uint8Array(17 * 13 * 4);
+    tile.set([22, 119, 255, 255], 110 * 4);
+    captureApi.sampleOverlayPixels.mockResolvedValue(
+      btoa(String.fromCharCode(...tile)),
+    );
+    render(<CaptureOverlayV2 displayId={1} />);
+    const root = await screen.findByRole("main");
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 1440, 900),
+    );
+    fireEvent.load(root.querySelector(".is-preview")!);
+    fireEvent.pointerMove(root, { clientX: 60, clientY: 80 });
+    await screen.findByText("#1677FF");
+    return root;
+  }
+
+  it("悬停只预选窗口，Option 暂停，单击吸附后可以微调", async () => {
+    const root = await assistFrame();
+    expect(root.querySelector(".capture-snap")).toHaveStyle({
+      left: "20px",
+      top: "30px",
+    });
+    fireEvent.keyDown(window, { key: "Alt" });
+    expect(root.querySelector(".capture-snap")).toBeNull();
+    fireEvent.pointerDown(root, { clientX: 60, clientY: 80, altKey: true });
+    fireEvent.pointerUp(root, { clientX: 60, clientY: 80, altKey: true });
+    expect(captureApi.claimUnifiedCaptureOverlay).not.toHaveBeenCalled();
+    fireEvent.keyUp(window, { key: "Alt" });
+    fireEvent.pointerDown(root, { clientX: 60, clientY: 80 });
+    fireEvent.pointerUp(root, { clientX: 61, clientY: 82 });
+    await screen.findByRole("button", { name: "复制截图" });
+    expect(root.querySelector(".capture-assist")).toBeNull();
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(root.querySelector(".capture-overlay-v2-selection")).toHaveStyle({
+      left: "20.5px",
+      top: "30px",
+      width: "420px",
+      height: "210px",
+    });
+  });
+
+  it("窗口内拖动优先自由选区，松开后 C 不再取色", async () => {
+    const root = await assistFrame();
+    fireEvent.pointerDown(root, { clientX: 60, clientY: 80 });
+    fireEvent.pointerMove(root, { clientX: 160, clientY: 160 });
+    expect(root.querySelector(".capture-snap")).toBeNull();
+    fireEvent.pointerUp(root, { clientX: 160, clientY: 160 });
+    await screen.findByRole("button", { name: "复制截图" });
+    fireEvent.keyDown(window, { key: "c" });
+    expect(captureApi.copyOverlayColor).not.toHaveBeenCalled();
+    expect(root.querySelector(".capture-overlay-v2-selection")).toHaveStyle({
+      left: "60px",
+      width: "100px",
+      height: "80px",
+    });
+  });
+
+  it("放大镜以原图像素显示坐标，C 重新读取当前位置的 sRGB 色值", async () => {
+    await assistFrame();
+    expect(screen.getByText("X 120")).toBeInTheDocument();
+    expect(screen.getByText("Y 160")).toBeInTheDocument();
+    expect(screen.getByText("RGB 22, 119, 255")).toBeInTheDocument();
+    captureApi.overlayPointer.mockResolvedValue({
+      displayId: 1,
+      x: 90,
+      y: 110,
+    });
+    fireEvent.keyDown(window, { key: "c", metaKey: true });
+    expect(captureApi.copyOverlayColor).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "c" });
+    await waitFor(() =>
+      expect(captureApi.copyOverlayColor).toHaveBeenCalledWith(
+        "resident-1",
+        "#1677FF",
+      ),
+    );
+    expect(captureApi.sampleOverlayPixels).toHaveBeenLastCalledWith(
+      "resident-1",
+      1,
+      { x: 180, y: 220, width: 17, height: 13 },
+    );
+    expect(captureApi.prepareOverlayImage).not.toHaveBeenCalled();
+    expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
+  });
+
+  it("跨屏取色仅响应对应会话和显示器，取样失败不复制", async () => {
+    await assistFrame();
+    const pick = (id: string, displayId: number) =>
+      eventApi.listeners.get("capture-overlay-v2-assist")?.({
+        payload: { id, pick: { displayId, x: 30, y: 31 } },
+      });
+    pick("expired", 1);
+    pick("resident-1", 2);
+    expect(captureApi.sampleOverlayPixels).toHaveBeenCalledTimes(1);
+    captureApi.sampleOverlayPixels.mockRejectedValueOnce(new Error("lost"));
+    pick("resident-1", 1);
+    await screen.findByText("取色失败，请重试");
+    expect(captureApi.copyOverlayColor).not.toHaveBeenCalled();
   });
 });

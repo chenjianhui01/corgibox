@@ -20,6 +20,7 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CaptureAssist } from "../components/CaptureAssist";
 import {
   AnnotationCanvas,
   type AnnotationCanvasHandle,
@@ -48,6 +49,7 @@ import {
   dragSelection,
   handles,
   moveSelection,
+  windowAt,
   type Drag,
   type Point,
   type Selection,
@@ -169,6 +171,7 @@ function OverlaySession({
 }) {
   const displayId = initial.displayId;
   const drag = useRef<Drag | null>(null);
+  const snapTarget = useRef<Selection | null>(null);
   const [dragging, setDragging] = useState(false);
   const [claimed, setClaimed] = useState(false);
   const pending = useRef<{
@@ -179,6 +182,8 @@ function OverlaySession({
   const annotationRef = useRef<AnnotationCanvasHandle>(null);
   const mountedAt = useRef(performance.now());
   const [payload, setPayload] = useState(initial);
+  const previewFrame = useRef<HTMLImageElement>(null);
+  const finalFrame = useRef<HTMLImageElement>(null);
   const [previewReady, setPreviewReady] = useState(false);
   const [fileReady, setFileReady] = useState(false);
   const [fallbackImage, setFallbackImage] = useState<OverlayImage | null>(null);
@@ -328,23 +333,22 @@ function OverlaySession({
   }, [displayId, payload]);
 
   useEffect(() => {
-    if (!payload || !frameReady) {
-      return;
-    }
-    if (intent === "window") {
+    if (intent === "window" || intent === "region") {
       void getUnifiedWindowCandidates(payload.id, displayId)
         .then(setWindowCandidates)
         .catch((error: unknown) => {
-          setActionError("无法读取窗口列表");
+          if (intent === "window") setActionError("无法读取窗口列表");
           void writeDiagnosticLog(
             "capture",
             `overlay-v2 window candidates failed: ${String(error)}`,
             "error",
           );
         });
-      return;
     }
-    if (intent === "fullscreen") {
+  }, [displayId, intent, payload.id]);
+
+  useEffect(() => {
+    if (intent === "fullscreen" && frameReady) {
       void claimUnifiedCaptureOverlay(payload.id, displayId).then((claimed) => {
         if (!claimed) {
           setSelectionLocked(true);
@@ -359,7 +363,7 @@ function OverlaySession({
         });
       });
     }
-  }, [displayId, frameReady, intent, payload]);
+  }, [displayId, intent, payload, frameReady]);
 
   useEffect(() => {
     let dispose: (() => void) | undefined;
@@ -451,6 +455,31 @@ function OverlaySession({
 
   const adjustable =
     intent === "region" && !hasEditor && !activeAction && !selectionLocked;
+  const claimSelection = () => {
+    if (claimed) return;
+    claiming.current = true;
+    void claimUnifiedCaptureOverlay(payload.id, displayId)
+      .catch((error: unknown) => {
+        void writeDiagnosticLog(
+          "capture",
+          `overlay-v2 claim failed: ${String(error)}`,
+          "error",
+        );
+        return false;
+      })
+      .then((won) => {
+        claiming.current = false;
+        if (won) {
+          setClaimed(true);
+        } else {
+          drag.current = null;
+          pending.current = null;
+          setSelectionLocked(true);
+          setDragging(false);
+          setSelection(null);
+        }
+      });
+  };
   const completeSelection = (action: UnifiedCaptureAction) => {
     if (
       activeAction ||
@@ -633,13 +662,7 @@ function OverlaySession({
         target.setPointerCapture(event.pointerId);
         const point = pointFromEvent(event);
         if (intent === "window") {
-          const candidate = windowCandidates.find(
-            (item) =>
-              point.x >= item.x &&
-              point.x <= item.x + item.width &&
-              point.y >= item.y &&
-              point.y <= item.y + item.height,
-          );
+          const candidate = windowAt(windowCandidates, point);
           if (!candidate) {
             return;
           }
@@ -683,44 +706,20 @@ function OverlaySession({
             `overlay-v2 drag started display=${displayId} frame_ready=${frameReady}`,
           );
         }
+        snapTarget.current =
+          adjustable && !selection && !event.altKey
+            ? (windowAt(windowCandidates, point) ?? null)
+            : null;
         drag.current = gesture;
         setDragging(true);
         if (mode === "draw")
           setSelection(dragSelection(gesture, point, payload));
-        if (claimed) return;
-        claiming.current = true;
-        void claimUnifiedCaptureOverlay(payload.id, displayId)
-          .catch((error: unknown) => {
-            void writeDiagnosticLog(
-              "capture",
-              `overlay-v2 claim failed: ${String(error)}`,
-              "error",
-            );
-            return false;
-          })
-          .then((won) => {
-            claiming.current = false;
-            if (won) {
-              setClaimed(true);
-            } else {
-              drag.current = null;
-              pending.current = null;
-              setSelectionLocked(true);
-              setDragging(false);
-              setSelection(null);
-            }
-          });
+        if (!adjustable) claimSelection();
       }}
       onPointerMove={(event) => {
         if (intent === "window" && !selection) {
           const point = pointFromEvent(event);
-          const candidate = windowCandidates.find(
-            (item) =>
-              point.x >= item.x &&
-              point.x <= item.x + item.width &&
-              point.y >= item.y &&
-              point.y <= item.y + item.height,
-          );
+          const candidate = windowAt(windowCandidates, point);
           setActiveWindowId(candidate?.id ?? null);
           return;
         }
@@ -729,9 +728,14 @@ function OverlaySession({
           drag.current &&
           drag.current.pointerId === event.pointerId
         ) {
-          setSelection(
-            dragSelection(drag.current, pointFromEvent(event), payload),
+          const next = dragSelection(
+            drag.current,
+            pointFromEvent(event),
+            payload,
           );
+          if (event.altKey || next.width > 3 || next.height > 3)
+            snapTarget.current = null;
+          setSelection(next);
         }
       }}
       onPointerUp={(event) => {
@@ -740,11 +744,19 @@ function OverlaySession({
           return;
         drag.current = null;
         setDragging(false);
-        const next = dragSelection(gesture, pointFromEvent(event), payload);
+        let next = dragSelection(gesture, pointFromEvent(event), payload);
+        const snap = snapTarget.current;
+        snapTarget.current = null;
+        if (snap && !event.altKey && next.width <= 3 && next.height <= 3) {
+          const { x, y, width, height } = snap;
+          next = { x, y, width, height };
+        }
         if (next.width <= 4 || next.height <= 4) {
-          setSelection(null);
+          setSelection(gesture.original);
           return;
         }
+        // 空白处单击或取消手势不应锁住其他屏幕。
+        if (adjustable) claimSelection();
         setSelection(next);
         void writeDiagnosticLog(
           "capture",
@@ -763,6 +775,7 @@ function OverlaySession({
     >
       {payload?.previewPath && (
         <img
+          ref={previewFrame}
           className={`capture-overlay-v2-frame is-preview${previewReady ? " preview-ready" : ""}`}
           src={convertFileSrc(payload.previewPath)}
           alt=""
@@ -790,6 +803,8 @@ function OverlaySession({
       )}
       {((payload.frameReady && !payload.memoryBacked) || fallbackImage) && (
         <img
+          ref={finalFrame}
+          crossOrigin="anonymous"
           className={`capture-overlay-v2-frame is-final${frameReady ? " frame-ready" : ""}`}
           src={convertFileSrc(fallbackImage?.path ?? payload.imagePath)}
           alt=""
@@ -808,6 +823,17 @@ function OverlaySession({
       {(!selection || selection.width <= 4 || selection.height <= 4) && (
         <div className="capture-overlay-v2-dim" />
       )}
+      {interactive &&
+        adjustable &&
+        (!selection || (dragging && drag.current?.mode !== "move")) && (
+          <CaptureAssist
+            payload={payload}
+            frame={fileReady ? finalFrame.current : previewFrame.current}
+            frameReady={frameReady}
+            candidates={windowCandidates}
+            dragging={dragging}
+          />
+        )}
       {intent === "window" &&
         !selection &&
         windowCandidates.map((item) => (

@@ -435,6 +435,20 @@ export async function claimUnifiedCaptureOverlay(
   return invoke<boolean>("claim_unified_capture_overlay", { id, displayId });
 }
 
+export type OverlayPointer = { displayId: number; x: number; y: number };
+
+export function overlayPointer(id: string) {
+  return invoke<OverlayPointer | null>("overlay_pointer", { id });
+}
+
+export function sampleOverlayPixels(id: string, displayId: number, tile: UnifiedCaptureSelection) {
+  return invoke<string>("sample_overlay_pixels", { id, displayId, ...tile });
+}
+
+export function copyOverlayColor(id: string, color: string) {
+  return invoke<void>("copy_overlay_color", { id, color });
+}
+
 export async function getUnifiedWindowCandidates(
   id: string,
   displayId: number,
