@@ -67,17 +67,18 @@ fn finalize_capture(
     };
     let image_ms = image_started.elapsed().as_millis();
 
+    let preview_started = Instant::now();
+    let preview = database.save_capture_preview(&record.id, &image);
+    let preview_ms = preview_started.elapsed().as_millis();
     let clipboard_started = Instant::now();
-    let copied_to_clipboard = copy_capture_image_to_clipboard(app, store, &image);
+    let copied_to_clipboard = copy_pixels(app, image.into_rgba8()).is_ok();
     let clipboard_ms = clipboard_started.elapsed().as_millis();
     record.copied_to_clipboard = Some(copied_to_clipboard);
     database
         .set_capture_copied_to_clipboard(&record.id, copied_to_clipboard)
-        .map_err(|error| format!("更新截图状态失败：{error}"))?;
-    let preview_started = Instant::now();
-    database.save_capture_preview(&record.id, &image)?;
+        .map_err(|e| format!("更新截图状态失败：{e}"))?;
+    preview?;
     record.preview_data_url.clear();
-    let preview_ms = preview_started.elapsed().as_millis();
     let _ = store.append(
         LogLevel::Info,
         "capture",
@@ -98,24 +99,25 @@ pub fn copy_capture_image_to_clipboard(
     store: &LogStore,
     image: &image::DynamicImage,
 ) -> bool {
-    let (copied, hash) = copy_image_to_clipboard(image, store);
-    if let Some(hash) = hash {
-        if let Some(state) = app.try_state::<ClipboardMonitorState>() {
-            state.suppress_hash(hash);
+    match copy_pixels(app, image.to_rgba8()) {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = store.append(
+                LogLevel::Warn,
+                "capture",
+                &format!("copy screenshot to clipboard failed: {e}"),
+            );
+            false
         }
     }
-    copied
 }
 
-#[cfg(target_os = "macos")]
-pub fn screen_capture_allowed() -> bool {
-    use core_graphics::access::ScreenCaptureAccess;
-    ScreenCaptureAccess.preflight()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn screen_capture_allowed() -> bool {
-    true
+pub fn copy_pixels(app: &AppHandle, rgba: image::RgbaImage) -> Result<(), String> {
+    let hash = write_clipboard_pixels(rgba)?;
+    if let Some(state) = app.try_state::<ClipboardMonitorState>() {
+        state.suppress_hash(hash);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -129,11 +131,7 @@ pub fn request_screen_capture_access() -> bool {
     true
 }
 
-fn copy_image_to_clipboard(
-    image: &image::DynamicImage,
-    store: &LogStore,
-) -> (bool, Option<String>) {
-    let rgba = image.to_rgba8();
+pub fn write_clipboard_pixels(rgba: image::RgbaImage) -> Result<String, String> {
     let (width, height) = rgba.dimensions();
     let raw = rgba.into_raw();
     let hash = blake3::hash(&raw).to_hex().to_string();
@@ -143,15 +141,8 @@ fn copy_image_to_clipboard(
         bytes: raw.into(),
     };
 
-    match Clipboard::new().and_then(|mut clipboard| clipboard.set_image(data)) {
-        Ok(()) => (true, Some(hash)),
-        Err(error) => {
-            let _ = store.append(
-                LogLevel::Warn,
-                "capture",
-                &format!("copy screenshot to clipboard failed: {error}"),
-            );
-            (false, None)
-        }
-    }
+    Clipboard::new()
+        .and_then(|mut c| c.set_image(data))
+        .map_err(|e| e.to_string())?;
+    Ok(hash)
 }

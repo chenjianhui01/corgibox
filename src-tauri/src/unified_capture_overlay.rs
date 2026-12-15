@@ -423,6 +423,7 @@ fn wait_for_overlay_paint(
 }
 
 pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
+    let started_at = Instant::now();
     let state = app.state::<NativeSelectionState>().inner().clone();
     let store = app.state::<LogStore>().inner().clone();
     if !state.try_begin() {
@@ -448,7 +449,6 @@ pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
         "capture",
         &format!("overlay-v2 main window hidden={restore_main_window}"),
     );
-    let started_at = Instant::now();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = show_overlay(app.clone(), started_at, restore_main_window, intent).await
         {
@@ -464,6 +464,68 @@ pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
                 show_main_window(&app);
             }
             state.finish();
+        }
+    });
+}
+
+// 预热和首个快捷键可能同时到达。仅在后台串行创建同名窗口，不阻塞主线程。
+fn overlay_window(
+    app: &AppHandle,
+    display_id: u32,
+    width: f64,
+    height: f64,
+) -> Result<(tauri::WebviewWindow, bool), String> {
+    static CREATION: Mutex<()> = Mutex::new(());
+    let _guard = CREATION.lock().unwrap_or_else(|e| e.into_inner());
+    let label = overlay_window_label(display_id);
+    if let Some(window) = app.get_webview_window(&label) {
+        return Ok((window, true));
+    }
+    let url = format!("capture.html?window=capture-overlay-v2&displayId={display_id}");
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
+        .title(format!("CorgiBox Capture Overlay V2 Display {display_id}"))
+        .inner_size(width, height)
+        .decorations(false)
+        .accept_first_mouse(true)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .focused(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok((window, false))
+}
+
+#[cfg(target_os = "macos")]
+pub fn prewarm(app: AppHandle) {
+    use core_graphics::display::CGDisplay;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        // 不触发录屏权限提示，不在后台采集画面。
+        if !core_graphics::access::ScreenCaptureAccess.preflight() {
+            return;
+        }
+        if let Some(helper) = find_helper() {
+            let state = app.state::<ResidentFreezeHelperState>();
+            let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.is_none() {
+                *guard = ResidentFreezeHelper::spawn(&helper).ok();
+            }
+        }
+        let displays = CGDisplay::active_displays().unwrap_or_default();
+        for id in displays.into_iter().take(2) {
+            if lock_session(&app.state::<UnifiedCaptureOverlayState>()).is_some() {
+                break;
+            }
+            let size = CGDisplay::new(id).bounds().size;
+            if let Err(e) = overlay_window(&app, id, size.width, size.height) {
+                let _ = app.state::<LogStore>().append(
+                    LogLevel::Warn,
+                    "capture",
+                    &format!("overlay prewarm skipped: {e}"),
+                );
+            }
         }
     });
 }
@@ -529,11 +591,9 @@ async fn show_overlay(
     for display in &mut displays {
         display.payload.intent = intent.query_value();
     }
+    let window_started = Instant::now();
     let paint_receiver = app.state::<UnifiedCaptureOverlayPaintState>().register(&id);
     let expected_paints = displays.len();
-    let source_app = source_app_task
-        .await
-        .map_err(|error| format!("读取截图来源应用失败：{error}"))?;
     if let Some(store) = app.try_state::<LogStore>() {
         let _ = store.append(
             LogLevel::Info,
@@ -550,65 +610,60 @@ async fn show_overlay(
                 displays[0].payload.memory_backed,
             ),
         );
-        let _ = store.append(
-            LogLevel::Info,
-            "capture",
-            &format!(
-                "overlay-v2 source app={} bundle={}",
-                source_app.name.as_deref().unwrap_or("unknown"),
-                source_app.bundle_id.as_deref().unwrap_or("unknown")
-            ),
-        );
     }
     hide_all_overlay_windows(&app);
     set_session(
         &app,
         id.clone(),
         displays.clone(),
-        source_app,
+        SourceApp::default(),
         restore_main_window,
         intent,
     );
 
+    let source_owner = app.clone();
+    let source_id = id.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(source) = source_app_task.await {
+            let state = source_owner.state::<UnifiedCaptureOverlayState>();
+            let mut guard = lock_session(&state);
+            if let Some(session) = guard.as_mut().filter(|s| s.id == source_id) {
+                session.source_app = source;
+            }
+        }
+    });
+    // 仅回收已断开显示器的隐藏窗口，避免显示器切换后累积 WebView。
+    #[cfg(target_os = "macos")]
+    if let Ok(ids) = core_graphics::display::CGDisplay::active_displays() {
+        for (label, window) in app.webview_windows() {
+            if is_overlay_window_label(&label)
+                && !ids.iter().any(|id| overlay_window_label(*id) == label)
+                && !displays
+                    .iter()
+                    .any(|d| overlay_window_label(d.payload.display_id) == label)
+            {
+                let _ = window.destroy();
+            }
+        }
+    }
     let mut windows = Vec::with_capacity(displays.len());
     let mut reused_windows = 0;
     for display in &displays {
         let label = overlay_window_label(display.payload.display_id);
-        let url = format!(
-            "index.html?window=capture-overlay-v2&displayId={}&intent={}",
+        let (window, reused) = overlay_window(
+            &app,
             display.payload.display_id,
-            intent.query_value()
-        );
-        let title = format!(
-            "CorgiBox Capture Overlay V2 Display {}",
-            display.payload.display_id
-        );
-        let window = if let Some(window) = app.get_webview_window(&label) {
+            display.payload.logical_width,
+            display.payload.logical_height,
+        )?;
+        if reused {
             reused_windows += 1;
-            // 使用新会话替换页面内容。只有未能确认首帧时才重新加载页面。
             let _ = app.emit_to(
                 label.as_str(),
                 "capture-overlay-v2-session",
                 &display.payload,
             );
-            window
-        } else {
-            WebviewWindowBuilder::new(&app, label, WebviewUrl::App(url.into()))
-                .title(title)
-                .inner_size(
-                    display.payload.logical_width,
-                    display.payload.logical_height,
-                )
-                .decorations(false)
-                // 用户可能在非焦点显示器上开始框选，第一下拖动就需要交给 WebView。
-                .accept_first_mouse(true)
-                .transparent(true)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .visible(false)
-                .build()
-                .map_err(|error| error.to_string())?
-        };
+        }
         #[cfg(target_os = "macos")]
         configure_macos_window(&app, &window, display.appkit_frame)?;
         #[cfg(not(target_os = "macos"))]
@@ -631,6 +686,9 @@ async fn show_overlay(
         window.show().map_err(|error| error.to_string())?;
     }
     let paint_wait_started = Instant::now();
+    let setup_ms = paint_wait_started
+        .duration_since(window_started)
+        .as_millis();
     let mut painted = tauri::async_runtime::spawn_blocking(move || {
         wait_for_overlay_paint(paint_receiver, expected_paints, Duration::from_millis(650))
     })
@@ -684,7 +742,7 @@ async fn show_overlay(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 shown backend_ms={} displays={} reused_windows={} painted={} paint_wait_ms={} preferred={} reloads={reloads}",
+                "overlay-v2 shown backend_ms={} displays={} reused_windows={} painted={} paint_wait_ms={} preferred={} reloads={reloads} window_setup_ms={setup_ms}",
                 started_at.elapsed().as_millis(),
                 windows.len(),
                 reused_windows,
@@ -1904,7 +1962,17 @@ fn shutdown_resident_freeze_helper(app: &AppHandle) {
     }
 }
 
-pub fn cleanup_after_window_destroyed(app: &AppHandle) {
+pub fn cleanup_after_window_destroyed(app: &AppHandle, label: &str) {
+    if !lock_session(&app.state::<UnifiedCaptureOverlayState>())
+        .as_ref()
+        .is_some_and(|s| {
+            s.displays
+                .iter()
+                .any(|d| overlay_window_label(d.payload.display_id) == label)
+        })
+    {
+        return;
+    }
     cleanup_overlay(app, true);
     if let Some(state) = app.try_state::<NativeSelectionState>() {
         state.finish();

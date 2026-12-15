@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { exportStrips, visibleRows } from "../lib/longImage";
 import { toolStatus } from "./AnnotationTools";
 import type { EditorTool, AnnotationPoint, AnnotationShape } from "../types";
 
@@ -150,6 +151,7 @@ function createMosaicSource(
     reduced.height,
   );
 
+  if (image instanceof HTMLImageElement) return reduced;
   const pixelated = document.createElement("canvas");
   pixelated.width = width;
   pixelated.height = height;
@@ -176,6 +178,7 @@ function drawMosaicShape(
   context: CanvasRenderingContext2D,
   shape: AnnotationShape,
   mosaicSource: HTMLCanvasElement,
+  fullSize?: { width: number; height: number },
 ) {
   const first = shape.points[0];
   if (!first) {
@@ -192,6 +195,15 @@ function drawMosaicShape(
       Math.abs(point.x - first.x) > 0.5 || Math.abs(point.y - first.y) > 0.5,
   );
   context.save();
+  if (fullSize) {
+    pattern.setTransform(
+      new DOMMatrix().scale(
+        fullSize.width / mosaicSource.width,
+        fullSize.height / mosaicSource.height,
+      ),
+    );
+    context.imageSmoothingEnabled = false;
+  }
   context.strokeStyle = pattern;
   context.fillStyle = pattern;
   context.lineCap = "round";
@@ -260,6 +272,7 @@ function drawShape(
   context: CanvasRenderingContext2D,
   shape: AnnotationShape,
   mosaicSource: HTMLCanvasElement | null,
+  fullSize?: { width: number; height: number },
 ) {
   const first = shape.points[0];
   const last = shape.points[shape.points.length - 1];
@@ -268,7 +281,7 @@ function drawShape(
   }
   if (shape.tool === "mosaic") {
     if (mosaicSource) {
-      drawMosaicShape(context, shape, mosaicSource);
+      drawMosaicShape(context, shape, mosaicSource, fullSize);
     }
     return;
   }
@@ -547,7 +560,9 @@ export const AnnotationCanvas = forwardRef<
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gestureCanvas = useRef<HTMLCanvasElement>(null);
   const gestureFrame = useRef<number | null>(null);
-  const baseCanvas = useRef<HTMLCanvasElement | null>(null);
+  // 长图只保留一个解码源，画布大小跟随可见区域，所有标注仍使用原图坐标。
+  const baseCanvas = useRef<HTMLCanvasElement | HTMLImageElement | null>(null);
+  const rowOffset = useRef(0);
   const mosaicSource = useRef<HTMLCanvasElement | null>(null);
   const draft = useRef<AnnotationShape | null>(null);
   const moveState = useRef<MoveState | null>(null);
@@ -697,7 +712,12 @@ export const AnnotationCanvas = forwardRef<
     if (shape.tool === "mosaic" && !mosaicSource.current) {
       mosaicSource.current = createMosaicSource(base, base.width, base.height);
     }
-    drawShape(context, shape, mosaicSource.current);
+    drawShape(
+      context,
+      shape,
+      mosaicSource.current,
+      base instanceof HTMLImageElement ? base : undefined,
+    );
   };
 
   const paintMasks = (context: CanvasRenderingContext2D) => {
@@ -731,6 +751,10 @@ export const AnnotationCanvas = forwardRef<
     const context = canvas?.getContext("2d");
     if (!canvas || !base || !context) return;
     context.clearRect(0, 0, canvas.width, canvas.height);
+    if (rowOffset.current) {
+      context.save();
+      context.translate(0, -rowOffset.current);
+    }
     context.drawImage(base, 0, 0);
     shapesRef.current.forEach((shape, index) => {
       if (index !== omitIndex) paintShape(context, shape);
@@ -743,6 +767,7 @@ export const AnnotationCanvas = forwardRef<
     if (includeSelection && selected !== null && shapesRef.current[selected]) {
       drawSelection(context, shapesRef.current[selected]);
     }
+    if (rowOffset.current) context.restore();
   };
 
   // 大图绘制时固定已提交的底图，只在透明层绘制当前笔迹或移动对象。
@@ -775,9 +800,14 @@ export const AnnotationCanvas = forwardRef<
       return;
     }
     context.clearRect(0, 0, layer.width, layer.height);
+    if (rowOffset.current) {
+      context.save();
+      context.translate(0, -rowOffset.current);
+    }
     paintShape(context, shape);
     if (shape.tool !== "redact") paintMasks(context);
     if (moving) drawSelection(context, shape);
+    if (rowOffset.current) context.restore();
   };
 
   const scheduleGesture = () => {
@@ -809,6 +839,9 @@ export const AnnotationCanvas = forwardRef<
       return;
     }
     let disposed = false;
+    const display = canvasRef.current;
+    const gesture = gestureCanvas.current;
+    let stopViewport: (() => void) | undefined;
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.decoding = "async";
@@ -842,15 +875,56 @@ export const AnnotationCanvas = forwardRef<
       );
       const width = Math.max(1, right - left);
       const height = Math.max(1, bottom - top);
-      const base = document.createElement("canvas");
-      base.width = width;
-      base.height = height;
-      base
-        .getContext("2d")
-        ?.drawImage(image, left, top, width, height, 0, 0, width, height);
       canvas.width = width;
-      canvas.height = height;
-      baseCanvas.current = base;
+      const stage = canvas.parentElement;
+      const scroller = stage?.closest<HTMLElement>(".editor-scroll-area");
+      if (
+        stage &&
+        scroller &&
+        !source.crop &&
+        (width * height > 12_000_000 || height > 8192)
+      ) {
+        baseCanvas.current = image;
+        scroller.scrollTop = 0;
+        const updateViewport = () => {
+          const scale = width / Math.max(1, stage.clientWidth);
+          const { top, rows } = visibleRows(
+            width,
+            height,
+            scroller.scrollTop,
+            scroller.clientHeight,
+            scale,
+          );
+          stage.style.height = height / scale + "px";
+          const offset = top / scale + "px";
+          if (gesture) gesture.style.top = offset;
+          canvas.style.position = "absolute";
+          canvas.style.top = offset;
+          if (rowOffset.current === top && canvas.height === rows) return;
+          rowOffset.current = top;
+          canvas.height = rows;
+          redraw();
+        };
+        const observer = new ResizeObserver(updateViewport);
+        observer.observe(scroller);
+        scroller.addEventListener("scroll", updateViewport, { passive: true });
+        stopViewport = () => {
+          observer.disconnect();
+          scroller.removeEventListener("scroll", updateViewport);
+          stage.style.height = canvas.style.position = canvas.style.top = "";
+          if (gesture) gesture.style.top = "";
+        };
+        updateViewport();
+      } else {
+        const base = document.createElement("canvas");
+        base.width = width;
+        base.height = height;
+        base
+          .getContext("2d")
+          ?.drawImage(image, left, top, width, height, 0, 0, width, height);
+        canvas.height = height;
+        baseCanvas.current = base;
+      }
       mosaicSource.current = null;
       moveState.current = null;
       selectedIndexRef.current = null;
@@ -874,8 +948,15 @@ export const AnnotationCanvas = forwardRef<
       image.onload = null;
       image.onerror = null;
       clearGesture();
-      const layer = gestureCanvas.current;
-      if (layer) layer.width = layer.height = 0;
+      stopViewport?.();
+      rowOffset.current = 0;
+      if (gesture) gesture.width = gesture.height = 0;
+      if (display) display.width = display.height = 0;
+      const base = baseCanvas.current;
+      if (base instanceof HTMLCanvasElement) base.width = base.height = 0;
+      baseCanvas.current = null;
+      mosaicSource.current = null;
+      image.removeAttribute?.("src");
     };
   }, [
     source?.id,
@@ -938,6 +1019,36 @@ export const AnnotationCanvas = forwardRef<
       async exportPng() {
         if (draft.current || moveState.current)
           throw new Error("请先完成当前标注");
+        const base = baseCanvas.current;
+        if (base instanceof HTMLImageElement) {
+          const strip = document.createElement("canvas");
+          strip.width = base.naturalWidth;
+          const committed = shapesRef.current;
+          try {
+            return await exportStrips(
+              base.naturalWidth,
+              base.naturalHeight,
+              (top, rows) => {
+                if (
+                  base !== baseCanvas.current ||
+                  committed !== shapesRef.current
+                )
+                  throw new Error("图片已变更");
+                strip.height = rows;
+                const ctx = strip.getContext("2d", {
+                  willReadFrequently: true,
+                });
+                if (!ctx) throw new Error("无法生成长图");
+                ctx.translate(0, -top);
+                ctx.drawImage(base, 0, 0);
+                for (const shape of committed) paintShape(ctx, shape);
+                return ctx.getImageData(0, 0, strip.width, rows).data;
+              },
+            );
+          } finally {
+            strip.width = strip.height = 0;
+          }
+        }
         redraw(null, false);
         const canvas = canvasRef.current;
         if (!canvas) {
@@ -968,8 +1079,9 @@ export const AnnotationCanvas = forwardRef<
         ((event.clientX - bounds.left) / Math.max(bounds.width, 1)) *
         canvas.width,
       y:
+        rowOffset.current +
         ((event.clientY - bounds.top) / Math.max(bounds.height, 1)) *
-        canvas.height,
+          canvas.height,
     };
   };
 
@@ -1018,7 +1130,10 @@ export const AnnotationCanvas = forwardRef<
       marker.points = [
         {
           x: clamp(point.x, event.currentTarget.width),
-          y: clamp(point.y, event.currentTarget.height),
+          y: clamp(
+            point.y,
+            baseCanvas.current?.height ?? event.currentTarget.height,
+          ),
         },
       ];
       commitAnnotations([...shapesRef.current, marker]);
@@ -1061,12 +1176,13 @@ export const AnnotationCanvas = forwardRef<
           ),
         ),
         y: Math.min(
-          canvas.height,
+          baseCanvas.current?.height ?? canvas.height,
           Math.max(
             0,
-            ((contentClientY - canvasBounds.top) /
-              Math.max(canvasBounds.height, 1)) *
-              canvas.height,
+            rowOffset.current +
+              ((contentClientY - canvasBounds.top) /
+                Math.max(canvasBounds.height, 1)) *
+                canvas.height,
           ),
         ),
       };
@@ -1140,7 +1256,10 @@ export const AnnotationCanvas = forwardRef<
       const dy = bounds
         ? Math.max(
             -bounds.top,
-            Math.min(canvas.height - bounds.bottom, point.y - start.y),
+            Math.min(
+              (baseCanvas.current?.height ?? canvas.height) - bounds.bottom,
+              point.y - start.y,
+            ),
           )
         : point.y - start.y;
       shapesRef.current = originalShapes.map((shape, shapeIndex) =>
@@ -1236,7 +1355,8 @@ export const AnnotationCanvas = forwardRef<
         Math.min(
           canvasBounds.top -
             stageBounds.top +
-            (first.y / Math.max(canvas.height, 1)) * canvasBounds.height -
+            ((first.y - rowOffset.current) / Math.max(canvas.height, 1)) *
+              canvasBounds.height -
             TEXT_INPUT_CONTENT_OFFSET_Y,
           Math.max(0, stageBounds.height - 40),
         ),

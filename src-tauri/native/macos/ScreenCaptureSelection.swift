@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CoreImage
 import Darwin
 import Foundation
 import ImageIO
@@ -107,7 +108,7 @@ struct DisplayCapturePlan {
     let logicalSize: CGSize
 }
 
-struct DisplayScreenInfo {
+struct DisplayScreenInfo: Equatable {
     let displayId: CGDirectDisplayID
     let logicalSize: CGSize
     let scale: CGFloat
@@ -226,7 +227,24 @@ func writePNG(_ image: CGImage, to url: URL) throws {
     }
 }
 
+// CIContext 可跨屏复用，禁用中间图像缓存。预览保持屏幕分辨率和 ICC 信息。
+private let previewContext = CIContext(options: [
+    .cacheIntermediates: false, .workingColorSpace: NSNull()
+])
+
 func writePreviewJPEG(_ image: CGImage, to url: URL) throws {
+    if let space = image.colorSpace, space.model == .rgb {
+        do {
+            try previewContext.writeJPEGRepresentation(
+                of: CIImage(cgImage: image), to: url, colorSpace: space,
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.9]
+            )
+            return
+        } catch {
+            // 某些显示器配置可能不被 Core Image 接受，保留 ImageIO 路径。
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
     guard let destination = CGImageDestinationCreateWithURL(
         url as CFURL,
         UTType.jpeg.identifier as CFString,
@@ -1832,6 +1850,9 @@ final class ResidentFreezeService {
     private let activity: NSObjectProtocol
     private var parentWatchdog: DispatchSourceTimer?
     private var processing = false
+    private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
+    private let plans = FreezePlanCache()
+    private var retainBudget = 256 * 1024 * 1024
 
     init() {
         activity = ProcessInfo.processInfo.beginActivity(
@@ -1850,6 +1871,21 @@ final class ResidentFreezeService {
             watchdog.resume()
             parentWatchdog = watchdog
         }
+        // 只用合成色块预热编码器，直到用户触发快捷键才读取桌面。
+        DispatchQueue.global(qos: .utility).async {
+            autoreleasepool {
+                let tile = CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 32, height: 32))
+                _ = previewContext.jpegRepresentation(of: tile, colorSpace: CGColorSpaceCreateDeviceRGB())
+            }
+        }
+        pressure.setEventHandler { [weak self] in
+            guard let self else { return }
+            // 只调整下一次抓帧。不能在取色或裁剪期间释放当前会话。
+            previewContext.clearCaches()
+            Task { @MainActor in self.plans.clear() }
+            self.retainBudget = self.pressure.data.contains(.normal) ? 256 * 1024 * 1024 : 0
+        }
+        pressure.resume()
         FileHandle.standardInput.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             guard let self else { return }
@@ -1869,6 +1905,7 @@ final class ResidentFreezeService {
 
     deinit {
         FileHandle.standardInput.readabilityHandler = nil
+        pressure.cancel()
         parentWatchdog?.cancel()
         ProcessInfo.processInfo.endActivity(activity)
     }
@@ -1917,7 +1954,7 @@ final class ResidentFreezeService {
             guard let self else { return }
             defer { self.processing = false }
             do {
-                let response = try await captureFreezePreview(request, startedAt: startedAt) { captures in
+                let response = try await captureFreezePreview(request, startedAt: startedAt, retainBudget: self.retainBudget, plans: self.plans) { captures in
                     self.frozen = (request.id, captures)
                 }
                 ScreenCaptureSelectionCLI.emitFreezePreview(response)
@@ -2263,10 +2300,29 @@ func captureScrollRegion(
     }
 }
 
+// 缓存屏幕过滤器和分辨率配置，不缓存桌面内容。每次仍重新冻结所有屏幕。
+@MainActor
+final class FreezePlanCache {
+    nonisolated init() {}
+    private var entry: (screens: [DisplayScreenInfo], time: TimeInterval, session: ScreenCaptureSession)?
+    func clear() { entry = nil }
+    func session(for screens: [DisplayScreenInfo]) async throws -> ScreenCaptureSession {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let entry, entry.screens == screens, now - entry.time < 30 {
+            return entry.session
+        }
+        let session = try await ScreenCaptureSession(screens: screens)
+        entry = (screens, now, session)
+        return session
+    }
+}
+
 @MainActor
 func captureFreezePreview(
     _ request: FreezePreviewRequest,
     startedAt: TimeInterval,
+    retainBudget: Int = 256 * 1024 * 1024,
+    plans: FreezePlanCache? = nil,
     retain: (([DisplayCapture]) -> Void)? = nil
 ) async throws -> FreezePreviewResponse {
     trace("freeze-preview start")
@@ -2295,49 +2351,63 @@ func captureFreezePreview(
     )
     trace(String(format: "freeze-preview screens elapsed_ms=%.1f", Double(screenDurationMs)))
 
+    let outputDirectory = URL(fileURLWithPath: request.outputDir, isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: outputDirectory,
+        withIntermediateDirectories: true,
+        attributes: nil
+    )
+    let requestId = request.id
     let captureStartedAt = ProcessInfo.processInfo.systemUptime
-    let session = try await ScreenCaptureSession(screens: infos)
+    let session: ScreenCaptureSession
+    if let plans {
+        session = try await plans.session(for: infos)
+    } else {
+        session = try await ScreenCaptureSession(screens: infos)
+    }
     let displayIds = session.orderedDisplayIds(preferring: preferredDisplayId)
     guard !displayIds.isEmpty else {
         throw CaptureFailure.screen("没有找到活动显示器")
     }
-    let captures = await withTaskGroup(
-        of: (CGDirectDisplayID, DisplayCapture?).self,
-        returning: [DisplayCapture].self
-    ) { group in
+    // 每屏抓完即可并行编码，不等待另一屏完成抓帧。全部冻结后才向宿主交付。
+    let results = await withTaskGroup(of: (DisplayCapture, TimeInterval)?.self) { group in
         for displayId in displayIds {
-            group.addTask {
+            group.addTask(priority: displayId == preferredDisplayId ? .high : .userInitiated) {
                 do {
-                    return (displayId, try await session.capture(displayId: displayId))
+                    let frame = try await session.capture(displayId: displayId)
+                    let capturedAt = ProcessInfo.processInfo.systemUptime
+                    return try autoreleasepool {
+                        var image = frame.image
+                        if image.colorSpace?.name == CGColorSpaceCreateDeviceRGB().name,
+                           let tagged = image.copy(colorSpace: CGDisplayCopyColorSpace(displayId)) {
+                            image = tagged
+                        }
+                        let url = outputDirectory.appendingPathComponent("\(requestId)-display-\(displayId)-preview.jpg")
+                        try writePreviewJPEG(image, to: url)
+                        return (DisplayCapture(displayId: displayId, image: image, logicalSize: frame.logicalSize), capturedAt)
+                    }
                 } catch {
                     trace("freeze-preview display failed display=\(displayId): \(error)")
-                    return (displayId, nil)
+                    return nil
                 }
             }
         }
-        var capturesByDisplay: [CGDirectDisplayID: DisplayCapture] = [:]
-        for await (displayId, capture) in group {
-            if let capture {
-                // ScreenCaptureKit 有时只标记 DeviceRGB。补上对应屏幕的 ICC 配置，
-                // 保留原始像素，让预览、PNG 回退和取色都能按相同的色彩空间渲染。
-                let image = capture.image
-                if image.colorSpace?.name == CGColorSpaceCreateDeviceRGB().name,
-                   let tagged = image.copy(colorSpace: CGDisplayCopyColorSpace(displayId)) {
-                    capturesByDisplay[displayId] = DisplayCapture(
-                        displayId: displayId, image: tagged, logicalSize: capture.logicalSize
-                    )
-                } else {
-                    capturesByDisplay[displayId] = capture
-                }
-            }
+        var results: [CGDirectDisplayID: (DisplayCapture, TimeInterval)] = [:]
+        for await result in group {
+            if let result { results[result.0.displayId] = result }
         }
-        return displayIds.compactMap { capturesByDisplay[$0] }
+        return displayIds.compactMap { results[$0] }
     }
-    guard !captures.isEmpty else {
-        throw CaptureFailure.screen("所有显示器抓帧都失败")
+    if results.count != displayIds.count, let plans {
+        plans.clear()
+        return try await captureFreezePreview(request, startedAt: startedAt, retainBudget: retainBudget, retain: retain)
+    }
+    let captures = results.map { $0.0 }
+    guard let lastCapture = results.map({ $0.1 }).max(), captures.count == displayIds.count else {
+        throw CaptureFailure.screen("显示器抓帧失败，请重试")
     }
     let captureDurationMs = Int(
-        (ProcessInfo.processInfo.systemUptime - captureStartedAt) * 1000
+        (lastCapture - captureStartedAt) * 1000
     )
     trace(
         String(
@@ -2347,13 +2417,6 @@ func captureFreezePreview(
         )
     )
 
-    let outputDirectory = URL(fileURLWithPath: request.outputDir, isDirectory: true)
-    try FileManager.default.createDirectory(
-        at: outputDirectory,
-        withIntermediateDirectories: true,
-        attributes: nil
-    )
-    let requestId = request.id
     let preliminaryDisplays = captures.compactMap { capture -> FreezePreviewDisplay? in
         guard let screen = screens.first(where: { screenNumber($0) == capture.displayId }) else {
             return nil
@@ -2383,20 +2446,9 @@ func captureFreezePreview(
     guard preliminaryDisplays.count == captures.count else {
         throw CaptureFailure.screen("显示器元数据不完整")
     }
-    // 屏幕几何信息在主线程获取，预览编码按显示器并行，保留首选屏顺序。
-    try await withThrowingTaskGroup(of: Void.self) { group in
-        for (capture, display) in zip(captures, preliminaryDisplays) {
-            group.addTask {
-                try autoreleasepool {
-                    try writePreviewJPEG(capture.image, to: URL(fileURLWithPath: display.previewPath))
-                }
-            }
-        }
-        try await group.waitForAll()
-    }
     // 大型多屏配置避免长期持有过多像素，沿用原有异步 PNG 流程。
     let frameBytes = captures.reduce(0) { $0 + $1.image.bytesPerRow * $1.image.height }
-    if request.command == "retain", let retain, frameBytes <= 256 * 1024 * 1024 {
+    if request.command == "retain", let retain, frameBytes <= retainBudget {
         retain(captures)
         var displays = preliminaryDisplays
         for index in captures.indices {

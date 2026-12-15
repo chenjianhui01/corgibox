@@ -188,6 +188,9 @@ function sourceInitial(item: ActivityRecord): string {
 }
 
 function activitySummary(item: ActivityRecord): string {
+  if (item.kind === "capture" && item.path === null && !item.previewPath) {
+    return "标注待渲染，打开编辑器并保存后可复制或识别";
+  }
   const detail = item.text
     ? item.text.slice(0, 120)
     : `${item.width ?? 0} × ${item.height ?? 0}`;

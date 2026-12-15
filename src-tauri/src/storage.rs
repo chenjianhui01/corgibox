@@ -184,7 +184,17 @@ pub struct SavedClipboardImage {
 }
 
 #[derive(Debug, Clone)]
+pub struct RenderedImage {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub version: i64,
+}
+
+#[derive(Debug, Clone)]
 pub struct NewOcrDocument {
+    pub version: i64,
+    pub options_key: String,
     pub id: String,
     pub capture_id: String,
     pub text: String,
@@ -300,7 +310,7 @@ impl Database {
     }
 
     fn initialize(&self) -> Result<(), String> {
-        let connection = self.connection.lock().unwrap();
+        let mut connection = self.connection.lock().unwrap();
         connection
             .execute_batch(
                 "
@@ -444,6 +454,29 @@ impl Database {
             connection
                 .execute_batch("PRAGMA user_version = 1;")
                 .map_err(|error| error.to_string())?;
+        }
+        if schema_version < 2 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(
+                "
+                ALTER TABLE capture_details ADD COLUMN content_version INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE capture_details ADD COLUMN rendered_version INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE ocr_documents ADD COLUMN content_version INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE ocr_documents ADD COLUMN options_key TEXT NOT NULL DEFAULT '';
+                -- 旧遮挡无法证明渲染图和草稿一致，重新渲染前禁止输出。
+                UPDATE capture_details SET content_version=1,
+                    rendered_version=CASE WHEN annotations_json LIKE '%redact%' OR
+                    (annotations_json <> '[]' AND annotated_path IS NULL) THEN 0 ELSE 1 END,
+                    preview_path=NULL
+                    WHERE annotated_path IS NOT NULL OR annotations_json <> '[]';
+                PRAGMA user_version=2;
+            ",
+            )
+            .map_err(|e| e.to_string())?;
+            // 只重建截图索引，保留旧识别记录供迁移回滚。
+            tx.execute(&format!("UPDATE activities SET search_text=COALESCE(({SEARCH_CONTENT}),title) WHERE kind='capture'"),[])
+                .map_err(|e|e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
         Ok(())
     }
@@ -641,8 +674,9 @@ impl Database {
                     c.mode, COALESCE(c.width, b.width), COALESCE(c.height, b.height),
                     substr(b.text_content, 1, 120),
                     CASE
+                        WHEN c.content_version <> c.rendered_version THEN NULL
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
-                        ELSE COALESCE(c.path, b.path)
+                        ELSE COALESCE(c.editor_base_path,c.path, b.path)
                     END,
                     COALESCE(c.preview_path, b.preview_path),
                     a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
@@ -760,8 +794,9 @@ impl Database {
                     c.mode, COALESCE(c.width, b.width), COALESCE(c.height, b.height),
                     b.text_content,
                     CASE
+                        WHEN c.content_version <> c.rendered_version THEN NULL
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
-                        ELSE COALESCE(c.path, b.path)
+                        ELSE COALESCE(c.editor_base_path,c.path, b.path)
                     END,
                     COALESCE(c.preview_path, b.preview_path),
                     a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
@@ -858,6 +893,13 @@ impl Database {
     }
 
     pub fn get_capture_image(&self, id: &str) -> Result<CaptureImage, String> {
+        let mut image = self.editor_source(id)?;
+        let bytes = fs::read(&image.path).map_err(|e| e.to_string())?;
+        image.data_url = format!("data:image/png;base64,{}", STANDARD.encode(bytes));
+        Ok(image)
+    }
+
+    pub fn editor_source(&self, id: &str) -> Result<CaptureImage, String> {
         let connection = self.read_connection.lock().unwrap();
         let row = connection
             .query_row(
@@ -884,13 +926,12 @@ impl Database {
             .map_err(|error| error.to_string())?;
         drop(connection);
 
-        let bytes = fs::read(&row.1).map_err(|error| error.to_string())?;
         Ok(CaptureImage {
             id: row.0,
             path: row.1,
             width: row.2,
             height: row.3,
-            data_url: format!("data:image/png;base64,{}", STANDARD.encode(bytes)),
+            data_url: String::new(),
         })
     }
 
@@ -905,27 +946,59 @@ impl Database {
             .optional()
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("截图记录不存在：{id}"))?;
-        Ok(serde_json::from_str(&annotations_json)
-            .unwrap_or_else(|_| serde_json::Value::Array(Vec::new())))
+        serde_json::from_str(&annotations_json).map_err(|_| "读取标注失败".to_string())
+    }
+
+    pub fn rendered_image(&self, id: &str) -> Result<RenderedImage, String> {
+        self.read_connection.lock().unwrap().query_row(
+            "SELECT CASE WHEN annotated_path IS NOT NULL THEN annotated_path
+                       WHEN annotations_json='[]' THEN COALESCE(editor_base_path,path) END, width,height,content_version
+             FROM capture_details WHERE activity_id=?1 AND content_version=rendered_version",
+            [id], |row| Ok(RenderedImage {path:row.get(0)?,width:row.get(1)?,height:row.get(2)?,version:row.get(3)?}))
+            .map_err(|_|"当前标注尚未渲染，请在编辑器中保存后重试".to_string())
     }
 
     pub fn save_capture_annotations(
         &self,
         id: &str,
         annotations: &serde_json::Value,
-    ) -> Result<(), String> {
-        let annotations_json = validate_annotations(annotations)?;
-        let connection = self.connection.lock().unwrap();
-        let updated = connection
-            .execute(
-                "UPDATE capture_details SET annotations_json = ?1 WHERE activity_id = ?2",
-                params![annotations_json, id],
+    ) -> Result<i64, String> {
+        let json = validate_annotations(annotations)?;
+        let mut conn = self.connection.lock().unwrap();
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let preview: Option<String> = tx
+            .query_row(
+                "SELECT preview_path FROM capture_details WHERE activity_id=?1",
+                [id],
+                |r| r.get(0),
             )
-            .map_err(|error| error.to_string())?;
-        if updated == 0 {
-            return Err(format!("截图记录不存在：{id}"));
+            .map_err(|e| e.to_string())?;
+        let changed = tx
+            .execute(
+                "UPDATE capture_details SET annotations_json=?1,
+                content_version=content_version+1, preview_path=NULL
+                WHERE activity_id=?2 AND annotations_json<>?1",
+                params![json, id],
+            )
+            .map_err(|e| e.to_string())?
+            > 0;
+        if changed {
+            refresh_search(&tx, id)?;
         }
-        Ok(())
+        let version = tx
+            .query_row(
+                "SELECT content_version FROM capture_details WHERE activity_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        if let Some(path) = preview.filter(|_| changed) {
+            if Path::new(&path).parent() == Some(self.assets_dir.join("previews").as_path()) {
+                let _ = fs::remove_file(path);
+            }
+        }
+        Ok(version)
     }
 
     pub fn save_capture_preview(
@@ -933,17 +1006,26 @@ impl Database {
         id: &str,
         image: &image::DynamicImage,
     ) -> Result<String, String> {
-        let preview_path = self.save_preview_image(id, image)?;
+        self.save_version_preview(id, image, 0)
+    }
+
+    pub fn save_version_preview(
+        &self,
+        id: &str,
+        image: &image::DynamicImage,
+        version: i64,
+    ) -> Result<String, String> {
+        let preview_path = self.save_preview_image(&format!("{id}-v{version}"), image)?;
         let connection = self.connection.lock().unwrap();
         let updated = connection
             .execute(
-                "UPDATE capture_details SET preview_path = ?1 WHERE activity_id = ?2",
-                params![preview_path, id],
+                "UPDATE capture_details SET preview_path = ?1 WHERE activity_id = ?2 AND content_version=?3 AND rendered_version=?3",
+                params![preview_path, id,version],
             )
             .map_err(|error| error.to_string())?;
         if updated == 0 {
             let _ = fs::remove_file(&preview_path);
-            return Err(format!("截图记录不存在：{id}"));
+            return Ok(String::new());
         }
         Ok(preview_path)
     }
@@ -965,12 +1047,23 @@ impl Database {
             let transaction = connection
                 .transaction()
                 .map_err(|error| error.to_string())?;
+            let current: bool = transaction
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM capture_details
+                WHERE activity_id=?1 AND content_version=?2 AND rendered_version=?2)",
+                    params![document.capture_id, document.version],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !current {
+                return Err("图片已更新，已丢弃过期的 OCR 结果".into());
+            }
             transaction
                 .execute(
                     "INSERT INTO ocr_documents
                      (id, capture_id, text, language, engine, recognition_level,
-                      confidence, mode, blocks_json, duration_ms, created_at, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                      confidence, mode, blocks_json, duration_ms, created_at, updated_at,content_version,options_key)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,?12,?13)",
                     params![
                         document.id,
                         document.capture_id.clone(),
@@ -982,18 +1075,11 @@ impl Database {
                         document.mode,
                         document.blocks_json,
                         document.duration_ms as i64,
-                        document.created_at
+                        document.created_at,document.version,document.options_key
                     ],
                 )
                 .map_err(|error| error.to_string())?;
-            transaction
-                .execute(
-                    "UPDATE activities
-                     SET search_text = trim(search_text || ' ' || ?1)
-                     WHERE id = ?2",
-                    params![document.text, document.capture_id],
-                )
-                .map_err(|error| error.to_string())?;
+            refresh_search(&transaction, &document.capture_id)?;
             transaction.commit().map_err(|error| error.to_string())?;
         }
         self.get_ocr_document(&document.id)
@@ -1006,8 +1092,9 @@ impl Database {
                 "SELECT id, capture_id, text, edited_text, language, engine,
                         recognition_level, confidence, mode, blocks_json,
                         duration_ms, created_at, updated_at
-                 FROM ocr_documents
-                 WHERE id = ?1",
+                 FROM ocr_documents o WHERE id=?1 AND EXISTS (SELECT 1 FROM capture_details c
+                 WHERE c.activity_id=o.capture_id AND c.content_version=o.content_version
+                 AND c.rendered_version=c.content_version)",
                 params![id],
                 ocr_document_from_row,
             )
@@ -1019,6 +1106,8 @@ impl Database {
     pub fn latest_ocr_document_for_capture(
         &self,
         capture_id: &str,
+        version: i64,
+        options_key: &str,
     ) -> Result<Option<OcrDocument>, String> {
         let connection = self.connection.lock().unwrap();
         connection
@@ -1027,10 +1116,11 @@ impl Database {
                         recognition_level, confidence, mode, blocks_json,
                         duration_ms, created_at, updated_at
                  FROM ocr_documents
-                 WHERE capture_id = ?1
-                 ORDER BY created_at DESC
+                 WHERE capture_id = ?1 AND content_version=?2 AND options_key=?3
+                 AND EXISTS(SELECT 1 FROM capture_details WHERE activity_id=?1 AND rendered_version=?2 AND content_version=?2)
+                 ORDER BY created_at DESC, rowid DESC
                  LIMIT 1",
-                params![capture_id],
+                params![capture_id,version,options_key],
                 ocr_document_from_row,
             )
             .optional()
@@ -1038,18 +1128,14 @@ impl Database {
     }
 
     pub fn update_ocr_text(&self, id: &str, text: &str) -> Result<OcrDocument, String> {
-        let connection = self.connection.lock().unwrap();
-        let updated = connection
-            .execute(
-                "UPDATE ocr_documents
-                 SET edited_text = ?1, updated_at = ?2
-                 WHERE id = ?3",
-                params![text, chrono::Utc::now().to_rfc3339(), id],
-            )
-            .map_err(|error| error.to_string())?;
-        if updated == 0 {
-            return Err(format!("OCR 记录不存在：{id}"));
-        }
+        let mut connection = self.connection.lock().unwrap();
+        let tx = connection.transaction().map_err(|e| e.to_string())?;
+        let capture_id:String=tx.query_row("UPDATE ocr_documents SET edited_text=?1,updated_at=?2
+            WHERE id=?3 AND EXISTS(SELECT 1 FROM capture_details c WHERE c.activity_id=ocr_documents.capture_id
+            AND c.content_version=ocr_documents.content_version AND c.rendered_version=c.content_version) RETURNING capture_id",
+            params![text,chrono::Utc::now().to_rfc3339(),id],|row|row.get(0)).map_err(|_|"OCR 记录已失效".to_string())?;
+        refresh_search(&tx, &capture_id)?;
+        tx.commit().map_err(|e| e.to_string())?;
         drop(connection);
         self.get_ocr_document(id)
     }
@@ -1125,56 +1211,59 @@ impl Database {
         })
     }
 
+    #[cfg(test)]
     pub fn save_annotation_state(
         &self,
         id: &str,
         bytes: &[u8],
         annotations: &serde_json::Value,
     ) -> Result<(), String> {
-        let annotations_json = validate_annotations(annotations)?;
-        let has_annotations = annotations
-            .as_array()
-            .map(|items| !items.is_empty())
-            .unwrap_or(false);
-        let preview_image = image::load_from_memory(bytes).ok();
-        let annotations_dir = self.assets_dir.join("annotations");
-        fs::create_dir_all(&annotations_dir).map_err(|error| error.to_string())?;
-        let path = annotations_dir.join(format!("{id}-annotated.png"));
-        if has_annotations {
-            fs::write(&path, bytes).map_err(|error| error.to_string())?;
-        }
-
-        let connection = self.connection.lock().unwrap();
-        let updated = if has_annotations {
-            connection.execute(
-                "UPDATE capture_details
-                 SET annotated_path = ?1, annotations_json = ?2
-                 WHERE activity_id = ?3",
-                params![path.display().to_string(), annotations_json, id],
-            )
-        } else {
-            connection.execute(
-                "UPDATE capture_details
-                 SET annotated_path = NULL, annotations_json = ?1
-                 WHERE activity_id = ?2",
-                params![annotations_json, id],
-            )
-        }
-        .map_err(|error| error.to_string())?;
-        drop(connection);
-        if updated == 0 {
-            if has_annotations {
-                let _ = fs::remove_file(&path);
-            }
-            return Err(format!("截图记录不存在：{id}"));
-        }
-        if !has_annotations {
-            let _ = fs::remove_file(&path);
-        }
-        if let Some(preview_image) = preview_image {
-            let _ = self.save_capture_preview(id, &preview_image);
-        }
+        let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        let version = self.save_capture_annotations(id, annotations)?;
+        self.publish_render(id, version, bytes)?;
+        self.save_version_preview(id, &image, version)?;
         Ok(())
+    }
+
+    pub fn publish_render(
+        &self,
+        id: &str,
+        version: i64,
+        bytes: &[u8],
+    ) -> Result<RenderedImage, String> {
+        let directory = self.assets_dir.join("annotations");
+        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let (json,old,base):(String,Option<String>,Option<String>)=self.connection.lock().unwrap().query_row(
+            "SELECT annotations_json,annotated_path,editor_base_path FROM capture_details WHERE activity_id=?1 AND content_version=?2",
+            params![id,version], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|"标注版本已变化".to_string())?;
+        let path = if json != "[]" {
+            let file = directory.join(format!(
+                "{}-v{version}-{}.png",
+                safe_file_stem(id),
+                rand::random::<u64>()
+            ));
+            fs::write(&file, bytes).map_err(|e| e.to_string())?;
+            Some(file.display().to_string())
+        } else {
+            None
+        };
+        let updated=self.connection.lock().unwrap().execute("UPDATE capture_details SET annotated_path=?1,
+            rendered_version=content_version WHERE activity_id=?2 AND content_version=?3 AND annotations_json=?4",
+            params![path,id,version,json]);
+        if !matches!(updated, Ok(1)) {
+            if let Some(p) = path {
+                let _ = fs::remove_file(p);
+            }
+            return Err("图片已变更，保存失败".into());
+        }
+        if let Some(old) = old {
+            if base.as_ref() != Some(&old) && Path::new(&old).parent() == Some(directory.as_path())
+            {
+                let _ = fs::remove_file(old);
+            }
+        }
+        self.rendered_image(id)
     }
 
     pub fn toggle_favorite(&self, id: &str) -> Result<bool, String> {
@@ -1300,12 +1389,12 @@ impl Database {
                         CASE
                             WHEN a.kind = 'capture' AND c.annotated_path IS NOT NULL
                                 THEN c.annotated_path
-                            ELSE COALESCE(c.path, b.path)
+                            ELSE COALESCE(c.editor_base_path,c.path, b.path)
                         END AS source_path
                      FROM activities a
                      LEFT JOIN capture_details c ON c.activity_id = a.id
                      LEFT JOIN clipboard_details b ON b.activity_id = a.id
-                     WHERE COALESCE(c.path, b.path) IS NOT NULL
+                     WHERE COALESCE(c.path, b.path) IS NOT NULL AND (c.activity_id IS NULL OR c.rendered_version=c.content_version)
                        AND (
                          (a.kind = 'capture' AND c.preview_path IS NULL)
                          OR
@@ -1333,6 +1422,18 @@ impl Database {
             let Ok(image) = image::open(&source_path) else {
                 continue;
             };
+            if kind == "capture" {
+                if let Ok(current) = self.rendered_image(&id) {
+                    if current.path == source_path
+                        && self
+                            .save_version_preview(&id, &image, current.version)
+                            .is_ok()
+                    {
+                        generated += 1;
+                    }
+                }
+                continue;
+            }
             let Ok(preview_path) = self.save_preview_image(&id, &image) else {
                 continue;
             };
@@ -1755,8 +1856,8 @@ impl Database {
 
     pub fn copy_content_to_clipboard(&self, id: &str) -> Result<Option<String>, String> {
         let activity = self.get_activity(id)?;
-        let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
         if let Some(text) = activity.text {
+            let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
             let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
             clipboard
                 .set_text(text)
@@ -1764,18 +1865,7 @@ impl Database {
             Ok(Some(hash))
         } else if let Some(path) = activity.path {
             let image = image::open(path).map_err(|error| error.to_string())?;
-            let rgba = image.to_rgba8();
-            let (width, height) = rgba.dimensions();
-            let raw = rgba.into_raw();
-            let hash = blake3::hash(&raw).to_hex().to_string();
-            clipboard
-                .set_image(arboard::ImageData {
-                    width: width as usize,
-                    height: height as usize,
-                    bytes: raw.into(),
-                })
-                .map_err(|error| error.to_string())?;
-            Ok(Some(hash))
+            crate::capture::write_clipboard_pixels(image.into_rgba8()).map(Some)
         } else {
             Err("该记录没有可复制内容".to_string())
         }
@@ -1793,6 +1883,25 @@ impl Database {
             .optional()
             .map_err(|error| error.to_string())
     }
+}
+
+const SEARCH_CONTENT: &str = "SELECT trim(activities.title || ' ' || c.mode || ' ' ||
+    COALESCE(activities.source_app_name,'') || ' ' ||
+    COALESCE((SELECT COALESCE(o.edited_text,o.text) FROM ocr_documents o
+        WHERE o.capture_id=c.activity_id AND o.content_version=c.content_version
+        AND c.content_version=c.rendered_version ORDER BY o.created_at DESC, o.rowid DESC LIMIT 1),''))
+    FROM capture_details c WHERE c.activity_id=activities.id";
+
+fn refresh_search(connection: &Connection, id: &str) -> Result<(), String> {
+    connection
+        .execute(
+            &format!(
+                "UPDATE activities SET search_text=COALESCE(({SEARCH_CONTENT}),title) WHERE id=?1"
+            ),
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn build_fts_query(input: &str) -> String {
@@ -2105,16 +2214,12 @@ mod tests {
             db.get_capture_image("capture-annotations").unwrap().path,
             original_path
         );
+        let rendered = db.rendered_image("capture-annotations").unwrap();
+        assert!(Path::new(&rendered.path).is_file());
+        assert_ne!(rendered.path, original_path);
         assert_eq!(
             db.get_activity("capture-annotations").unwrap().path,
-            Some(
-                dir.path()
-                    .join("assets")
-                    .join("annotations")
-                    .join("capture-annotations-annotated.png")
-                    .display()
-                    .to_string()
-            )
+            Some(rendered.path)
         );
 
         let original_bytes = fs::read(&original_path).unwrap();
@@ -2132,6 +2237,22 @@ mod tests {
             db.get_activity("capture-annotations").unwrap().path,
             Some(original_path)
         );
+    }
+
+    #[test]
+    fn editor_metadata_avoids_disk_reads_and_stale_snapshot_cannot_win() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        insert_test_capture(&db, "id", "missing.png", "2026");
+        assert!(db.editor_source("id").unwrap().data_url.is_empty());
+        assert!(db.get_capture_image("id").is_err());
+        let shapes = serde_json::json!([{"tool":"rect"}]);
+        let v = db.save_capture_annotations("id", &shapes).unwrap();
+        assert_eq!(v, db.save_capture_annotations("id", &shapes).unwrap());
+        db.save_capture_annotations("id", &serde_json::json!([{"tool":"redact"}]))
+            .unwrap();
+        assert!(db.publish_render("id", v, &[]).is_err());
+        assert!(db.rendered_image("id").is_err());
     }
 
     #[test]
@@ -2164,11 +2285,7 @@ mod tests {
             &serde_json::json!([{"tool": "rect"}]),
         )
         .unwrap();
-        let annotated_path = dir
-            .path()
-            .join("assets")
-            .join("annotations")
-            .join("capture-legacy-annotated.png");
+        let annotated_path = PathBuf::from(db.rendered_image("capture-legacy").unwrap().path);
         db.connection
             .lock()
             .unwrap()
@@ -2273,10 +2390,6 @@ mod tests {
         let second_preview = db
             .save_capture_preview("capture-batch-second", &second_image)
             .unwrap();
-        let first_annotation = db
-            .assets_dir
-            .join("annotations")
-            .join("capture-batch-first-annotated.png");
         db.save_annotation_state(
             "capture-batch-first",
             &fs::read(&first_path).unwrap(),
@@ -2284,6 +2397,8 @@ mod tests {
         )
         .unwrap();
 
+        let first_annotation =
+            PathBuf::from(db.rendered_image("capture-batch-first").unwrap().path);
         let deleted = db
             .delete_activities(&["capture-batch-first".into(), "capture-batch-second".into()])
             .unwrap();
@@ -2788,6 +2903,8 @@ mod tests {
 
         let document = db
             .insert_ocr_document(NewOcrDocument {
+                version: 0,
+                options_key: "raw".into(),
                 id: "ocr-1".into(),
                 capture_id: "capture-ocr".into(),
                 text: "柯基盒 OCR 搜索文本".into(),
@@ -2814,13 +2931,93 @@ mod tests {
 
         let updated = db.update_ocr_text("ocr-1", "人工校对后的文字").unwrap();
         assert_eq!(updated.display_text(), "人工校对后的文字");
+        let search = |q: &str| {
+            db.list_activities(ActivityQuery {
+                query: Some(q.into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .len()
+        };
+        assert_eq!(search("搜索文本"), 0);
+        assert_eq!(search("人工校对"), 1);
+        assert!(db
+            .latest_ocr_document_for_capture("capture-ocr", 0, "code")
+            .unwrap()
+            .is_none());
         assert_eq!(
-            db.latest_ocr_document_for_capture("capture-ocr")
+            db.latest_ocr_document_for_capture("capture-ocr", 0, "raw")
                 .unwrap()
                 .unwrap()
                 .id,
             "ocr-1"
         );
+        let shapes = serde_json::json!([{"tool":"redact"}]);
+        db.save_capture_annotations("capture-ocr", &shapes).unwrap();
+        assert_eq!(search("人工校对"), 0);
+        assert!(db.get_activity("capture-ocr").unwrap().path.is_none());
+        assert!(db.rendered_image("capture-ocr").is_err());
+        assert!(db.get_ocr_document("ocr-1").is_err());
+        assert!(db.update_ocr_text("ocr-1", "late").is_err());
+        db.save_annotation_state(
+            "capture-ocr",
+            &fs::read(create_test_png(dir.path())).unwrap(),
+            &shapes,
+        )
+        .unwrap();
+        let image = db.rendered_image("capture-ocr").unwrap();
+        assert_eq!(image.version, 1);
+        assert_ne!(
+            image.path,
+            db.get_capture_image("capture-ocr").unwrap().path
+        );
+        assert!(db
+            .insert_ocr_document(NewOcrDocument {
+                version: 0,
+                options_key: "raw".into(),
+                id: "old".into(),
+                capture_id: "capture-ocr".into(),
+                text: "obsolete".into(),
+                language: None,
+                engine: "test".into(),
+                recognition_level: "accurate".into(),
+                confidence: None,
+                mode: "raw".into(),
+                blocks_json: "[]".into(),
+                duration_ms: 0,
+                created_at: "today".into()
+            })
+            .is_err());
+        assert_eq!(search("obsolete"), 0);
+    }
+
+    #[test]
+    fn upgrade_keeps_original_but_blocks_unverified_masks() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        let path = create_test_png(dir.path());
+        insert_test_capture(&db, "legacy", &path, "2026");
+        db.connection.lock().unwrap().execute_batch(r#"
+            ALTER TABLE capture_details DROP COLUMN content_version;
+            ALTER TABLE capture_details DROP COLUMN rendered_version;
+            ALTER TABLE ocr_documents DROP COLUMN content_version;
+            ALTER TABLE ocr_documents DROP COLUMN options_key;
+            UPDATE capture_details SET annotations_json='[{"tool":"redact"}]',annotated_path='unknown.png',preview_path='old.png';
+            UPDATE activities SET search_text='obsolete';
+            PRAGMA user_version=1;"#).unwrap();
+        drop(db);
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        assert_eq!(db.get_capture_image("legacy").unwrap().path, path);
+        assert!(db.rendered_image("legacy").is_err());
+        assert_eq!(db.backfill_missing_previews(10).unwrap(), 0);
+        assert!(db.get_activity("legacy").unwrap().preview_path.is_none());
+        assert!(db
+            .list_activities(ActivityQuery {
+                query: Some("obsolete".into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -371,7 +372,9 @@ private enum ScrollAppendOutcome {
 private final class TiledCanvas {
     let width: Int
     private(set) var height = 0
-    private var pixels: [UInt8] = []
+    // 匿名临时文件随最后一个映射释放，取消、异常退出均不会遗留截图。
+    private let spool = tmpfile()
+    deinit { if let spool { fclose(spool) } }
     private let bytesPerRow: Int
     private let maxHeight: Int
     private let maxPixels: Int
@@ -409,23 +412,40 @@ private final class TiledCanvas {
         }
         let start = startRow * frame.bytesPerRow
         let end = start + rowCount * bytesPerRow
-        pixels.append(contentsOf: frame.pixels[start..<end])
+        guard let spool else { throw ScrollCaptureError.image("无法创建长截图临时文件") }
+        // 每次写入最多 512 行，避免数组扩容和最终 Data(pixels) 的整图复制。
+        try frame.pixels.withUnsafeBytes { buffer in
+            guard let base = buffer.baseAddress, end <= buffer.count else {
+                throw ScrollCaptureError.image("截图数据不完整")
+            }
+            for offset in stride(from: start, to: end, by: 512 * bytesPerRow) {
+                let count = min(512 * bytesPerRow, end - offset)
+                guard fwrite(base.advanced(by: offset), 1, count, spool) == count else {
+                    throw ScrollCaptureError.image("写入长截图失败，请检查可用空间")
+                }
+            }
+        }
         height = nextHeight
     }
 
     func removeTrailingRows(_ rowCount: Int) {
         let count = min(max(0, rowCount), height)
         guard count > 0 else { return }
-        pixels.removeLast(count * bytesPerRow)
+        guard let spool, fseek(spool, -count * bytesPerRow, SEEK_CUR) == 0 else { return }
         height -= count
     }
 
     func makeImage() -> CGImage? {
-        guard height > 0, pixels.count == bytesPerRow * height else {
-            return nil
-        }
-        let data = Data(pixels) as CFData
-        guard let provider = CGDataProvider(data: data) else {
+        let length = bytesPerRow * height
+        guard let spool, length > 0, fflush(spool) == 0, ftell(spool) == length,
+              let address = mmap(nil, length, PROT_READ, MAP_PRIVATE, fileno(spool), 0),
+              address != MAP_FAILED else { return nil }
+        madvise(address, length, MADV_SEQUENTIAL)
+        guard let provider = CGDataProvider(
+            dataInfo: nil, data: address, size: length,
+            releaseData: { _, data, size in munmap(UnsafeMutableRawPointer(mutating: data), size) }
+        ) else {
+            munmap(address, length)
             return nil
         }
         let bitmapInfo = CGBitmapInfo(rawValue:

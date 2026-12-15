@@ -179,8 +179,6 @@ export async function startUnifiedCapture(
 
 export async function ocrRecognizeCapture(options: {
   captureId: string;
-  imageDataUrl?: string;
-  imagePath?: string;
   force?: boolean;
   options?: OcrOptions;
   autoTranslate?: boolean;
@@ -517,32 +515,25 @@ export async function closeUnifiedCaptureOverlay(id: string): Promise<void> {
   await invoke("close_unified_capture_overlay", { id });
 }
 
-export async function storeEditorSnapshot(
+export function storeEditorSnapshot(
   captureId: string,
   bytes: Uint8Array,
+  version: number,
+  copy: boolean,
 ): Promise<string> {
   return invoke<string>("store_editor_snapshot", bytes, {
-    headers: { "x-capture-id": captureId },
+    headers: {
+      "x-capture-id": captureId,
+      "x-capture-version": String(version),
+      "x-capture-copy": copy ? "1" : "0",
+    },
   });
 }
 
-export async function saveCaptureAnnotationFromFile(
-  id: string,
-  sourcePath: string,
-  annotations: AnnotationShape[],
-): Promise<void> {
-  await invoke("save_capture_annotation_from_file", {
-    id,
-    sourcePath,
-    annotations,
-  });
-}
-
-export async function saveCaptureAnnotations(
-  id: string,
-  annotations: AnnotationShape[],
-): Promise<void> {
-  await invoke("save_capture_annotations", { id, annotations });
+export function saveCaptureAnnotations(id: string, annotations: AnnotationShape[]) {
+  return invoke<{ version: number; path: string | null }>(
+    "save_capture_annotations", { id, annotations },
+  );
 }
 
 export async function copyCaptureFile(sourcePath: string): Promise<void> {

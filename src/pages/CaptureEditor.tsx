@@ -37,7 +37,6 @@ import {
   ocrRecognizeCapture,
   pinCaptureSnapshotFromFile,
   saveCaptureAnnotations,
-  saveCaptureAnnotationFromFile,
   saveCaptureCopyFromFile,
   storeEditorSnapshot,
   writeDiagnosticLog,
@@ -95,7 +94,9 @@ export function CaptureEditor() {
     );
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        const interactiveMs = Math.round(performance.now() - loadStartedAt.current);
+        const interactiveMs = Math.round(
+          performance.now() - loadStartedAt.current,
+        );
         void writeDiagnosticLog(
           "capture",
           `editor interactive: ${capture.width}x${capture.height} total_ms=${interactiveMs}`,
@@ -106,7 +107,10 @@ export function CaptureEditor() {
 
   const handleAnnotationLoadError = () => {
     setAnnotationReady(false);
-    if (annotationSource && !annotationSource.imageSource.startsWith("data:image/")) {
+    if (
+      annotationSource &&
+      !annotationSource.imageSource.startsWith("data:image/")
+    ) {
       void getCaptureImage(annotationSource.id)
         .then((fallback) => {
           setCapture({
@@ -146,8 +150,11 @@ export function CaptureEditor() {
     try {
       annotations = await getCaptureAnnotations(id);
     } catch {
-      // Older captures without structured annotations open as an empty draft.
+      if (lastLoadedId.current && lastLoadedId.current !== id) return;
+      setLoadError("无法读取标注，请重新打开截图");
+      return;
     }
+    if (lastLoadedId.current && lastLoadedId.current !== id) return;
     loadStartedAt.current = performance.now();
     const imageSource = convertFileSrc(path);
     setShapes(annotations);
@@ -189,12 +196,7 @@ export function CaptureEditor() {
     setAnnotationSource(null);
     setShapes([]);
     setStatus("正在载入截图…");
-    void loadCaptureImage(
-      source.id,
-      source.path,
-      source.width,
-      source.height,
-    );
+    void loadCaptureImage(source.id, source.path, source.width, source.height);
   };
 
   useEffect(() => {
@@ -212,7 +214,7 @@ export function CaptureEditor() {
     }
     void getCaptureImage(initialId)
       .then(async (image) => {
-        const annotations = await getCaptureAnnotations(image.id).catch(() => []);
+        const annotations = await getCaptureAnnotations(image.id);
         loadStartedAt.current = performance.now();
         setShapes(annotations);
         setCapture({
@@ -257,16 +259,33 @@ export function CaptureEditor() {
     return () => unlisten?.();
   }, []);
 
-  useEffect(() => {
-    if (!capture || !annotationReady) {
-      return;
+  // 标注每次提交后立即使旧输出失效。拖动中的临时笔迹不写数据库。
+  const draft = useRef<{
+    id: string;
+    shapes: Shape[];
+    saved: ReturnType<typeof saveCaptureAnnotations>;
+  } | null>(null);
+  const persist = (id: string, current: Shape[]) => {
+    if (draft.current?.id === id && draft.current.shapes === current) {
+      return draft.current.saved;
     }
-    const timeout = window.setTimeout(() => {
-      void saveCaptureAnnotations(capture.id, shapes).catch(
-        (error) => setStatus(`保存标注失败：${String(error)}`),
-      );
-    }, 350);
-    return () => window.clearTimeout(timeout);
+    const entry = {
+      id,
+      shapes: current,
+      saved: saveCaptureAnnotations(id, current),
+    };
+    draft.current = entry;
+    void entry.saved.catch((error) => {
+      if (draft.current === entry) {
+        draft.current = null;
+        setStatus("保存标注失败：" + String(error));
+      }
+    });
+    return entry.saved;
+  };
+
+  useEffect(() => {
+    if (capture && annotationReady) void persist(capture.id, shapes);
   }, [annotationReady, capture, shapes]);
 
   useEffect(() => {
@@ -300,11 +319,7 @@ export function CaptureEditor() {
       return;
     }
     const target = event.target as HTMLElement;
-    if (
-      target.closest(
-        "button, input, select, textarea, label, a, canvas",
-      )
-    ) {
+    if (target.closest("button, input, select, textarea, label, a, canvas")) {
       return;
     }
     event.preventDefault();
@@ -319,35 +334,58 @@ export function CaptureEditor() {
     setStatus(toolStatus(nextTool));
   };
 
-  const currentCanvasSnapshot = async (): Promise<string | null> => {
-    try {
-      if (!capture || !annotationRef.current) {
-        setStatus("截图画布尚未准备完成");
-        return null;
-      }
-      const bytes = await annotationRef.current.exportPng();
-      const snapshotPath = await storeEditorSnapshot(capture.id, bytes);
-      await saveCaptureAnnotationFromFile(
-        capture.id,
-        snapshotPath,
-        annotationRef.current.getShapes(),
-      );
-      return snapshotPath;
-    } catch (error) {
-      setStatus(`生成当前图片失败：${String(error)}`);
+  const exporting = useRef(false);
+  const currentCanvasSnapshot = async (
+    copy = false,
+  ): Promise<string | null> => {
+    if (exporting.current) return null;
+    const canvas = annotationRef.current;
+    if (!capture || !canvas || !annotationReady) {
+      setStatus("截图画布尚未准备完成");
       return null;
+    }
+    exporting.current = true;
+    try {
+      const current = canvas.getShapes();
+      const saved = await persist(capture.id, current);
+      if (current !== canvas.getShapes()) throw new Error("标注已变化，请重试");
+      if (saved.path) {
+        if (copy) await copyCaptureFile(saved.path);
+        return saved.path;
+      }
+      const bytes = await canvas.exportPng();
+      if (current !== canvas.getShapes()) throw new Error("标注已变化，请重试");
+      const path = await storeEditorSnapshot(
+        capture.id,
+        bytes,
+        saved.version,
+        copy,
+      );
+      saved.path = path;
+      return path;
+    } catch (error) {
+      setStatus("生成当前图片失败：" + String(error));
+      return null;
+    } finally {
+      exporting.current = false;
     }
   };
 
+  const hideEditor = async () => {
+    await getCurrentWindow().hide();
+    lastLoadedId.current = "";
+    draft.current = null;
+    setAnnotationReady(false);
+    setAnnotationSource(null);
+    setCapture(null);
+    setShapes([]);
+  };
+
   const handleCopy = async () => {
-    const sourcePath = await currentCanvasSnapshot();
-    if (!sourcePath) {
-      return;
-    }
+    if (!(await currentCanvasSnapshot(true))) return;
     try {
-      await copyCaptureFile(sourcePath);
       setStatus("当前编辑结果已复制到剪贴板");
-      await getCurrentWindow().hide();
+      await hideEditor();
     } catch (error) {
       setStatus(`复制失败：${String(error)}`);
     }
@@ -359,15 +397,13 @@ export function CaptureEditor() {
       return;
     }
     try {
-      const path = await chooseCaptureSavePath(
-        captureSaveFileName(),
-      );
+      const path = await chooseCaptureSavePath(captureSaveFileName());
       if (!path) {
         return;
       }
       const savedPath = await saveCaptureCopyFromFile(sourcePath, path);
       setStatus(`已另存为：${savedPath}`);
-      await getCurrentWindow().hide();
+      await hideEditor();
     } catch (error) {
       setStatus(`另存失败：${String(error)}`);
     }
@@ -385,7 +421,7 @@ export function CaptureEditor() {
         capture.height,
       );
       setStatus("当前截图已固定到桌面");
-      await getCurrentWindow().hide();
+      await hideEditor();
     } catch (error) {
       setStatus(`固定到桌面失败：${String(error)}`);
     }
@@ -404,12 +440,11 @@ export function CaptureEditor() {
     try {
       await ocrRecognizeCapture({
         captureId: capture.id,
-        imagePath: sourcePath,
-        force: true,
+        force: false,
         options: { mode: "translate" },
       });
       setStatus("OCR 结果已打开");
-      await getCurrentWindow().hide();
+      await hideEditor();
     } catch (error) {
       setStatus(`文字识别失败：${String(error)}`);
     } finally {
@@ -430,13 +465,12 @@ export function CaptureEditor() {
     try {
       await ocrRecognizeCapture({
         captureId: capture.id,
-        imagePath: sourcePath,
-        force: true,
+        force: false,
         options: { mode: "raw" },
         autoTranslate: true,
       });
       setStatus("翻译结果已打开");
-      await getCurrentWindow().hide();
+      await hideEditor();
     } catch (error) {
       setStatus(`截图翻译失败：${String(error)}`);
     } finally {
@@ -445,10 +479,14 @@ export function CaptureEditor() {
   };
 
   const handleClose = async () => {
-    if (capture) {
-      await currentCanvasSnapshot();
-    }
-    await getCurrentWindow().hide();
+    if (
+      capture &&
+      annotationReady &&
+      !loadError &&
+      !(await currentCanvasSnapshot())
+    )
+      return;
+    await hideEditor();
   };
 
   return (

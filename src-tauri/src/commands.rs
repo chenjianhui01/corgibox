@@ -4,7 +4,6 @@ use crate::storage::{
     ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, ClipboardPreview, Database,
     HistoryCleanupPreview, HistoryCleanupResult, OrphanCleanupResult, StorageSummary,
 };
-use arboard::Clipboard;
 use serde::Serialize;
 use std::fs;
 use std::process::Command;
@@ -260,74 +259,96 @@ pub fn get_capture_annotations(
 }
 
 #[tauri::command]
-pub fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Result<String, String> {
+pub async fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("编辑器快照格式无效".to_string());
+        return Err("编辑器快照格式无效".into());
     };
-    let capture_id = request
-        .headers()
-        .get("x-capture-id")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "缺少截图 ID".to_string())?;
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("editor")
-        .join("snapshots");
-    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let path = directory.join(format!("{}.png", safe_component(capture_id)));
-    fs::write(&path, bytes).map_err(|error| format!("无法写入编辑器快照：{error}"))?;
-    Ok(path.display().to_string())
+    let header = |key: &str| {
+        request
+            .headers()
+            .get(key)
+            .and_then(|v| v.to_str().ok())
+            .ok_or("缺少快照信息")
+    };
+    let id = header("x-capture-id")?.to_string();
+    let version = header("x-capture-version")?
+        .parse::<i64>()
+        .map_err(|_| "快照版本无效")?;
+    let copy = header("x-capture-copy")? == "1";
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Database>().inner().clone();
+        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        let source = db.editor_source(&id)?;
+        if (image.width(), image.height()) != (source.width, source.height) {
+            return Err("标注图尺寸与当前截图不符".into());
+        }
+        let rendered = db.publish_render(&id, version, &bytes)?;
+        drop(bytes);
+        if copy {
+            capture::copy_capture_image_to_clipboard(&app, &app.state::<LogStore>(), &image)
+                .then_some(())
+                .ok_or("复制截图失败")?;
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = db.save_version_preview(&id, &image, version);
+            let _ = app.emit("capture-completed", &id);
+        });
+        Ok(rendered.path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-pub fn save_capture_annotation_from_file(
-    database: State<'_, Database>,
-    id: String,
-    source_path: String,
-    annotations: serde_json::Value,
-) -> Result<(), String> {
-    let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
-    database.save_annotation_state(&id, &bytes, &annotations)?;
-    Ok(())
+#[derive(Serialize)]
+pub struct EditorDraft {
+    version: i64,
+    path: Option<String>,
 }
 
 #[tauri::command]
 pub fn save_capture_annotations(
+    app: AppHandle,
     database: State<'_, Database>,
     id: String,
     annotations: serde_json::Value,
-) -> Result<(), String> {
-    database.save_capture_annotations(&id, &annotations)
+) -> Result<EditorDraft, String> {
+    let version = database.save_capture_annotations(&id, &annotations)?;
+    let path = database
+        .rendered_image(&id)
+        .ok()
+        .filter(|r| r.version == version && std::path::Path::new(&r.path).is_file())
+        .map(|r| r.path);
+    if path.is_none() {
+        app.state::<crate::translation::TranslationTaskState>()
+            .cancel_capture(&id);
+        let mut session = app
+            .state::<crate::windows::OcrResultSession>()
+            .inner()
+            .0
+            .lock()
+            .unwrap();
+        if session.as_ref().is_some_and(|item| item.capture_id == id) {
+            *session = None;
+            drop(session);
+            if let Some(w) = app.get_webview_window("ocr-result") {
+                let _ = w.hide();
+            }
+        }
+        let _ = app.emit("capture-completed", &id);
+    }
+    Ok(EditorDraft { version, path })
 }
 
 #[tauri::command]
-pub fn copy_capture_file(app: AppHandle, source_path: String) -> Result<(), String> {
-    let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
-    let image =
-        image::load_from_memory(&bytes).map_err(|error| format!("图片格式无效：{error}"))?;
-    copy_image_to_clipboard(&app, image)
-}
-
-fn copy_image_to_clipboard(app: &AppHandle, image: image::DynamicImage) -> Result<(), String> {
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let raw = rgba.into_raw();
-    let hash = blake3::hash(&raw).to_hex().to_string();
-    let mut clipboard = Clipboard::new().map_err(|error| error.to_string())?;
-    clipboard
-        .set_image(arboard::ImageData {
-            width: width as usize,
-            height: height as usize,
-            bytes: raw.into(),
-        })
-        .map_err(|error| error.to_string())?;
-    if let Some(state) = app.try_state::<crate::clipboard::ClipboardMonitorState>() {
-        state.suppress_hash(hash);
-    }
-    Ok(())
+pub async fn copy_capture_file(app: AppHandle, source_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let image = image::open(source_path).map_err(|e| e.to_string())?;
+        capture::copy_pixels(&app, image.into_rgba8())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -340,28 +361,10 @@ pub fn save_capture_copy_from_file(source_path: String, path: String) -> Result<
     Ok(path.display().to_string())
 }
 
-fn safe_component(value: &str) -> String {
-    let value = value
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>();
-    if value.is_empty() {
-        "snapshot".to_string()
-    } else {
-        value
-    }
-}
-
 #[tauri::command]
 pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
-    let capture = database.get_capture_image(&id)?;
+    let capture = database.editor_source(&id)?;
     crate::windows::show_capture_editor(&app, &id, &capture.path, capture.width, capture.height)
 }
 
@@ -393,16 +396,6 @@ pub fn pin_capture_snapshot_from_file(
     width: u32,
     height: u32,
 ) -> Result<(), String> {
-    let bytes = fs::read(source_path).map_err(|error| format!("无法读取编辑器快照：{error}"))?;
-    pin_capture_snapshot_bytes(&app, &bytes, width, height)
-}
-
-fn pin_capture_snapshot_bytes(
-    app: &AppHandle,
-    bytes: &[u8],
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
     let store = app.state::<LogStore>().inner().clone();
     let pins_dir = app
         .path()
@@ -412,9 +405,11 @@ fn pin_capture_snapshot_bytes(
     fs::create_dir_all(&pins_dir).map_err(|error| error.to_string())?;
     let id = format!("pin-{}", chrono::Utc::now().timestamp_millis());
     let path = pins_dir.join(format!("{id}.png"));
-    fs::write(&path, bytes).map_err(|error| error.to_string())?;
+    fs::hard_link(&source_path, &path)
+        .or_else(|_| fs::copy(&source_path, &path).map(|_| ()))
+        .map_err(|error| error.to_string())?;
     if let Err(error) =
-        crate::windows::show_pinned_capture(app, &id, &path.display().to_string(), width, height)
+        crate::windows::show_pinned_capture(&app, &id, &path.display().to_string(), width, height)
     {
         let _ = store.append(LogLevel::Error, "capture", &error);
         return Err(error);

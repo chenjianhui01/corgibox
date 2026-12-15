@@ -21,7 +21,6 @@ const editorApi = vi.hoisted(() => ({
   getCaptureImage: vi.fn(),
   ocrRecognizeCapture: vi.fn(),
   pinCaptureSnapshotFromFile: vi.fn(),
-  saveCaptureAnnotationFromFile: vi.fn(),
   saveCaptureAnnotations: vi.fn(),
   saveCaptureCopyFromFile: vi.fn(),
   storeEditorSnapshot: vi.fn(),
@@ -55,7 +54,6 @@ vi.mock("../lib/tauri", () => ({
   getEditorSession: editorApi.getEditorSession,
   ocrRecognizeCapture: editorApi.ocrRecognizeCapture,
   pinCaptureSnapshotFromFile: editorApi.pinCaptureSnapshotFromFile,
-  saveCaptureAnnotationFromFile: editorApi.saveCaptureAnnotationFromFile,
   saveCaptureAnnotations: editorApi.saveCaptureAnnotations,
   saveCaptureCopyFromFile: editorApi.saveCaptureCopyFromFile,
   storeEditorSnapshot: editorApi.storeEditorSnapshot,
@@ -98,10 +96,11 @@ describe("截图编辑器窗口拖动", () => {
       text: "recognized",
     });
     editorApi.saveCaptureCopyFromFile.mockReset();
-    editorApi.saveCaptureAnnotationFromFile.mockReset();
-    editorApi.saveCaptureAnnotationFromFile.mockResolvedValue(undefined);
     editorApi.saveCaptureAnnotations.mockReset();
-    editorApi.saveCaptureAnnotations.mockResolvedValue(undefined);
+    editorApi.saveCaptureAnnotations.mockResolvedValue({
+      version: 0,
+      path: "/tmp/original.png",
+    });
     editorApi.storeEditorSnapshot.mockReset();
     editorApi.storeEditorSnapshot.mockResolvedValue("/tmp/editor-snapshot.png");
     const context = {
@@ -197,6 +196,7 @@ describe("截图编辑器窗口拖动", () => {
     });
     render(<CaptureEditor />);
     await screen.findByText("拖动画布可移动截图");
+    await waitFor(() => expect(screen.queryByText("正在准备截图")).toBeNull());
   }
 
   it("点击非交互背景时可以移动窗口", async () => {
@@ -288,8 +288,12 @@ describe("截图编辑器窗口拖动", () => {
     render(<CaptureEditor />);
 
     fireEvent.click(screen.getByRole("button", { name: "矩形" }));
-    expect(document.querySelector('[data-line-weight="thin"]')).toBeInTheDocument();
-    expect(document.querySelector('[data-line-weight="thick"]')).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-line-weight="thin"]'),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-line-weight="thick"]'),
+    ).toBeInTheDocument();
     expect(
       screen
         .getByRole("slider", { name: "粗细" })
@@ -341,9 +345,7 @@ describe("截图编辑器窗口拖动", () => {
     await waitFor(() =>
       expect(editorApi.saveCaptureAnnotations).toHaveBeenCalledWith(
         "capture-actions",
-        expect.arrayContaining([
-          expect.objectContaining({ tool: "rect" }),
-        ]),
+        expect.arrayContaining([expect.objectContaining({ tool: "rect" })]),
       ),
     );
 
@@ -443,15 +445,29 @@ describe("截图编辑器窗口拖动", () => {
 
     await waitFor(() =>
       expect(editorApi.copyCaptureFile).toHaveBeenCalledWith(
-        "/tmp/editor-snapshot.png",
+        "/tmp/original.png",
       ),
     );
-    expect(editorApi.saveCaptureAnnotationFromFile).toHaveBeenCalledWith(
-      "capture-actions",
-      "/tmp/editor-snapshot.png",
-      [],
-    );
+    expect(editorApi.storeEditorSnapshot).not.toHaveBeenCalled();
     expect(windowApi.hide).toHaveBeenCalledTimes(1);
+  });
+
+  it("待渲染的遮挡只导出一次，复制复用同一份图片", async () => {
+    editorApi.saveCaptureAnnotations.mockResolvedValue({
+      version: 3,
+      path: null,
+    });
+    await renderLoadedEditor();
+    fireEvent.click(screen.getByRole("button", { name: "复制当前图片" }));
+    await waitFor(() => expect(windowApi.hide).toHaveBeenCalled());
+    expect(editorApi.storeEditorSnapshot).toHaveBeenCalledWith(
+      "capture-actions",
+      expect.any(Uint8Array),
+      3,
+      true,
+    );
+    expect(editorApi.copyCaptureFile).not.toHaveBeenCalled();
+    expect(editorApi.storeEditorSnapshot).toHaveBeenCalledTimes(1);
   });
 
   it("OCR 成功打开结果后关闭编辑器", async () => {
@@ -474,7 +490,7 @@ describe("截图编辑器窗口拖动", () => {
       expect(editorApi.ocrRecognizeCapture).toHaveBeenCalledWith(
         expect.objectContaining({
           autoTranslate: true,
-          imagePath: "/tmp/editor-snapshot.png",
+          force: false,
         }),
       ),
     );
@@ -495,7 +511,7 @@ describe("截图编辑器窗口拖动", () => {
     );
     await waitFor(() =>
       expect(editorApi.saveCaptureCopyFromFile).toHaveBeenCalledWith(
-        "/tmp/editor-snapshot.png",
+        "/tmp/original.png",
         "/tmp/saved.png",
       ),
     );

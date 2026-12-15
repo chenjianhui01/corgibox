@@ -165,19 +165,21 @@ fn run_capture_from_region(
         source_app_bundle_id: source_app.bundle_id,
         source_app_icon_path: source_app.icon_path,
     })?;
-    crate::windows::show_capture_editor(
-        app,
-        &record.id,
-        &record.path,
-        record.width,
-        record.height,
-    )?;
     let store = app.state::<LogStore>().inner().clone();
     let database = app.state::<Database>().inner().clone();
-    tauri::async_runtime::block_on(capture::finalize_capture_record(
+    let finalized = tauri::async_runtime::block_on(capture::finalize_capture_record(
         app.clone(),
         store,
         database,
         record,
-    ))
+    ))?;
+    // 等待剪贴板和缩略图释放全尺寸像素后再让 WebKit 加载。
+    crate::windows::show_capture_editor(
+        app,
+        &finalized.id,
+        &finalized.path,
+        finalized.width,
+        finalized.height,
+    )?;
+    Ok(finalized)
 }

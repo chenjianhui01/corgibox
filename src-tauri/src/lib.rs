@@ -121,7 +121,10 @@ pub fn run() {
             } else if unified_capture_overlay::is_overlay_window_label(window.label())
                 && matches!(event, tauri::WindowEvent::Destroyed)
             {
-                unified_capture_overlay::cleanup_after_window_destroyed(window.app_handle());
+                unified_capture_overlay::cleanup_after_window_destroyed(
+                    window.app_handle(),
+                    window.label(),
+                );
             }
         })
         .setup(|app| {
@@ -182,6 +185,8 @@ pub fn run() {
             app.manage(database);
             app.manage(store);
             menu::setup(app.handle())?;
+            #[cfg(target_os = "macos")]
+            unified_capture_overlay::prewarm(app.handle().clone());
             if autostart_launch {
                 if let Some(store) = app.try_state::<LogStore>() {
                     let _ = store.append(
@@ -232,7 +237,6 @@ pub fn run() {
             commands::get_capture_image,
             commands::get_capture_annotations,
             commands::store_editor_snapshot,
-            commands::save_capture_annotation_from_file,
             commands::save_capture_annotations,
             commands::copy_capture_file,
             commands::save_capture_copy_from_file,

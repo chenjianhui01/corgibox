@@ -44,16 +44,36 @@ impl TranslationService {
 
 #[derive(Clone, Default)]
 pub struct TranslationTaskState {
-    tasks: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    tasks: Arc<Mutex<HashMap<String, TranslationTask>>>,
+}
+
+struct TranslationTask {
+    capture_id: String,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl TranslationTaskState {
-    fn begin(&self, request_id: &str) -> Arc<AtomicBool> {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        self.tasks
+    pub fn cancel_capture(&self, id: &str) {
+        for task in self
+            .tasks
             .lock()
             .unwrap()
-            .insert(request_id.to_string(), cancelled.clone());
+            .values()
+            .filter(|t| t.capture_id == id)
+        {
+            task.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    fn begin(&self, request_id: &str, capture_id: &str) -> Arc<AtomicBool> {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.tasks.lock().unwrap().insert(
+            request_id.to_string(),
+            TranslationTask {
+                capture_id: capture_id.into(),
+                cancelled: cancelled.clone(),
+            },
+        );
         cancelled
     }
 
@@ -66,8 +86,8 @@ impl TranslationTaskState {
             .lock()
             .unwrap()
             .get(request_id)
-            .map(|cancelled| {
-                cancelled.store(true, Ordering::Release);
+            .map(|task| {
+                task.cancelled.store(true, Ordering::Release);
                 true
             })
             .unwrap_or(false)
@@ -141,6 +161,9 @@ impl TranslationService {
         };
 
         let started = Instant::now();
+        if cancelled.load(Ordering::Acquire) {
+            return Err(CANCELLED_ERROR.into());
+        }
         let response = self
             .client
             .post(endpoint)
@@ -545,7 +568,15 @@ pub async fn translation_translate_document(
     let source_text = document.display_text().to_string();
     let config = load_model_config(&database)?;
     let translation_style = normalize_translation_style(translation_style.as_deref())?;
-    let cancelled = tasks.begin(&request_id);
+    let cancelled = tasks.begin(&request_id, &document.capture_id);
+    // 解锁钥匙串期间标注也可能变化，发送前再次核对。
+    if !database
+        .get_ocr_document(&document_id)
+        .is_ok_and(|d| d.display_text() == source_text)
+    {
+        tasks.finish(&request_id);
+        return Err("当前图片或识别内容已更新，请重新翻译".into());
+    }
     let event_app = app.clone();
     let event_request_id = request_id.clone();
     let event_document_id = document_id.clone();
@@ -572,6 +603,7 @@ pub async fn translation_translate_document(
         )
         .await;
     tasks.finish(&request_id);
+    database.get_ocr_document(&document_id)?;
     let translation = translation_result.map_err(|error| {
         if error == CANCELLED_ERROR {
             "翻译已取消".to_string()
@@ -837,6 +869,16 @@ mod tests {
     #[test]
     fn rejects_unknown_translation_direction() {
         assert!(resolve_direction("auto", None, Some("fr-de")).is_err());
+    }
+
+    #[test]
+    fn invalidation_only_cancels_same_capture() {
+        let tasks = super::TranslationTaskState::default();
+        let a = tasks.begin("1", "a");
+        let b = tasks.begin("2", "b");
+        tasks.cancel_capture("a");
+        assert!(a.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!b.load(std::sync::atomic::Ordering::Acquire));
     }
 
     #[test]

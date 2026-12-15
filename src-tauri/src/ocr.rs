@@ -1,8 +1,7 @@
 use crate::logging::{LogLevel, LogStore};
-use crate::storage::{Database, NewCapture, NewOcrDocument, OcrDocument};
+use crate::storage::{Database, NewOcrDocument, OcrDocument};
 use crate::windows::{OcrResultPayload, OcrResultSession};
 use arboard::Clipboard;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
@@ -421,144 +420,6 @@ pub fn start_screenshot_ocr(app: AppHandle, silent: Option<bool>) {
     start_background_screenshot_ocr(app, silent.unwrap_or(false));
 }
 
-#[allow(dead_code)]
-fn run_screenshot_ocr(
-    app: &AppHandle,
-    store: &LogStore,
-    database: &Database,
-    service: &OcrService,
-    silent: bool,
-) -> Result<(), String> {
-    if !crate::capture::screen_capture_allowed() {
-        return Err(
-            "SCREEN_CAPTURE_DENIED:需要屏幕录制权限。授权后请完全退出并重新打开柯基盒".to_string(),
-        );
-    }
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| format!("无法读取应用数据目录：{error}"))?;
-    let captures_dir = data_dir.join("captures");
-    std::fs::create_dir_all(&captures_dir).map_err(|error| error.to_string())?;
-    let source_app =
-        crate::source_app::current_source_app(&data_dir.join("assets").join("source-icons"));
-    let timestamp = Utc::now();
-    let id = format!(
-        "capture-{}-{}",
-        timestamp.format("%Y%m%d-%H%M%S"),
-        timestamp.timestamp_millis() % 1000
-    );
-    let path = captures_dir.join(format!("Screenshot-region-ocr-{id}.png"));
-
-    let hidden_windows = ["main"]
-        .into_iter()
-        .filter_map(|label| {
-            app.get_webview_window(label).map(|window| {
-                let was_visible = window.is_visible().unwrap_or(false);
-                if was_visible {
-                    let _ = window.hide();
-                }
-                (window, was_visible)
-            })
-        })
-        .collect::<Vec<_>>();
-    std::thread::sleep(Duration::from_millis(140));
-
-    let status = Command::new("/usr/sbin/screencapture")
-        .args(["-x", "-i"])
-        .arg(&path)
-        .status()
-        .map_err(|error| format!("无法启动截图 OCR：{error}"))?;
-    if !status.success() || !path.is_file() {
-        restore_windows(&hidden_windows);
-        return Err("截图已取消".to_string());
-    }
-    let (width, height) =
-        image::image_dimensions(&path).map_err(|error| format!("无法读取截图：{error}"))?;
-    database
-        .insert_capture(NewCapture {
-            id: id.clone(),
-            path: path.display().to_string(),
-            mode: "region".to_string(),
-            width,
-            height,
-            copied_to_clipboard: false,
-            created_at: timestamp.to_rfc3339(),
-            source_app_name: source_app.name,
-            source_app_bundle_id: source_app.bundle_id,
-            source_app_icon_path: source_app.icon_path,
-        })
-        .map_err(|error| format!("保存 OCR 截图失败：{error}"))?;
-    let _ = app.emit("capture-completed", ());
-
-    let started = Instant::now();
-    let recognized = match service.recognize(&path, &OcrOptions::default()) {
-        Ok(result) => result,
-        Err(error) => {
-            restore_windows(&hidden_windows);
-            return Err(error);
-        }
-    };
-    let document_id = format!(
-        "ocr-doc-{}-{}",
-        Utc::now().format("%Y%m%d-%H%M%S"),
-        Utc::now().timestamp_millis() % 1000
-    );
-    let document = database.insert_ocr_document(NewOcrDocument {
-        id: document_id,
-        capture_id: id.clone(),
-        text: recognized.text.clone(),
-        language: recognized.language.clone(),
-        engine: recognized.engine.clone(),
-        recognition_level: recognized.level.clone(),
-        confidence: recognized.confidence,
-        mode: recognized.mode.clone(),
-        blocks_json: serde_json::to_string(&recognized.lines).map_err(|error| error.to_string())?,
-        duration_ms: recognized.duration_ms,
-        created_at: Utc::now().to_rfc3339(),
-    })?;
-    let copied = !recognized.text.trim().is_empty() && copy_text(&recognized.text).is_ok();
-    let _ = store.append(
-        LogLevel::Info,
-        "ocr",
-        &format!(
-            "screenshot ocr completed silent={} capture={} lines={} duration_ms={} total_ms={} copied={}",
-            silent,
-            id,
-            recognized.lines.len(),
-            recognized.duration_ms,
-            started.elapsed().as_millis(),
-            copied
-        ),
-    );
-    if silent {
-        restore_windows(&hidden_windows);
-        let _ = app.emit("ocr-completed", &document.id);
-        return Ok(());
-    }
-
-    let payload = build_payload(
-        &document,
-        &path.display().to_string(),
-        width,
-        height,
-        copied,
-        false,
-    );
-    crate::windows::show_ocr_result(app, payload).map(|_| ())
-}
-
-fn restore_windows(windows: &[(tauri::WebviewWindow, bool)]) {
-    for (window, was_visible) in windows {
-        if *was_visible {
-            let _ = window.show();
-            if window.label() == "main" {
-                let _ = window.set_focus();
-            }
-        }
-    }
-}
-
 #[tauri::command]
 pub async fn ocr_recognize_capture(
     app: AppHandle,
@@ -566,8 +427,6 @@ pub async fn ocr_recognize_capture(
     database: State<'_, Database>,
     service: State<'_, OcrService>,
     capture_id: String,
-    image_path: Option<String>,
-    image_data_url: Option<String>,
     options: Option<OcrOptions>,
     force: Option<bool>,
     auto_translate: Option<bool>,
@@ -579,8 +438,6 @@ pub async fn ocr_recognize_capture(
         database.inner().clone(),
         service.inner().clone(),
         capture_id,
-        image_path,
-        image_data_url,
         options,
         force,
         auto_translate,
@@ -600,8 +457,6 @@ pub fn start_background_capture_ocr(app: AppHandle, capture_id: String, auto_tra
             database,
             service,
             capture_id.clone(),
-            None,
-            None,
             None,
             Some(true),
             Some(auto_translate),
@@ -629,36 +484,37 @@ async fn recognize_capture(
     database: Database,
     service: OcrService,
     capture_id: String,
-    image_path: Option<String>,
-    image_data_url: Option<String>,
     options: Option<OcrOptions>,
     force: Option<bool>,
     auto_translate: Option<bool>,
     silent: Option<bool>,
 ) -> Result<OcrResultPayload, String> {
-    let capture = database.get_capture_image(&capture_id)?;
-    if !force.unwrap_or(false) && image_path.is_none() && image_data_url.is_none() {
-        if let Some(document) = database.latest_ocr_document_for_capture(&capture_id)? {
+    let capture = database.rendered_image(&capture_id)?;
+    let options = options.unwrap_or_default();
+    let mode = options.mode.as_deref().unwrap_or("raw");
+    let options_key = serde_json::json!([
+        mode,
+        options.level.as_deref().unwrap_or("accurate"),
+        options.language_correction.unwrap_or(mode != "code"),
+        options.languages.as_ref().filter(|l| !l.is_empty())
+    ])
+    .to_string();
+    if !force.unwrap_or(false) {
+        if let Some(document) =
+            database.latest_ocr_document_for_capture(&capture_id, capture.version, &options_key)?
+        {
             let payload = build_payload(
                 &document,
                 &capture.path,
                 capture.width,
                 capture.height,
                 false,
-                false,
+                auto_translate.unwrap_or(false),
             );
             return present_ocr_result(&app, payload, silent.unwrap_or(false));
         }
     }
-
-    let input_path = if let Some(path) = image_path {
-        PathBuf::from(path)
-    } else if let Some(data_url) = image_data_url {
-        save_canvas_input(&app, &capture_id, &data_url)?
-    } else {
-        PathBuf::from(&capture.path)
-    };
-    let options = options.unwrap_or_default();
+    let input_path = PathBuf::from(&capture.path);
     let input_for_task = input_path.clone();
     let started = Instant::now();
     let result =
@@ -672,6 +528,8 @@ async fn recognize_capture(
         Utc::now().timestamp_millis() % 1000
     );
     let document = database.insert_ocr_document(NewOcrDocument {
+        version: capture.version,
+        options_key,
         id: document_id,
         capture_id: capture_id.clone(),
         text: result.text.clone(),
@@ -684,7 +542,7 @@ async fn recognize_capture(
         duration_ms: result.duration_ms,
         created_at: Utc::now().to_rfc3339(),
     })?;
-    let copied = copy_text(&result.text).is_ok();
+    let copied = !silent.unwrap_or(false) && copy_text(&result.text).is_ok();
     let _ = store.append(
         LogLevel::Info,
         "ocr",
@@ -739,8 +597,6 @@ pub fn start_background_capture_ocr_silent(app: AppHandle, capture_id: String) {
             service,
             capture_id,
             None,
-            None,
-            None,
             Some(true),
             Some(false),
             Some(true),
@@ -754,8 +610,16 @@ pub fn start_background_capture_ocr_silent(app: AppHandle, capture_id: String) {
 }
 
 #[tauri::command]
-pub fn ocr_get_session(state: State<'_, OcrResultSession>) -> Option<OcrResultPayload> {
-    state.0.lock().unwrap().clone()
+pub fn ocr_get_session(
+    state: State<'_, OcrResultSession>,
+    database: State<'_, Database>,
+) -> Option<OcrResultPayload> {
+    state
+        .0
+        .lock()
+        .unwrap()
+        .clone()
+        .filter(|item| database.get_ocr_document(&item.document_id).is_ok())
 }
 
 #[tauri::command]
@@ -810,30 +674,6 @@ fn build_payload(
 fn copy_text(text: &str) -> Result<(), String> {
     let mut clipboard = Clipboard::new().map_err(|error| error.to_string())?;
     clipboard.set_text(text).map_err(|error| error.to_string())
-}
-
-fn save_canvas_input(app: &AppHandle, capture_id: &str, data_url: &str) -> Result<PathBuf, String> {
-    let encoded = data_url
-        .split_once(',')
-        .map(|(_, data)| data)
-        .ok_or_else(|| "画布图片格式无效".to_string())?;
-    let bytes = STANDARD
-        .decode(encoded)
-        .map_err(|error| format!("无法解析画布图片：{error}"))?;
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("ocr")
-        .join("inputs");
-    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let path = directory.join(format!(
-        "{}-{}.png",
-        capture_id,
-        Utc::now().timestamp_millis()
-    ));
-    std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
-    Ok(path)
 }
 
 #[cfg(test)]
