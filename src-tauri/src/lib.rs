@@ -233,6 +233,7 @@ pub fn run() {
             commands::cleanup_storage_orphans,
             commands::open_data_folder,
             commands::copy_activity,
+            commands::copy_clipboard_selection,
             commands::get_clipboard_preview,
             commands::get_capture_image,
             commands::get_capture_annotations,

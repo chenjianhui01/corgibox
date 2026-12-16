@@ -339,6 +339,10 @@ export async function copyActivity(id: string): Promise<void> {
   await invoke("copy_activity", { id });
 }
 
+export async function copyClipboardSelection(text: string): Promise<void> {
+  await invoke("copy_clipboard_selection", { text });
+}
+
 export async function getClipboardPreview(
   id: string,
 ): Promise<ClipboardPreview> {

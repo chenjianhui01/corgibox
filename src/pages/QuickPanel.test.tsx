@@ -1,14 +1,24 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickPanel } from "./QuickPanel";
 
 const api = vi.hoisted(() => ({
   listActivities: vi.fn(),
   copyActivity: vi.fn(),
+  copyClipboardSelection: vi.fn(),
   getClipboardPreview: vi.fn(),
   close: vi.fn(),
 }));
 vi.mock("../lib/tauri", () => api);
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (path: string) => path,
+}));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ close: api.close }),
 }));
@@ -84,5 +94,219 @@ describe("剪贴板快速面板", () => {
     fireEvent.click(await screen.findByText("一号"));
     expect(await screen.findByRole("alert")).toHaveTextContent("无法复制");
     expect(api.close).not.toHaveBeenCalled();
+  });
+  it.each(["单击记录", "行内复制"])(
+    "%s 直接复制目标记录，仅触发一次",
+    async (action) => {
+      render(<QuickPanel />);
+      const second = await screen.findByText("二号");
+      fireEvent.click(
+        action === "单击记录" ? second : screen.getByLabelText("复制第 2 条"),
+      );
+      expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("2");
+      expect(api.getClipboardPreview).not.toHaveBeenCalled();
+      await waitFor(() => expect(api.close).toHaveBeenCalledOnce());
+    },
+  );
+
+  it("鼠标与上下键同步选择，底部复制当前项", async () => {
+    render(<QuickPanel />);
+    const second = await screen.findByText("二号");
+    const field = screen.getByLabelText("搜索剪贴板");
+    fireEvent.mouseMove(second);
+    expect(field).toHaveAttribute("aria-activedescendant", "clip-1");
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    expect(field).toHaveAttribute("aria-activedescendant", "clip-0");
+    fireEvent.mouseMove(second);
+    fireEvent.click(screen.getByRole("button", { name: /^复制 .*↵/ }));
+    expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("2");
+  });
+
+  it("行内预览按需读取完整文本，复制全部忽略局部选区", async () => {
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 2 条"));
+    expect(api.getClipboardPreview).toHaveBeenCalledExactlyOnceWith("2");
+    const text =
+      await screen.findByLabelText<HTMLTextAreaElement>("剪贴板文本");
+    expect(text).toHaveValue("二号完整内容");
+    expect(api.copyActivity).not.toHaveBeenCalled();
+    expect(api.close).not.toHaveBeenCalled();
+    text.setSelectionRange(1, 3);
+    fireEvent.select(text);
+    fireEvent.click(screen.getByText("复制全部"));
+    expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("2");
+    expect(api.copyClipboardSelection).not.toHaveBeenCalled();
+  });
+
+  it("统计完整文本的字符和行数，选区按换行和 emoji 正确截取，失败后可重试", async () => {
+    api.getClipboardPreview.mockResolvedValue({
+      contentType: "text",
+      text: "中🐶\r\n ABC\r尾",
+    });
+    api.copyClipboardSelection.mockRejectedValueOnce(new Error("剪贴板忙"));
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    const text =
+      await screen.findByLabelText<HTMLTextAreaElement>("剪贴板文本");
+    expect(screen.getByText("9 个字符 · 3 行")).toBeVisible();
+    const copy = screen.getByText("复制选中");
+    expect(copy).toBeDisabled();
+    text.setSelectionRange(1, 6);
+    fireEvent.select(text);
+    expect(copy).toBeEnabled();
+    fireEvent.click(copy);
+    expect(await screen.findByRole("alert")).toHaveTextContent("剪贴板忙");
+    expect(api.close).not.toHaveBeenCalled();
+    fireEvent.click(copy);
+    await waitFor(() => expect(api.close).toHaveBeenCalledOnce());
+    expect(api.copyClipboardSelection).toHaveBeenCalledWith("🐶\n A");
+    expect(api.copyActivity).not.toHaveBeenCalled();
+  });
+
+  it("按原文换行编号，保留空行和末尾换行，滚动时同步行号", async () => {
+    const long = "折行文字".repeat(75);
+    api.getClipboardPreview.mockResolvedValue({
+      contentType: "text",
+      text: long + "\r\n\r\n尾行\n",
+    });
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    const field =
+      await screen.findByLabelText<HTMLTextAreaElement>("剪贴板文本");
+    const numbers = field.previousElementSibling!;
+    expect(numbers).toHaveAttribute("aria-hidden", "true");
+    expect(Array.from(numbers.children, (row) => row.textContent)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+    ]);
+    expect(field.value).toBe(long + "\n\n尾行\n");
+    fireEvent.scroll(field, { target: { scrollTop: 125 } });
+    expect(numbers.scrollTop).toBe(125);
+    field.setSelectionRange(long.length - 2, field.value.length);
+    fireEvent.select(field);
+    fireEvent.click(screen.getByText("复制选中"));
+    expect(api.copyClipboardSelection).toHaveBeenCalledExactlyOnceWith(
+      "文字\n\n尾行\n",
+    );
+  });
+
+  it("切换记录时行号与滚动位置一起重置", async () => {
+    api.getClipboardPreview.mockResolvedValueOnce({
+      contentType: "text",
+      text: "行\n".repeat(100),
+    });
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    const field = await screen.findByLabelText("剪贴板文本");
+    fireEvent.scroll(field, { target: { scrollTop: 520 } });
+    expect(field.previousElementSibling?.lastChild).toHaveTextContent("101");
+    fireEvent.click(screen.getByLabelText("下一条"));
+    const next = await screen.findByDisplayValue("二号完整内容");
+    expect(next.previousElementSibling?.textContent).toBe("1");
+    expect(next.previousElementSibling?.scrollTop).toBe(0);
+    expect(next.scrollTop).toBe(0);
+  });
+
+  it("上下条切换后保留筛选、滚动位置与最新选中项，支持键盘继续操作", async () => {
+    api.getClipboardPreview.mockImplementation(async (id) => ({
+      text: "记录" + id,
+    }));
+    render(<QuickPanel />);
+    const search = screen.getByLabelText("搜索剪贴板");
+    fireEvent.click(screen.getByText("收藏"));
+    fireEvent.change(search, { target: { value: "号" } });
+    const first = await screen.findByLabelText("预览第 1 条");
+    const list = first.closest("section")!;
+    list.scrollTop = 75;
+    fireEvent.click(first);
+    await screen.findByDisplayValue("记录1");
+    expect(screen.getByLabelText("上一条")).toBeDisabled();
+    list.scrollTop = 0;
+    fireEvent.click(screen.getByLabelText("下一条"));
+    await screen.findByDisplayValue("记录2");
+    expect(screen.getByLabelText("下一条")).toBeDisabled();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    await screen.findByDisplayValue("记录1");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    await screen.findByDisplayValue("记录2");
+    fireEvent.click(screen.getByLabelText("上一条"));
+    await screen.findByDisplayValue("记录1");
+    fireEvent.click(screen.getByLabelText("下一条"));
+    fireEvent.click(screen.getByText("返回列表"));
+    expect(list.scrollTop).toBe(75);
+    expect(search).toHaveValue("号");
+    expect(search).toHaveFocus();
+    expect(screen.getByText("收藏")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("2");
+  });
+
+  it("图片可按窗口适配、滚轮缩放、原始尺寸查看、限制拖动边界及复位", async () => {
+    api.getClipboardPreview.mockResolvedValue({
+      contentType: "image",
+      imagePath: "test.png",
+    });
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 2 条"));
+    const img = await screen.findByAltText("剪贴板图片");
+    const area = img.parentElement!;
+    Object.defineProperties(img, {
+      naturalWidth: { value: 1200 },
+      naturalHeight: { value: 800 },
+    });
+    Object.defineProperties(area, {
+      clientWidth: { value: 600 },
+      clientHeight: { value: 400 },
+    });
+    fireEvent.load(img);
+    expect(screen.getByText("50%")).toBeVisible();
+    fireEvent.wheel(area, { deltaY: -100 });
+    expect(screen.getByText("67%")).toBeVisible();
+    fireEvent.click(screen.getByText("原始尺寸"));
+    expect(screen.getByText("100%")).toBeVisible();
+    area.setPointerCapture = vi.fn();
+    fireEvent(
+      area,
+      new MouseEvent("pointerdown", {
+        clientX: 100,
+        clientY: 100,
+        bubbles: true,
+      }),
+    );
+    fireEvent(
+      area,
+      new MouseEvent("pointermove", {
+        clientX: 450,
+        clientY: 30,
+        bubbles: true,
+      }),
+    );
+    fireEvent.pointerUp(area);
+    expect(img.style.transform).toContain("translate(300px, -70px)");
+    fireEvent.click(screen.getByText("适应窗口"));
+    expect(img.style.transform).toContain("translate(0px, 0px) scale(0.5)");
+    fireEvent.click(screen.getByText("复制图片"));
+    expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("2");
+  });
+
+  it("切换预览时忽略旧请求，空格返回后 Esc 关闭面板", async () => {
+    let resolve!: (preview: { text: string }) => void;
+    api.getClipboardPreview.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    fireEvent.click(screen.getByLabelText("下一条"));
+    await screen.findByDisplayValue("二号完整内容");
+    await act(async () => resolve({ text: "旧请求" }));
+    expect(screen.getByLabelText("剪贴板文本")).toHaveValue("二号完整内容");
+    fireEvent.keyDown(document.activeElement!, { key: " " });
+    expect(screen.getByLabelText("搜索剪贴板")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(api.close).toHaveBeenCalledOnce();
   });
 });

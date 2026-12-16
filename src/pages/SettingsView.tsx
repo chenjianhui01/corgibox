@@ -808,7 +808,10 @@ export function SettingsView({
                 <div className="clipboard-pause-setting">
                   <div>
                     <strong>剪贴板快速面板</strong>
-                    <span>按 ↑ ↓ 选择，空格预览，回车复制，Esc 关闭。</span>
+                    <span>
+                      悬停显示预览和复制按钮，单击记录直接复制。↑ ↓
+                      选择，空格预览，回车复制，Esc 返回或关闭。
+                    </span>
                   </div>
                   <button
                     title="修改快速面板快捷键"

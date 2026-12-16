@@ -2,20 +2,28 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Clipboard,
+  Copy,
+  Eye,
   FileText,
   Heart,
   Image as ImageIcon,
   Search,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   copyActivity,
-  getClipboardPreview,
+  copyClipboardSelection,
   listActivities,
 } from "../lib/tauri";
 import { useAppEvent } from "../lib/useAppEvent";
-import type { ActivityRecord, ClipboardPreview } from "../types";
+import type { ActivityRecord } from "../types";
+import { QuickPreview } from "./QuickPreview";
+
+const timestamp = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "short",
+  timeStyle: "medium",
+});
 
 const tabs = [
   ["all", "全部", Clipboard],
@@ -33,9 +41,10 @@ export function QuickPanel() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [previewing, setPreviewing] = useState(false);
-  const [preview, setPreview] = useState<ClipboardPreview | null>(null);
+  const list = useRef<HTMLElement>(null);
+  const scrollTop = useRef(0);
+  const previewRoot = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const selected = useRef<HTMLButtonElement>(null);
   const copying = useRef(false);
   const current = items[index];
 
@@ -64,6 +73,7 @@ export function QuickPanel() {
   useEffect(() => {
     let stale = false;
     setLoading(true);
+    scrollTop.current = 0;
     setError("");
     const timer = window.setTimeout(
       () => {
@@ -98,34 +108,49 @@ export function QuickPanel() {
     };
   }, [query, tab, refresh]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (previewing) previewRoot.current?.focus({ preventScroll: true });
+  }, [previewing, index]);
+
+  useLayoutEffect(() => {
     if (!previewing) {
-      input.current?.focus();
-      selected.current?.scrollIntoView?.({ block: "nearest" });
-      return;
+      input.current?.focus({ preventScroll: true });
+      if (list.current) list.current.scrollTop = scrollTop.current;
     }
-    if (!current) return;
-    let stale = false;
+  }, [previewing]);
+
+  const openPreview = (i: number) => {
+    if (!items[i] || loading) return;
+    scrollTop.current = list.current?.scrollTop ?? 0;
     setError("");
-    setPreview(null);
-    void getClipboardPreview(current.id)
-      .then((result) => {
-        if (!stale) setPreview(result);
-      })
-      .catch((e) => {
-        if (!stale) setError(String(e));
-      });
-    return () => {
-      stale = true;
-    };
-  }, [current, previewing, loading]);
+    setIndex(i);
+    setPreviewing(true);
+  };
+  const back = () => {
+    setError("");
+    setPreviewing(false);
+  };
+  const step = (delta: number) => {
+    if (loading) return;
+    const next = index + delta;
+    if (!items[next]) return;
+    setError("");
+    setIndex(next);
+    if (!previewing) {
+      input.current?.focus({ preventScroll: true });
+      document
+        .getElementById("clip-" + next)
+        ?.scrollIntoView?.({ block: "nearest" });
+    }
+  };
 
   const close = () => getCurrentWindow().close();
-  const copy = async (item?: ActivityRecord) => {
+  const copy = async (item?: ActivityRecord, selection?: string) => {
     if (!item || loading || copying.current) return;
     copying.current = true;
     try {
-      await copyActivity(item.id);
+      if (selection !== undefined) await copyClipboardSelection(selection);
+      else await copyActivity(item.id);
       await close();
     } catch (e) {
       copying.current = false;
@@ -136,6 +161,10 @@ export function QuickPanel() {
   return (
     <main
       className="quick-panel"
+      onMouseDown={(event) => {
+        if (event.target instanceof Element && event.target.closest("button"))
+          event.preventDefault();
+      }}
       onKeyDown={(event) => {
         const key = event.key;
         if (
@@ -144,126 +173,174 @@ export function QuickPanel() {
         )
           return;
         if (key === "Escape") {
-          if (previewing) setPreviewing(false);
+          if (previewing) back();
           else void close();
-        } else if (key === "Enter" && event.target === input.current) {
-          void copy(current);
-        } else if (key === " " && (previewing || !query)) {
-          if (current && !loading) setPreviewing(!previewing);
         } else if (event.metaKey && /^[1-9]$/.test(key)) {
           void copy(items[Number(key) - 1]);
+        } else if (
+          key === "Enter" &&
+          !(event.target instanceof HTMLButtonElement)
+        ) {
+          void copy(current);
+        } else if (
+          key === " " &&
+          (previewing || !query) &&
+          !(event.target instanceof HTMLButtonElement)
+        ) {
+          if (!event.repeat) previewing ? back() : openPreview(index);
         } else if (!previewing && (key === "ArrowDown" || key === "ArrowUp")) {
-          setIndex((i) =>
-            Math.max(
-              0,
-              Math.min(items.length - 1, i + (key === "ArrowDown" ? 1 : -1)),
-            ),
-          );
+          step(key === "ArrowDown" ? 1 : -1);
+        } else if (
+          previewing &&
+          (key === "ArrowLeft" || key === "ArrowRight") &&
+          !event.shiftKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          !(event.target instanceof HTMLTextAreaElement)
+        ) {
+          step(key === "ArrowRight" ? 1 : -1);
         } else return;
         event.preventDefault();
       }}
     >
-      <header>
-        <Search size={19} />
-        <input
-          ref={input}
-          autoFocus
-          aria-label="搜索剪贴板"
-          placeholder="搜索剪贴板内容或来源应用"
-          value={query}
-          readOnly={previewing}
-          onChange={(e) => setQuery(e.target.value)}
-          aria-controls="quick-list"
-          aria-activedescendant={current ? "clip-" + index : undefined}
-        />
-        <button aria-label="关闭快速面板" onClick={() => void close()}>
-          <X size={17} />
-        </button>
-      </header>
-      <nav aria-label="剪贴板分类">
-        {tabs.map(([key, label, Icon]) => (
-          <button
-            key={key}
-            aria-pressed={tab === key}
-            onClick={() => {
-              setPreviewing(false);
-              setTab(key);
-              input.current?.focus();
-            }}
-          >
-            <Icon size={14} />
-            {label}
+      <div className="quick-browser" hidden={previewing}>
+        <header>
+          <Search size={19} />
+          <input
+            ref={input}
+            autoFocus
+            aria-label="搜索剪贴板"
+            placeholder="搜索剪贴板内容或来源应用"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-controls="quick-list"
+            aria-activedescendant={current ? "clip-" + index : undefined}
+          />
+          <button aria-label="关闭快速面板" onClick={() => void close()}>
+            <X size={17} />
           </button>
-        ))}
-        {current && (
-          <button
-            className="quick-preview"
-            onClick={() => {
-              setPreviewing(!previewing);
-              input.current?.focus();
-            }}
-          >
-            {previewing ? "返回列表" : "预览"}
-          </button>
-        )}
-      </nav>
-      <section id="quick-list" aria-busy={loading}>
-        {error && <p role="alert">{error}</p>}
-        {previewing ? (
-          <div className="quick-detail">
-            {preview?.imagePath ? (
-              <img src={convertFileSrc(preview.imagePath)} alt="剪贴板图片" />
-            ) : (
-              (preview?.text ?? (!error && "正在读取…"))
-            )}
-          </div>
-        ) : loading ? (
-          <p>正在搜索…</p>
-        ) : items.length === 0 && !error ? (
-          <p>{query ? "未找到匹配记录" : "暂无剪贴板记录"}</p>
-        ) : (
-          items.map((item, i) => (
+        </header>
+        <nav aria-label="剪贴板分类">
+          {tabs.map(([key, label, Icon]) => (
             <button
-              key={item.id}
-              id={"clip-" + i}
-              ref={i === index ? selected : null}
-              aria-current={index === i}
-              onClick={() => void copy(item)}
+              key={key}
+              aria-pressed={tab === key}
+              onClick={() => {
+                setTab(key);
+                input.current?.focus();
+              }}
             >
-              <span className="quick-icon">
-                {item.previewPath ? (
-                  <img
-                    loading="lazy"
-                    src={convertFileSrc(item.previewPath)}
-                    alt=""
-                  />
-                ) : item.text ? (
-                  <FileText size={18} />
-                ) : (
-                  <ImageIcon size={18} />
-                )}
-              </span>
-              <span>
-                <strong>{item.text || item.title}</strong>
-                <small>
-                  {item.sourceAppName || "剪贴板"} ·{" "}
-                  {new Date(item.createdAt).toLocaleString("zh-CN")}
-                </small>
-              </span>
-              {item.favorite && <Heart size={13} fill="currentColor" />}
-              {i < 9 && <kbd>⌘{i + 1}</kbd>}
+              <Icon size={14} />
+              {label}
             </button>
-          ))
-        )}
-      </section>
-      <footer>
-        <span>↑ ↓ 选择</span>
-        <span>
-          {previewing ? "空格 返回" : query ? "点击预览" : "空格 预览"}
-        </span>
-        <span>Esc 关闭</span>
-        <strong>↵ 复制</strong>
-      </footer>
+          ))}
+          {current && !loading && (
+            <button
+              className="quick-preview"
+              onClick={() => openPreview(index)}
+            >
+              <Eye size={15} /> 预览
+            </button>
+          )}
+        </nav>
+        <section ref={list} id="quick-list" aria-busy={loading}>
+          {error && <p role="alert">{error}</p>}
+          {loading ? (
+            <p>正在搜索…</p>
+          ) : items.length === 0 && !error ? (
+            <p>{query ? "未找到匹配记录" : "暂无剪贴板记录"}</p>
+          ) : (
+            items.map((item, i) => (
+              <div
+                key={item.id}
+                className="quick-row"
+                onMouseMove={() => {
+                  if (index !== i) {
+                    input.current?.focus({ preventScroll: true });
+                    setIndex(i);
+                  }
+                }}
+                onFocus={() => setIndex(i)}
+              >
+                <button
+                  id={"clip-" + i}
+                  className="quick-record"
+                  aria-current={index === i}
+                  title="单击复制"
+                  onClick={() => void copy(item)}
+                >
+                  <span className="quick-icon">
+                    {item.previewPath ? (
+                      <img
+                        loading="lazy"
+                        src={convertFileSrc(item.previewPath)}
+                        alt=""
+                      />
+                    ) : item.text ? (
+                      <FileText size={18} />
+                    ) : (
+                      <ImageIcon size={18} />
+                    )}
+                  </span>
+                  <span>
+                    <strong>{item.text || item.title}</strong>
+                    <small>
+                      {item.sourceAppName || "剪贴板"} ·{" "}
+                      {timestamp.format(new Date(item.createdAt))}
+                    </small>
+                  </span>
+                  {item.favorite && <Heart size={13} fill="currentColor" />}
+                </button>
+                {i < 9 && <kbd>⌘{i + 1}</kbd>}
+                <div className="quick-row-actions">
+                  <button
+                    title="预览"
+                    aria-label={`预览第 ${i + 1} 条`}
+                    onClick={() => openPreview(i)}
+                  >
+                    <Eye size={16} />
+                  </button>
+                  <button
+                    title="复制"
+                    aria-label={`复制第 ${i + 1} 条`}
+                    onClick={() => void copy(item)}
+                  >
+                    <Copy size={15} />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+        <footer>
+          <span>↑ ↓ 选择</span>
+          <span>{query ? "点击预览" : "空格 预览"}</span>
+          <span>Esc 关闭</span>
+          <button
+            className="quick-copy"
+            disabled={!current || loading}
+            onClick={() => void copy(current)}
+          >
+            <Copy size={14} />
+            复制<kbd>↵</kbd>
+          </button>
+        </footer>
+      </div>
+      {previewing && current && (
+        <div className="quick-viewer" ref={previewRoot} tabIndex={-1}>
+          <QuickPreview
+            key={current.id}
+            item={current}
+            index={index}
+            total={items.length}
+            onStep={step}
+            onBack={back}
+            onClose={close}
+            onCopy={(selection) => copy(current, selection)}
+            error={error}
+          />
+        </div>
+      )}
     </main>
   );
 }

@@ -235,6 +235,22 @@ pub fn copy_activity(
 }
 
 #[tauri::command]
+pub fn copy_clipboard_selection(
+    monitor: State<'_, crate::clipboard::ClipboardMonitorState>,
+    text: String,
+) -> Result<(), String> {
+    if text.is_empty() {
+        return Err("请先选择要复制的文字".into());
+    }
+    let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text))
+        .map_err(|error| format!("复制所选文字失败：{error}"))?;
+    monitor.suppress_hash(hash);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_clipboard_preview(
     database: State<'_, Database>,
     id: String,
