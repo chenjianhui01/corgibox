@@ -168,6 +168,7 @@ pub fn run() {
                 store.clone(),
                 current_settings.clipboard_interval_ms,
                 current_settings.clipboard_paused,
+                current_settings.clipboard_excluded_apps.clone(),
             );
             app.manage(clipboard_state);
             app.manage(windows::EditorSession::default());

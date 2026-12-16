@@ -7,6 +7,39 @@ pub struct SourceApp {
     pub icon_path: Option<String>,
 }
 
+impl SourceApp {
+    pub fn excluded(&self, rules: &[String]) -> bool {
+        [self.name.as_deref(), self.bundle_id.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|value| {
+                rules
+                    .iter()
+                    .any(|rule| rule.to_lowercase() == value.trim().to_lowercase())
+            })
+    }
+}
+
+pub fn excluded_source(rules: &[String], origin: Option<&str>) -> bool {
+    if origin.is_some_and(|s| rules.iter().any(|r| r.eq_ignore_ascii_case(s.trim()))) {
+        return true;
+    }
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| {
+        let Some(app) = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication() else {
+            return false;
+        };
+        SourceApp {
+            name: app.localizedName().map(|s| s.to_string()),
+            bundle_id: app.bundleIdentifier().map(|s| s.to_string()),
+            icon_path: None,
+        }
+        .excluded(rules)
+    });
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 #[cfg(target_os = "macos")]
 pub fn current_source_app(icon_dir: &Path) -> SourceApp {
     use objc2_app_kit::NSWorkspace;

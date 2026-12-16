@@ -1,3 +1,4 @@
+import { useSearchHighlight } from "../components/SearchHighlight";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -47,6 +48,7 @@ export function QuickPanel() {
   const input = useRef<HTMLInputElement>(null);
   const copying = useRef(false);
   const current = items[index];
+  const highlight = useSearchHighlight(query);
 
   // macOS 的部分输入法会先发送 beforeinput，再发送键码为 229 的空格键事件。
   // 只在空搜索框拦截单独的空格，拼音选词和多词查询仍交给输入法。
@@ -168,6 +170,7 @@ export function QuickPanel() {
       onKeyDown={(event) => {
         const key = event.key;
         if (
+          event.target instanceof HTMLSelectElement ||
           event.nativeEvent.isComposing ||
           (event.keyCode === 229 && key !== " ")
         )
@@ -283,9 +286,13 @@ export function QuickPanel() {
                     )}
                   </span>
                   <span>
-                    <strong>{item.text || item.title}</strong>
+                    <strong>
+                      {highlight(
+                        item.matchPreview?.trim() || item.text || item.title,
+                      )}
+                    </strong>
                     <small>
-                      {item.sourceAppName || "剪贴板"} ·{" "}
+                      {highlight(item.sourceAppName || "剪贴板")} ·{" "}
                       {timestamp.format(new Date(item.createdAt))}
                     </small>
                   </span>

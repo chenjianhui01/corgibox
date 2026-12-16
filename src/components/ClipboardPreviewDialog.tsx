@@ -1,3 +1,4 @@
+import { LargeTextPreview, usePreviewText } from "./LargeTextPreview";
 import { Clipboard, Copy, Image as ImageIcon, X } from "lucide-react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
@@ -51,11 +52,13 @@ export function ClipboardPreviewDialog({
 
   const imageSource =
     preview?.imagePath && isTauri() ? convertFileSrc(preview.imagePath) : "";
-  const textLines =
-    preview?.contentType === "text" && preview.text
-      ? preview.text.split("\n")
-      : [];
-  const textLineCount = textLines.length;
+  const {
+    content,
+    lines: textLineCount,
+    characters,
+    large,
+  } = usePreviewText(preview?.text ?? "");
+  const textLines = large ? [] : content.split("\n");
   const handleCopy = async () => {
     setCopyStatus("copying");
     setCopyStatus((await onCopy()) ? "copied" : "error");
@@ -120,6 +123,8 @@ export function ClipboardPreviewDialog({
               <strong>无法预览</strong>
               <span>{error}</span>
             </div>
+          ) : preview?.contentType === "text" && large ? (
+            <LargeTextPreview content={content} lines={textLineCount} />
           ) : preview?.contentType === "text" ? (
             <div className="clipboard-preview-code">
               {textLines.map((line, index) => (
@@ -158,7 +163,7 @@ export function ClipboardPreviewDialog({
         <footer className="clipboard-preview-footer">
           <span>
             {preview?.contentType === "text" && preview.text
-              ? `${textLineCount.toLocaleString("zh-CN")} 行 · ${preview.text.length.toLocaleString("zh-CN")} 个字符`
+              ? `${textLineCount.toLocaleString("zh-CN")} 行 · ${characters.toLocaleString("zh-CN")} 个字符`
               : preview?.contentType === "image"
                 ? `${preview.width ?? 0} × ${preview.height ?? 0}`
                 : "剪贴板记录"}

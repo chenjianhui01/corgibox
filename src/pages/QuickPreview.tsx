@@ -1,4 +1,8 @@
 import {
+  LargeTextPreview,
+  usePreviewText,
+} from "../components/LargeTextPreview";
+import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
@@ -120,55 +124,60 @@ function TextPreview({
   text: string;
   onCopy: QuickPreviewProps["onCopy"];
 }) {
-  // 与 textarea 的换行规则一致，选区偏移始终基于实际展示的文字。
-  const content = useMemo(() => text.replace(/\r\n?/g, "\n"), [text]);
+  const { content, characters, lines, large } = usePreviewText(text);
   const [selection, setSelection] = useState("");
   const gutter = useRef<HTMLDivElement>(null);
-  const { stats, numbers, gutterWidth } = useMemo(() => {
-    let characters = 0;
-    for (const _ of content) characters++;
-    const lines = content ? content.split("\n") : [];
-    return {
-      stats:
-        characters.toLocaleString("zh-CN") +
-        " 个字符 · " +
-        lines.length.toLocaleString("zh-CN") +
-        " 行",
-      gutterWidth: Math.max(2, String(lines.length).length) * 8 + 22,
-      // 用与正文相同的排版计算每行高度，自动折行不增加行号。
-      numbers: lines.map((line, i) => (
-        <div key={i} data-line={line}>
-          <span>{i + 1}</span>
-        </div>
-      )),
-    };
-  }, [content]);
+  const stats =
+    characters.toLocaleString("zh-CN") +
+    " 个字符 · " +
+    lines.toLocaleString("zh-CN") +
+    " 行";
+  const gutterWidth = Math.max(2, String(lines).length) * 8 + 22;
+  const numbers = useMemo(
+    () =>
+      large
+        ? null
+        : content.split("\n").map((line, i) => (
+            <div key={i} data-line={line}>
+              <span>{i + 1}</span>
+            </div>
+          )),
+    [content, large],
+  );
   return (
     <>
-      <div
-        className="quick-text-view"
-        style={{ "--gutter": gutterWidth + "px" } as React.CSSProperties}
-      >
-        <div className="quick-line-numbers" aria-hidden="true" ref={gutter}>
-          {numbers}
-        </div>
-        <textarea
-          className="quick-text"
-          onScroll={({ currentTarget }) => {
-            if (gutter.current)
-              gutter.current.scrollTop = currentTarget.scrollTop;
-          }}
-          aria-label="剪贴板文本"
-          readOnly
-          value={content}
-          spellCheck={false}
-          onSelect={({ currentTarget: field }) =>
-            setSelection(
-              field.value.slice(field.selectionStart, field.selectionEnd),
-            )
-          }
+      {large ? (
+        <LargeTextPreview
+          content={content}
+          lines={lines}
+          onSelection={setSelection}
         />
-      </div>
+      ) : (
+        <div
+          className="quick-text-view"
+          style={{ "--gutter": gutterWidth + "px" } as React.CSSProperties}
+        >
+          <div className="quick-line-numbers" aria-hidden="true" ref={gutter}>
+            {numbers}
+          </div>
+          <textarea
+            className="quick-text"
+            onScroll={({ currentTarget }) => {
+              if (gutter.current)
+                gutter.current.scrollTop = currentTarget.scrollTop;
+            }}
+            aria-label="剪贴板文本"
+            readOnly
+            value={content}
+            spellCheck={false}
+            onSelect={({ currentTarget: field }) =>
+              setSelection(
+                field.value.slice(field.selectionStart, field.selectionEnd),
+              )
+            }
+          />
+        </div>
+      )}
       <footer>
         <span>{stats}</span>
         <button

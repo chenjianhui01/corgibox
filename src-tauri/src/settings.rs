@@ -163,6 +163,7 @@ pub struct AppSettings {
     pub tray_click: TrayClick,
     pub clipboard_interval_ms: u64,
     pub clipboard_paused: bool,
+    pub clipboard_excluded_apps: Vec<String>,
     pub history_auto_cleanup_days: u64,
     pub history_storage_warning_bytes: u64,
     pub history_preserve_favorites: bool,
@@ -185,6 +186,7 @@ impl Default for AppSettings {
             tray_click: TrayClick::Main,
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
             clipboard_paused: false,
+            clipboard_excluded_apps: Vec::new(),
             history_auto_cleanup_days: 0,
             history_storage_warning_bytes: 2 * 1024 * 1024 * 1024,
             history_preserve_favorites: true,
@@ -215,6 +217,15 @@ impl AppSettings {
             tray_click: self.tray_click,
             clipboard_interval_ms: self.clipboard_interval_ms,
             clipboard_paused: self.clipboard_paused,
+            clipboard_excluded_apps: {
+                let mut seen = std::collections::HashSet::new();
+                self.clipboard_excluded_apps
+                    .iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && seen.insert(s.to_lowercase()))
+                    .map(str::to_owned)
+                    .collect()
+            },
             history_auto_cleanup_days: self.history_auto_cleanup_days,
             history_storage_warning_bytes: self.history_storage_warning_bytes,
             history_preserve_favorites: self.history_preserve_favorites,
@@ -465,6 +476,9 @@ pub async fn update_app_settings(
     }
 
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
+    if normalized.clipboard_excluded_apps != previous.clipboard_excluded_apps {
+        clipboard.set_excluded_apps(normalized.clipboard_excluded_apps.clone());
+    }
     crate::menu::refresh(app.clone());
     if normalized.history_auto_cleanup_days != previous.history_auto_cleanup_days
         || normalized.history_preserve_favorites != previous.history_preserve_favorites
@@ -611,6 +625,27 @@ pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, Stri
 mod tests {
     use super::*;
 
+    #[test]
+    fn normalizes_and_persists_excluded_apps() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path().into());
+        let settings = AppSettings {
+            clipboard_excluded_apps: vec![
+                " Safari ".into(),
+                "safari".into(),
+                "".into(),
+                "com.example.Test".into(),
+            ],
+            ..Default::default()
+        };
+        store.commit(settings.normalize().unwrap()).unwrap();
+        assert_eq!(
+            SettingsStore::load(dir.path().into())
+                .snapshot()
+                .clipboard_excluded_apps,
+            ["Safari", "com.example.Test"]
+        );
+    }
     #[test]
     fn defaults_match_the_expected_shortcuts_and_interval() {
         let settings = AppSettings::default();

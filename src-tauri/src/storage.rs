@@ -88,6 +88,9 @@ pub struct ActivityRecord {
     pub path: Option<String>,
     pub preview_path: Option<String>,
     pub preview_data_url: Option<String>,
+    pub match_preview: Option<String>,
+    #[serde(default)]
+    pub preview_truncated: bool,
     pub source_app_name: Option<String>,
     pub source_app_bundle_id: Option<String>,
     pub source_app_icon_path: Option<String>,
@@ -385,13 +388,6 @@ impl Database {
                     ON activities(kind, pinned DESC, created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_ocr_documents_capture
                     ON ocr_documents(capture_id, created_at DESC);
-                CREATE VIRTUAL TABLE IF NOT EXISTS activities_fts USING fts5(
-                    title,
-                    search_text,
-                    content='activities',
-                    content_rowid='rowid',
-                    tokenize='unicode61'
-                );
                 CREATE TRIGGER IF NOT EXISTS activities_fts_insert
                 AFTER INSERT ON activities BEGIN
                     INSERT INTO activities_fts(rowid, title, search_text)
@@ -445,19 +441,23 @@ impl Database {
         let schema_version = connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .map_err(|error| error.to_string())?;
-        if schema_version < 1 {
-            connection
-                .execute(
-                    "INSERT INTO activities_fts(activities_fts) VALUES('rebuild')",
-                    [],
-                )
-                .map_err(|error| error.to_string())?;
-            connection
-                .execute_batch("PRAGMA user_version = 1;")
-                .map_err(|error| error.to_string())?;
+        // 只替换派生索引。重建和版本更新处于同一事务，失败时仍可使用原索引。
+        let tx = connection.transaction().map_err(|e| e.to_string())?;
+        if schema_version < 3 {
+            tx.execute_batch(
+                "
+                DROP TABLE IF EXISTS activities_fts;
+                CREATE VIRTUAL TABLE activities_fts USING fts5(
+                    title, search_text, content='activities', content_rowid='rowid',
+                    tokenize='trigram'
+                );
+                INSERT INTO activities_fts(activities_fts) VALUES('rebuild');
+                PRAGMA user_version=3;
+            ",
+            )
+            .map_err(|e| e.to_string())?;
         }
         if schema_version < 2 {
-            let tx = connection.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(
                 "
                 ALTER TABLE capture_details ADD COLUMN content_version INTEGER NOT NULL DEFAULT 0;
@@ -470,16 +470,15 @@ impl Database {
                     (annotations_json <> '[]' AND annotated_path IS NULL) THEN 0 ELSE 1 END,
                     preview_path=NULL
                     WHERE annotated_path IS NOT NULL OR annotations_json <> '[]';
-                PRAGMA user_version=2;
+
             ",
             )
             .map_err(|e| e.to_string())?;
             // 只重建截图索引，保留旧识别记录供迁移回滚。
             tx.execute(&format!("UPDATE activities SET search_text=COALESCE(({SEARCH_CONTENT}),title) WHERE kind='capture'"),[])
                 .map_err(|e|e.to_string())?;
-            tx.commit().map_err(|e| e.to_string())?;
         }
-        Ok(())
+        tx.commit().map_err(|e| e.to_string())
     }
 
     pub fn insert_capture(&self, capture: NewCapture) -> Result<ActivityRecord, String> {
@@ -560,9 +559,14 @@ impl Database {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn insert_clipboard_text(&self, item: NewClipboardText) -> Result<ActivityRecord, String> {
-        if let Some(existing) = self.find_clipboard_by_hash(&item.content_hash)? {
-            return self.get_activity(&existing);
+        self.get_activity(&self.record_clipboard_text(item)?)
+    }
+
+    pub fn record_clipboard_text(&self, item: NewClipboardText) -> Result<String, String> {
+        if let Some(existing) = self.refresh_clipboard_hash(&item.content_hash, &item.created_at)? {
+            return Ok(existing);
         }
 
         let search_text = format!(
@@ -609,17 +613,10 @@ impl Database {
             }
             transaction.commit().map_err(|error| error.to_string())?;
         }
-        self.get_activity(&item.id)
+        Ok(item.id)
     }
 
-    pub fn insert_clipboard_image(
-        &self,
-        item: NewClipboardImage,
-    ) -> Result<ActivityRecord, String> {
-        if let Some(existing) = self.find_clipboard_by_hash(&item.content_hash)? {
-            return self.get_activity(&existing);
-        }
-
+    fn insert_clipboard_image(&self, item: NewClipboardImage) -> Result<(), String> {
         let search_text = format!(
             "剪贴板图片 {}",
             item.source_app_name.as_deref().unwrap_or_default()
@@ -670,7 +667,7 @@ impl Database {
             }
             transaction.commit().map_err(|error| error.to_string())?;
         }
-        self.get_activity(&item.id)
+        Ok(())
     }
 
     pub fn list_activities(&self, query: ActivityQuery) -> Result<Vec<ActivityRecord>, String> {
@@ -681,27 +678,41 @@ impl Database {
                 SELECT
                     a.id, a.kind, a.title, a.created_at, a.favorite, a.pinned,
                     c.mode, COALESCE(c.width, b.width), COALESCE(c.height, b.height),
-                    substr(b.text_content, 1, 120),
+                    substr(b.text_content, 1, 121),
                     CASE
                         WHEN c.content_version <> c.rendered_version THEN NULL
                         WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
                         ELSE COALESCE(c.editor_base_path,c.path, b.path)
                     END,
                     COALESCE(c.preview_path, b.preview_path),
-                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
+                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path,
+                    CASE
+                        WHEN ?10 = '' THEN NULL
+                        -- 来源和标题也能命中。只从正文取片段，纯来源命中时返回 NULL。
+                        WHEN b.content_type = 'text' THEN
+                            substr(b.text_content, max(1, nullif(instr(lower(b.text_content),
+                                coalesce((
+                                    SELECT term.value FROM json_each(?11) AS term
+                                    WHERE instr(lower(a.title), term.value) = 0
+                                      AND instr(lower(coalesce(a.source_app_name, '')), term.value) = 0
+                                    LIMIT 1
+                                ), lower(?10))
+                            ), 0) - 14), 121)
+                        ELSE substr(a.search_text, max(1, instr(lower(a.search_text),lower(?10))-14), 120)
+                    END
                 FROM activities a
                 LEFT JOIN capture_details c ON c.activity_id = a.id
                 LEFT JOIN clipboard_details b ON b.activity_id = a.id
                 WHERE (?1 IS NULL OR a.kind = ?1)
                   AND (?2 = 0 OR a.favorite = 1)
-                  AND (
-                    ?3 = ''
-                    OR a.rowid IN (
-                        SELECT rowid
-                        FROM activities_fts
-                        WHERE activities_fts MATCH ?8
-                    )
-                  )
+                  AND (?8 IS NULL OR a.rowid IN (
+                      SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?8
+                  ))
+                  AND (?3 IS NULL OR NOT EXISTS (
+                      SELECT 1 FROM json_each(?3) AS term
+                      WHERE instr(lower(a.title), term.value) = 0
+                        AND instr(lower(a.search_text), term.value) = 0
+                  ))
                   AND (?5 IS NULL OR a.created_at >= ?5)
                   AND (?6 IS NULL OR a.created_at < ?6)
                   AND (?9 IS NULL OR b.content_type = ?9)
@@ -721,8 +732,15 @@ impl Database {
             start_at,
             end_at,
         } = query;
-        let keyword = query.unwrap_or_default();
-        let fts_query = build_fts_query(&keyword);
+        let input = query.as_deref().unwrap_or_default();
+        let terms = SearchTerms::new(input);
+        // 多词时先排除标题、来源能解释的词，再定位正文，只扫描一次大文本。
+        let mut words: Vec<_> = input
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect();
+        words.sort_by_key(|word| std::cmp::Reverse(word.len()));
+        let body_terms = (words.len() > 1).then(|| serde_json::json!(words).to_string());
         let limit = limit.unwrap_or(100).clamp(1, 500) as i64;
         let offset = offset.unwrap_or_default() as i64;
         let rows = statement
@@ -730,15 +748,28 @@ impl Database {
                 params![
                     kind,
                     favorite_only as i64,
-                    keyword,
+                    terms.short,
                     limit,
                     start_at,
                     end_at,
                     offset,
-                    fts_query,
-                    clipboard_type
+                    terms.indexed,
+                    clipboard_type,
+                    terms.focus,
+                    body_terms,
                 ],
-                activity_from_row,
+                |row| {
+                    let mut record = activity_from_row(row)?;
+                    record.match_preview = row.get(15)?;
+                    // 多取一个字符判断是否截断，避免对大文本执行 length 或读取全文。
+                    let head_cut = truncate_preview(&mut record.text);
+                    record.preview_truncated = if record.match_preview.is_some() {
+                        truncate_preview(&mut record.match_preview)
+                    } else {
+                        head_cut
+                    };
+                    Ok(record)
+                },
             )
             .map_err(|error| error.to_string())?;
 
@@ -763,8 +794,7 @@ impl Database {
             end_at,
             ..
         } = query;
-        let keyword = query.unwrap_or_default();
-        let fts_query = build_fts_query(&keyword);
+        let terms = SearchTerms::new(query.as_deref().unwrap_or_default());
         connection
             .query_row(
                 "
@@ -772,14 +802,14 @@ impl Database {
                 FROM activities a
                 WHERE (?1 IS NULL OR a.kind = ?1)
                   AND (?2 = 0 OR a.favorite = 1)
-                  AND (
-                    ?3 = ''
-                    OR a.rowid IN (
-                        SELECT rowid
-                        FROM activities_fts
-                        WHERE activities_fts MATCH ?6
-                    )
-                  )
+                  AND (?6 IS NULL OR a.rowid IN (
+                      SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?6
+                  ))
+                  AND (?3 IS NULL OR NOT EXISTS (
+                      SELECT 1 FROM json_each(?3) AS term
+                      WHERE instr(lower(a.title), term.value) = 0
+                        AND instr(lower(a.search_text), term.value) = 0
+                  ))
                   AND (?4 IS NULL OR a.created_at >= ?4)
                   AND (?5 IS NULL OR a.created_at < ?5)
                   AND (?7 IS NULL OR EXISTS (SELECT 1 FROM clipboard_details b
@@ -788,10 +818,10 @@ impl Database {
                 params![
                     kind,
                     favorite_only as i64,
-                    keyword,
+                    terms.short,
                     start_at,
                     end_at,
-                    fts_query,
+                    terms.indexed,
                     clipboard_type
                 ],
                 |row| row.get::<_, i64>(0),
@@ -1219,8 +1249,18 @@ impl Database {
         let directory = self.assets_dir.join("clipboard");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let path = directory.join(format!("{id}.png"));
-        image.save(&path).map_err(|error| error.to_string())?;
-        let preview_path = self.save_preview_image(id, image)?;
+        let preview_path = image
+            .save(&path)
+            .map_err(|error| error.to_string())
+            .and_then(|_| self.save_preview_image(id, image))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(
+                    self.assets_dir
+                        .join("previews")
+                        .join(format!("{}.png", safe_file_stem(id))),
+                );
+            })?;
         Ok(SavedClipboardImage {
             path: path.display().to_string(),
             preview_path,
@@ -1870,34 +1910,64 @@ impl Database {
         Ok(referenced)
     }
 
-    pub fn copy_content_to_clipboard(&self, id: &str) -> Result<Option<String>, String> {
-        let activity = self.get_activity(id)?;
-        if let Some(text) = activity.text {
-            let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
-            let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
-            clipboard
-                .set_text(text)
-                .map_err(|error| error.to_string())?;
-            Ok(Some(hash))
-        } else if let Some(path) = activity.path {
-            let image = image::open(path).map_err(|error| error.to_string())?;
-            crate::capture::write_clipboard_pixels(image.into_rgba8()).map(Some)
-        } else {
-            Err("该记录没有可复制内容".to_string())
-        }
+    pub fn touch_clipboard(&self, id: &str) -> Result<(), String> {
+        self.connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE activities SET created_at=?1 WHERE id=?2 AND kind='clipboard'",
+                params![Utc::now().to_rfc3339(), id],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
-    fn find_clipboard_by_hash(&self, hash: &str) -> Result<Option<String>, String> {
-        let connection = self.connection.lock().unwrap();
-        connection
+    fn refresh_clipboard_hash(&self, hash: &str, now: &str) -> Result<Option<String>, String> {
+        // 仅更新排序时间，不改收藏、置顶、内容及来源，也不触发全文索引重建。
+        self.connection
+            .lock()
+            .unwrap()
             .query_row(
-                "SELECT b.activity_id FROM clipboard_details b
-                 JOIN activities a ON a.id = b.activity_id WHERE b.content_hash = ?1",
-                params![hash],
+                "UPDATE activities SET created_at=?2 WHERE kind='clipboard'
+                 AND id=(SELECT activity_id FROM clipboard_details WHERE content_hash=?1)
+                 RETURNING id",
+                params![hash, now],
                 |row| row.get(0),
             )
             .optional()
             .map_err(|error| error.to_string())
+    }
+
+    pub fn record_clipboard_image(
+        &self,
+        id: String,
+        image: image::RgbaImage,
+        hash: String,
+        now: String,
+        source: crate::source_app::SourceApp,
+    ) -> Result<String, String> {
+        if let Some(existing) = self.refresh_clipboard_hash(&hash, &now)? {
+            return Ok(existing);
+        }
+        let (width, height) = image.dimensions();
+        let saved = self.save_clipboard_image(&id, &image::DynamicImage::ImageRgba8(image))?;
+        let result = self.insert_clipboard_image(NewClipboardImage {
+            id: id.clone(),
+            path: saved.path.clone(),
+            preview_path: Some(saved.preview_path.clone()),
+            width,
+            height,
+            content_hash: hash,
+            created_at: now,
+            source_app_name: source.name,
+            source_app_bundle_id: source.bundle_id,
+            source_app_icon_path: source.icon_path,
+        });
+        if result.is_err() {
+            let _ = fs::remove_file(saved.path);
+            let _ = fs::remove_file(saved.preview_path);
+        }
+        result.map(|_| id)
     }
 }
 
@@ -1920,13 +1990,34 @@ fn refresh_search(connection: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn build_fts_query(input: &str) -> String {
-    input
-        .split_whitespace()
-        .filter(|term| !term.is_empty())
-        .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
-        .collect::<Vec<_>>()
-        .join(" AND ")
+struct SearchTerms<'a> {
+    indexed: Option<String>,
+    short: Option<String>,
+    focus: &'a str,
+}
+
+impl<'a> SearchTerms<'a> {
+    fn new(input: &'a str) -> Self {
+        let mut indexed = Vec::new();
+        let mut short = Vec::new();
+        let mut focus = "";
+        for word in input.split_whitespace() {
+            if word.len() > focus.len() {
+                focus = word;
+            }
+            if word.chars().nth(2).is_some() {
+                // FTS 只接收带引号的字面量，避免标点被解释成查询语法。
+                indexed.push(format!("\"{}\"", word.replace('"', "\"\"")));
+            } else {
+                short.push(word.to_ascii_lowercase());
+            }
+        }
+        Self {
+            indexed: (!indexed.is_empty()).then(|| indexed.join(" AND ")),
+            short: (!short.is_empty()).then(|| serde_json::json!(short).to_string()),
+            focus,
+        }
+    }
 }
 
 fn validate_annotations(annotations: &serde_json::Value) -> Result<String, String> {
@@ -2046,6 +2137,16 @@ fn remove_directory_contents(directory: &Path, before: SystemTime) -> usize {
     removed
 }
 
+fn truncate_preview(text: &mut Option<String>) -> bool {
+    if let Some(value) = text {
+        if let Some((offset, _)) = value.char_indices().nth(120) {
+            value.truncate(offset);
+            return true;
+        }
+    }
+    false
+}
+
 fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
     Ok(ActivityRecord {
         id: row.get(0)?,
@@ -2061,6 +2162,8 @@ fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
         path: row.get(10)?,
         preview_path: row.get(11)?,
         preview_data_url: None,
+        match_preview: None,
+        preview_truncated: false,
         source_app_name: row.get(12)?,
         source_app_bundle_id: row.get(13)?,
         source_app_icon_path: row.get(14)?,
@@ -2155,6 +2258,118 @@ mod tests {
         .unwrap();
     }
 
+    fn search_fixture(id: &str, text: &str, time: &str) -> NewClipboardText {
+        NewClipboardText {
+            id: id.into(),
+            text: text.into(),
+            content_hash: id.into(),
+            created_at: time.into(),
+            source_app_name: Some("Safari".into()),
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        }
+    }
+    #[test]
+    fn trigram_upgrade_preserves_history_and_matches_middle_short_and_literal_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        let content = format!(
+            "{}请查看今天的会议纪要 project_RELEASE_2026.log 50% \"a\" 🧩",
+            "文".repeat(200)
+        );
+        db.insert_clipboard_text(search_fixture("one", &content, "2026-12-12T00:00:00Z"))
+            .unwrap();
+        db.connection.lock().unwrap().execute_batch("DROP TABLE activities_fts;
+        CREATE VIRTUAL TABLE activities_fts USING fts5(title,search_text,content='activities',content_rowid='rowid',tokenize='unicode61');
+        INSERT INTO activities_fts(activities_fts) VALUES('rebuild'); PRAGMA user_version=2;").unwrap();
+        drop(db);
+        let db = Database::open(dir.path().into()).unwrap();
+        for q in [
+            "会议纪要",
+            "今天",
+            "纪",
+            "纪 Lease",
+            "eas",
+            "_202",
+            "50%",
+            "%",
+            "🧩",
+            "\"a\"",
+            "sAf 会议",
+            "今天 _",
+            "  ",
+        ] {
+            let page = db
+                .activity_page(ActivityQuery {
+                    query: Some(q.into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(page.total, 1, "query={q}");
+            assert_eq!(page.items.len(), 1);
+            if q == "会议纪要" {
+                assert!(page.items[0].match_preview.as_deref().unwrap().contains(q))
+            }
+        }
+        for q in ["今天 缺失", "%_", "明天", "未来的会议", "项目 OR", "_2025"] {
+            assert_eq!(
+                db.activity_page(ActivityQuery {
+                    query: Some(q.into()),
+                    ..Default::default()
+                })
+                .unwrap()
+                .total,
+                0,
+                "{q}"
+            );
+        }
+        assert_eq!(db.get_clipboard_preview("one").unwrap().text, Some(content));
+        db.delete_activity("one").unwrap();
+        assert!(db
+            .list_activities(ActivityQuery {
+                query: Some("会议纪要".into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn repeated_clipboard_image_is_touched_without_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().into()).unwrap();
+        let save = |id: &str, t: &str| {
+            db.record_clipboard_image(
+                id.into(),
+                image::RgbaImage::new(12, 18),
+                "same-image".into(),
+                t.into(),
+                Default::default(),
+            )
+            .unwrap()
+        };
+        save("a", "2026-12-10T00:00:00Z");
+        db.toggle_favorite("a").unwrap();
+        db.insert_clipboard_text(search_fixture("b", "second", "2026-12-11T00:00:00Z"))
+            .unwrap();
+        assert_eq!(db.list_activities(Default::default()).unwrap()[0].id, "b");
+        assert_eq!(save("c", "2026-12-12T00:00:00Z"), "a");
+        let list = db.list_activities(Default::default()).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, "a");
+        assert!(list[0].favorite);
+        for folder in ["clipboard", "previews"] {
+            let files = db.assets_dir.join(folder);
+            assert!(files.join("a.png").is_file());
+            assert_eq!(fs::read_dir(files).unwrap().count(), 1);
+        }
+        db.toggle_pinned("a").unwrap();
+        db.insert_clipboard_text(search_fixture("b", "second", "2026-12-13T00:00:00Z"))
+            .unwrap();
+        let list = db.list_activities(Default::default()).unwrap();
+        assert_eq!(list[0].id, "a");
+        assert_eq!(list[1].created_at, "2026-12-13T00:00:00Z");
+    }
     #[test]
     fn long_parts_are_numbered_and_inserted_atomically() {
         let dir = tempfile::tempdir().unwrap();
@@ -2794,11 +3009,48 @@ mod tests {
             .unwrap();
         assert_eq!(page.total, 1);
         assert_eq!(page.items[0].text, Some("中文🧩 ".repeat(30)));
+        assert!(page.items[0]
+            .match_preview
+            .as_deref()
+            .unwrap()
+            .ends_with("tailkeyword"));
+        assert!(!page.items[0].preview_truncated);
         assert_eq!(
             db.get_clipboard_preview("large").unwrap().text.as_ref(),
             Some(&text)
         );
         assert_eq!(db.get_activity("large").unwrap().text, Some(text));
+    }
+
+    #[test]
+    fn clipboard_snippets_separate_metadata_and_bound_unicode_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().into()).unwrap();
+        let content = format!("{}目标{}", "🧩".repeat(200), "文".repeat(150));
+        db.insert_clipboard_text(search_fixture("id", &content, "2026-12-12T00:00:00Z"))
+            .unwrap();
+        let lookup = |q: &str| {
+            db.list_activities(ActivityQuery {
+                query: Some(q.into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .remove(0)
+        };
+        for query in ["", "safari", "剪贴板文本"] {
+            let item = lookup(query);
+            assert_eq!(item.text.unwrap(), "🧩".repeat(120));
+            assert!(item.preview_truncated);
+            assert!(item.match_preview.is_none());
+        }
+        let mixed = lookup("Safari 目标");
+        assert!(mixed.preview_truncated);
+        assert_eq!(
+            mixed.match_preview.unwrap(),
+            format!("{}目标{}", "🧩".repeat(14), "文".repeat(104))
+        );
+        let mut exact = Some("文".repeat(120));
+        assert!(!truncate_preview(&mut exact));
     }
 
     #[test]

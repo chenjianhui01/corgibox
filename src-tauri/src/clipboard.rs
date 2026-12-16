@@ -1,5 +1,5 @@
 use crate::logging::{LogLevel, LogStore};
-use crate::storage::{Database, NewClipboardImage, NewClipboardText};
+use crate::storage::{Database, NewClipboardText};
 use arboard::Clipboard;
 use chrono::Utc;
 use regex::Regex;
@@ -14,6 +14,7 @@ struct MonitorGate {
     paused: bool,
     generation: u64,
     baseline: Option<i64>,
+    excluded_apps: Vec<String>,
 }
 
 impl MonitorGate {
@@ -40,11 +41,18 @@ impl ClipboardMonitorState {
             .transition(paused, clipboard_change_count());
     }
 
+    pub fn set_excluded_apps(&self, apps: Vec<String>) {
+        let mut state = self.gate.lock().unwrap();
+        state.excluded_apps = apps;
+        let paused = state.paused;
+        state.transition(paused, clipboard_change_count());
+    }
+
     pub fn set_interval_ms(&self, interval_ms: u64) {
         self.interval_ms.store(interval_ms, Ordering::Relaxed);
     }
 
-    // 长图已有 PNG，直接发布压缩数据。按本次系统剪贴板代数跳过监控回读。
+    // 已有 PNG 直接发布压缩数据，按系统剪贴板的本次变更跳过回读。
     #[cfg(target_os = "macos")]
     pub fn copy_png(&self, bytes: Vec<u8>) -> bool {
         objc2::rc::autoreleasepool(|_| {
@@ -76,21 +84,21 @@ pub fn start_monitor(
     log: LogStore,
     interval_ms: u64,
     paused: bool,
+    excluded_apps: Vec<String>,
 ) -> ClipboardMonitorState {
     let interval_ms = Arc::new(AtomicU64::new(interval_ms));
     let state = ClipboardMonitorState {
         gate: Arc::new(Mutex::new(MonitorGate {
             paused,
+            baseline: clipboard_change_count(),
+            excluded_apps,
             ..Default::default()
         })),
         interval_ms: interval_ms.clone(),
         suppressed_hash: Arc::new(Mutex::new(None)),
         own_png_change: Arc::new(Mutex::new(None)),
     };
-    let gate = state.gate.clone();
-    let interval = state.interval_ms.clone();
-    let suppressed_hash = state.suppressed_hash.clone();
-    let own_png_change = state.own_png_change.clone();
+    let monitor = state.clone();
     let source_icons_dir = app
         .path()
         .app_data_dir()
@@ -100,12 +108,6 @@ pub fn start_monitor(
     thread::Builder::new()
         .name("corgibox-clipboard".to_string())
         .spawn(move || {
-            let detect_source = || {
-                source_icons_dir
-                    .as_deref()
-                    .map(crate::source_app::current_source_app)
-                    .unwrap_or_default()
-            };
             let mut clipboard = match Clipboard::new() {
                 Ok(clipboard) => clipboard,
                 Err(error) => {
@@ -117,163 +119,180 @@ pub fn start_monitor(
                     return;
                 }
             };
-            let mut last_hash = String::new();
             let mut last_change_count: Option<i64> = None;
-
             loop {
                 let (paused, generation) = {
-                    let mut state = gate.lock().unwrap();
+                    let mut state = monitor.gate.lock().unwrap();
                     if let Some(baseline) = state.baseline.take() {
                         last_change_count = Some(baseline);
-                        last_hash.clear();
                     }
                     (state.paused, state.generation)
                 };
-                if paused {
-                    sleep_for_interval(&interval);
-                    continue;
-                }
-
-                if let Some(change_count) = clipboard_change_count() {
-                    if last_change_count == Some(change_count) {
-                        sleep_for_interval(&interval);
-                        continue;
-                    }
-                    last_change_count = Some(change_count);
-                    if own_png_change.lock().unwrap().take() == Some(change_count) {
-                        last_hash.clear();
-                        sleep_for_interval(&interval);
-                        continue;
-                    }
-                }
-
-                if let Ok(text) = clipboard.get_text() {
-                    if gate.lock().unwrap().generation != generation {
-                        continue;
-                    }
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
-                        if hash != last_hash {
-                            if consume_suppressed(&suppressed_hash, &hash) {
-                                last_hash = hash;
-                                sleep_for_interval(&interval);
-                                continue;
-                            }
-                            last_hash = hash.clone();
-                            if should_ignore_text(&text) {
-                                let _ = log.append(
-                                    LogLevel::Info,
-                                    "clipboard",
-                                    "clipboard text ignored by sensitive-content filter",
-                                );
-                            } else {
-                                let now = Utc::now();
-                                let source_app = detect_source();
-                                let item = database.insert_clipboard_text(NewClipboardText {
-                                    id: format!(
-                                        "clip-{}-{}",
-                                        now.format("%Y%m%d-%H%M%S"),
-                                        now.timestamp_millis() % 1000
-                                    ),
-                                    text,
-                                    content_hash: hash,
-                                    created_at: now.to_rfc3339(),
-                                    source_app_name: source_app.name,
-                                    source_app_bundle_id: source_app.bundle_id,
-                                    source_app_icon_path: source_app.icon_path,
-                                });
-                                match item {
-                                    Ok(activity) => {
-                                        let _ = app.emit("clipboard-updated", activity.id);
-                                    }
-                                    Err(error) => {
-                                        let _ = log.append(
-                                            LogLevel::Error,
-                                            "clipboard",
-                                            &format!("persist clipboard text failed: {error}"),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        sleep_for_interval(&interval);
-                        continue;
-                    }
-                }
-
-                if let Ok(image) = clipboard.get_image() {
-                    if gate.lock().unwrap().generation != generation {
-                        continue;
-                    }
-                    let hash = blake3::hash(&image.bytes).to_hex().to_string();
-                    if hash != last_hash {
-                        if consume_suppressed(&suppressed_hash, &hash) {
-                            last_hash = hash;
-                            sleep_for_interval(&interval);
-                            continue;
-                        }
-                        last_hash = hash.clone();
-                        let now = Utc::now();
-                        let source_app = detect_source();
-                        let id = format!(
-                            "clip-{}-{}",
-                            now.format("%Y%m%d-%H%M%S"),
-                            now.timestamp_millis() % 1000
+                if !paused {
+                    let change = clipboard_change_count();
+                    if change.is_none() || change != last_change_count {
+                        last_change_count = change;
+                        let result = monitor.record_change(
+                            &database,
+                            &mut clipboard,
+                            source_icons_dir.as_deref(),
+                            generation,
+                            change,
                         );
-                        let Some(buffer) = image::RgbaImage::from_raw(
-                            image.width as u32,
-                            image.height as u32,
-                            image.bytes.into_owned(),
-                        ) else {
-                            sleep_for_interval(&interval);
-                            continue;
-                        };
-                        let dynamic = image::DynamicImage::ImageRgba8(buffer);
-                        match database.save_clipboard_image(&id, &dynamic) {
-                            Ok(saved) => {
-                                let item = database.insert_clipboard_image(NewClipboardImage {
-                                    id,
-                                    path: saved.path,
-                                    preview_path: Some(saved.preview_path),
-                                    width: image.width as u32,
-                                    height: image.height as u32,
-                                    content_hash: hash,
-                                    created_at: now.to_rfc3339(),
-                                    source_app_name: source_app.name,
-                                    source_app_bundle_id: source_app.bundle_id,
-                                    source_app_icon_path: source_app.icon_path,
-                                });
-                                match item {
-                                    Ok(activity) => {
-                                        let _ = app.emit("clipboard-updated", activity.id);
-                                    }
-                                    Err(error) => {
-                                        let _ = log.append(
-                                            LogLevel::Error,
-                                            "clipboard",
-                                            &format!("persist clipboard image failed: {error}"),
-                                        );
-                                    }
-                                }
+                        match result {
+                            Ok(Some(id)) => {
+                                let _ = app.emit("clipboard-updated", id);
                             }
-                            Err(error) => {
+                            Ok(None) => {}
+                            Err(e) => {
                                 let _ = log.append(
                                     LogLevel::Error,
                                     "clipboard",
-                                    &format!("save clipboard image failed: {error}"),
+                                    &format!("persist clipboard failed: {e}"),
                                 );
                             }
                         }
                     }
                 }
-
-                sleep_for_interval(&interval);
+                sleep_for_interval(&monitor.interval_ms);
             }
         })
         .ok();
 
     state
+}
+
+impl ClipboardMonitorState {
+    fn record_change(
+        &self,
+        database: &Database,
+        clipboard: &mut Clipboard,
+        source_icons_dir: Option<&std::path::Path>,
+        generation: u64,
+        change: Option<i64>,
+    ) -> Result<Option<String>, String> {
+        if change.is_some() && self.own_png_change.lock().unwrap().take() == change {
+            return Ok(None);
+        }
+        let detect_source = || {
+            source_icons_dir
+                .map(crate::source_app::current_source_app)
+                .unwrap_or_default()
+        };
+        // 先检查系统类型和来源，再读取内容或缓存图标。
+        let Some(origin) = pasteboard_origin() else {
+            return Ok(None);
+        };
+        let excluded = self.gate.lock().unwrap().excluded_apps.clone();
+        if !excluded.is_empty() && crate::source_app::excluded_source(&excluded, origin.as_deref())
+        {
+            return Ok(None);
+        }
+        let still_current = || {
+            self.gate.lock().unwrap().generation == generation && clipboard_change_count() == change
+        };
+        if !still_current() {
+            return Ok(None);
+        }
+        let now = Utc::now();
+        let id = format!(
+            "clip-{}-{}",
+            now.format("%Y%m%d-%H%M%S"),
+            now.timestamp_millis() % 1000
+        );
+        if let Ok(text) = clipboard.get_text() {
+            if !text.trim().is_empty() {
+                if !still_current() || should_ignore_text(&text) {
+                    return Ok(None);
+                }
+                let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+                if consume_suppressed(&self.suppressed_hash, &hash) {
+                    return Ok(None);
+                }
+                let source = detect_source();
+                if !still_current() || source.excluded(&excluded) {
+                    return Ok(None);
+                }
+                let item = database.record_clipboard_text(NewClipboardText {
+                    id,
+                    text,
+                    content_hash: hash,
+                    created_at: now.to_rfc3339(),
+                    source_app_name: source.name,
+                    source_app_bundle_id: source.bundle_id,
+                    source_app_icon_path: source.icon_path,
+                })?;
+                return Ok(Some(item));
+            }
+        }
+        let Ok(image) = clipboard.get_image() else {
+            return Ok(None);
+        };
+        if !still_current() {
+            return Ok(None);
+        }
+        let hash = blake3::hash(&image.bytes).to_hex().to_string();
+        if consume_suppressed(&self.suppressed_hash, &hash) {
+            return Ok(None);
+        }
+        let source = detect_source();
+        if !still_current() || source.excluded(&excluded) {
+            return Ok(None);
+        }
+        let Some(buffer) = image::RgbaImage::from_raw(
+            image.width as u32,
+            image.height as u32,
+            image.bytes.into_owned(),
+        ) else {
+            return Ok(None);
+        };
+        database
+            .record_clipboard_image(id, buffer, hash, now.to_rfc3339(), source)
+            .map(Some)
+    }
+}
+
+fn hidden_type(name: &str) -> bool {
+    matches!(
+        name,
+        "org.nspasteboard.ConcealedType"
+            | "org.nspasteboard.TransientType"
+            | "org.nspasteboard.AutoGeneratedType"
+            | "com.agilebits.onepassword"
+            | "de.petermaurer.TransientPasteboardType"
+            | "com.typeit4me.clipping"
+            | "Pasteboard generator type"
+    )
+}
+
+// None 表示不允许读取；Some(None) 表示剪贴板未声明来源。
+#[cfg(target_os = "macos")]
+fn pasteboard_origin() -> Option<Option<String>> {
+    objc2::rc::autoreleasepool(|_| {
+        let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+        let types = board.types()?;
+        if types.iter().any(|t| hidden_type(&t.to_string()))
+            || board.pasteboardItems().is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.types().iter().any(|t| hidden_type(&t.to_string())))
+            })
+        {
+            return None;
+        }
+        Some(
+            board
+                .stringForType(&objc2_foundation::NSString::from_str(
+                    "org.nspasteboard.source",
+                ))
+                .map(|s| s.to_string()),
+        )
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pasteboard_origin() -> Option<Option<String>> {
+    Some(None)
 }
 
 fn sleep_for_interval(interval_ms: &AtomicU64) {
@@ -328,6 +347,29 @@ mod tests {
     use super::*;
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn privacy_filters_apply_to_markers_and_exact_sources() {
+        for marker in [
+            "org.nspasteboard.ConcealedType",
+            "org.nspasteboard.AutoGeneratedType",
+            "org.nspasteboard.TransientType",
+        ] {
+            assert!(hidden_type(marker));
+        }
+        assert!(!hidden_type("public.utf8-plain-text"));
+        let app = crate::source_app::SourceApp {
+            name: Some("私密应用".into()),
+            bundle_id: Some("com.Example.App".into()),
+            icon_path: None,
+        };
+        assert!(app.excluded(&["私密应用".into()]));
+        assert!(app.excluded(&["com.example.app".into()]));
+        assert!(!app.excluded(&["Example".into()]));
+        assert!(crate::source_app::excluded_source(
+            &["org.test".into()],
+            Some("org.Test")
+        ));
+    }
     #[test]
     fn png_round_trip_uses_an_isolated_pasteboard() {
         use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};

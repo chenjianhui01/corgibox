@@ -1353,22 +1353,34 @@ select:focus-visible {
   flex-wrap: wrap;
 }
 
+.log-filters .search-field,
+.log-filters select {
+  height: 36px;
+}
+
+.log-filters .search-field {
+  min-width: 180px;
+  border-radius: 7px;
+}
+
+.log-filters .search-field:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .log-filters label:not(.search-field) {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .log-filters select {
-  min-height: 30px;
-  padding: 5px 26px 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--background);
+  display: block;
+  min-width: 100px;
   color: var(--text);
-  font-size: 12px;
 }
 
 .inline-status {

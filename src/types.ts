@@ -28,6 +28,8 @@ export interface CaptureRecord {
 }
 
 export interface ActivityRecord {
+  matchPreview?: string | null;
+  previewTruncated?: boolean;
   id: string;
   kind: "capture" | "clipboard";
   title: string;
@@ -250,6 +252,7 @@ export interface AppSettings {
   clipboardIntervalMs: ClipboardIntervalMs;
   trayClick: "main" | "capture" | "quickPanel";
   clipboardPaused: boolean;
+  clipboardExcludedApps?: string[];
   historyAutoCleanupDays: number;
   historyStorageWarningBytes: number;
   historyPreserveFavorites: boolean;

@@ -1,3 +1,4 @@
+import { useSearchHighlight } from "../components/SearchHighlight";
 import {
   ArrowUpToLine,
   CalendarDays,
@@ -197,10 +198,75 @@ function activitySummary(item: ActivityRecord): string {
   if (item.kind === "capture" && item.path === null) {
     return "标注待渲染，打开编辑器并保存后可复制或识别";
   }
-  const detail = item.text
-    ? item.text.slice(0, 120)
-    : `${item.width ?? 0} × ${item.height ?? 0}`;
+  const match = item.matchPreview?.trim();
+  if (match && !item.text) return match;
+  const detail =
+    match || item.text || `${item.width ?? 0} × ${item.height ?? 0}`;
   return item.sourceAppName ? `${item.sourceAppName} · ${detail}` : detail;
+}
+
+function ActivityContent({
+  item,
+  grid,
+  highlight,
+}: {
+  item: ActivityRecord;
+  grid: boolean;
+  highlight: ReturnType<typeof useSearchHighlight>;
+}) {
+  const image = previewSource(item);
+  const text =
+    grid &&
+    item.kind === "clipboard" &&
+    !item.path &&
+    !image &&
+    item.text != null
+      ? (item.matchPreview || item.text).replace(/^(?:[ \t]*\r?\n)+/, "")
+      : "";
+  const hasText = Boolean(text.trim());
+  const excerpt = !!item.matchPreview && item.matchPreview !== item.text;
+  const short =
+    hasText &&
+    !excerpt &&
+    !item.previewTruncated &&
+    !/[\r\n\t]/.test(text) &&
+    Array.from(text).length <= 18;
+
+  return (
+    <>
+      {hasText ? (
+        <span
+          className={`activity-thumb text-thumbnail${short ? " short" : ""}`}
+        >
+          <span dir="auto">
+            {highlight(text, !!item.matchPreview)}
+            {item.previewTruncated && "…"}
+          </span>
+        </span>
+      ) : (
+        <span className="activity-thumb">
+          {image ? (
+            <img src={image} alt="" loading="lazy" decoding="async" />
+          ) : (
+            <Clipboard size={20} />
+          )}
+        </span>
+      )}
+      <span className="activity-copy">
+        <strong>
+          {highlight(item.title)}
+          {item.pinned && <ArrowUpToLine size={12} />}
+        </strong>
+        <span>
+          {highlight(
+            hasText
+              ? item.sourceAppName || "来源应用未知"
+              : activitySummary(item),
+          )}
+        </span>
+      </span>
+    </>
+  );
 }
 
 export function ActivityView({
@@ -647,6 +713,7 @@ export function ActivityView({
     }
   };
 
+  const highlight = useSearchHighlight(debouncedQuery);
   const hasActiveFilters = query.trim() !== "" || timeRange !== "all";
   const allCurrentPageSelected =
     activities.length > 0 &&
@@ -963,25 +1030,11 @@ export function ActivityView({
                           sourceInitial(item)
                         )}
                       </span>
-                      <span className="activity-thumb">
-                        {previewSource(item) ? (
-                          <img
-                            src={previewSource(item)}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        ) : (
-                          <Clipboard size={20} />
-                        )}
-                      </span>
-                      <span className="activity-copy">
-                        <strong>
-                          {item.title}
-                          {item.pinned && <ArrowUpToLine size={12} />}
-                        </strong>
-                        <span>{activitySummary(item)}</span>
-                      </span>
+                      <ActivityContent
+                        item={item}
+                        grid={grid}
+                        highlight={highlight}
+                      />
                       <time>{formatTime(item.createdAt)}</time>
                     </button>
                     {!selectionMode && (

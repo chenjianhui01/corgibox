@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityView } from "./ActivityView";
 
 const api = vi.hoisted(() => ({
@@ -71,7 +71,7 @@ const clipboardActivity = {
   previewDataUrl: null,
 };
 
-describe("活动记录删除确认", () => {
+describe("活动记录", () => {
   beforeEach(() => {
     api.listActivityPage.mockResolvedValue({ items: [activity], total: 1 });
     api.confirmAction.mockReset();
@@ -84,6 +84,122 @@ describe("活动记录删除确认", () => {
     api.getClipboardPreview.mockReset();
     api.ocrRecognizeCapture.mockReset();
     api.ocrRecognizeCapture.mockResolvedValue({});
+  });
+
+  describe("网格文本缩略图", () => {
+    afterEach(() => localStorage.removeItem("layout-all"));
+
+    it("仅为文本记录展示缩略内容，切换回列表仍保留摘要", async () => {
+      const pending = {
+        ...activity,
+        id: "pending",
+        path: null,
+        matchPreview: "不应展示的 OCR",
+      };
+      const multiline = "第一行\n  第二行\n\t第三行 <b>原文</b>";
+      api.listActivityPage.mockResolvedValue({
+        items: [
+          clipboardActivity,
+          { ...clipboardActivity, id: "multi", text: multiline },
+          activity,
+          pending,
+        ],
+        total: 4,
+      });
+      const { container } = render(<ActivityView />);
+      await screen.findByText("Safari · 列表中的摘要");
+      fireEvent.click(screen.getByRole("button", { name: "网格视图" }));
+      const thumbs = container.querySelectorAll(".text-thumbnail");
+      expect(thumbs).toHaveLength(2);
+      expect(thumbs[0]).toHaveClass("short");
+      expect(thumbs[0]).toHaveTextContent("列表中的摘要");
+      expect(thumbs[1]).not.toHaveClass("short");
+      expect(thumbs[1].textContent).toBe(multiline);
+      expect(thumbs[1].querySelector("b")).toBeNull();
+      expect(
+        container.querySelector(".activity-copy > span"),
+      ).toHaveTextContent(/^Safari$/);
+      expect(container.querySelectorAll(".activity-thumb img")).toHaveLength(1);
+      expect(screen.queryByText(/不应展示的 OCR/)).toBeNull();
+      expect(api.getClipboardPreview).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "列表视图" }));
+      expect(container.querySelector(".text-thumbnail")).toBeNull();
+      expect(screen.getByText("Safari · 列表中的摘要")).toBeInTheDocument();
+    });
+
+    it("正文命中时显示附近片段，纯来源命中只高亮应用名", async () => {
+      localStorage.setItem("layout-all", "grid");
+      api.listActivityPage.mockImplementation(async ({ query }) => ({
+        items: [
+          {
+            ...clipboardActivity,
+            text: "原文".repeat(60),
+            matchPreview:
+              query === "Safari 目标" ? "a\nb\nc\nd\ne\nf\n目标段落" : null,
+            previewTruncated: true,
+          },
+        ],
+        total: 1,
+      }));
+      const { container } = render(<ActivityView />);
+      const input = screen.getByRole("searchbox");
+      fireEvent.change(input, { target: { value: "Safari 目标" } });
+      await waitFor(() =>
+        expect(
+          container.querySelector(".text-thumbnail mark"),
+        ).toHaveTextContent("目标"),
+      );
+      expect(container.querySelector(".text-thumbnail")).toHaveTextContent(
+        "…f 目标段落…",
+      );
+      expect(container.querySelector(".activity-copy mark")).toHaveTextContent(
+        "Safari",
+      );
+      fireEvent.change(input, { target: { value: "Safari" } });
+      await waitFor(() =>
+        expect(container.querySelector(".text-thumbnail")).toHaveTextContent(
+          "原文",
+        ),
+      );
+      expect(container.querySelector(".text-thumbnail mark")).toBeNull();
+      expect(container.querySelector(".activity-copy mark")).toHaveTextContent(
+        "Safari",
+      );
+      expect(api.getClipboardPreview).not.toHaveBeenCalled();
+    });
+
+    it("缩略图点击和快捷键按记录 ID 操作，批量选择不会误复制", async () => {
+      localStorage.setItem("layout-all", "grid");
+      api.listActivityPage.mockResolvedValue({
+        items: [clipboardActivity],
+        total: 1,
+      });
+      api.getClipboardPreview.mockResolvedValue({
+        ...clipboardActivity,
+        contentType: "text",
+        text: "完整内容",
+      });
+      render(<ActivityView />);
+      const text = await screen.findByText("列表中的摘要");
+      const card = text.closest("button")!;
+      fireEvent.click(text);
+      fireEvent.keyDown(card, { key: "c", metaKey: true });
+      expect(api.copyActivity).toHaveBeenCalledTimes(2);
+      expect(api.copyActivity).toHaveBeenCalledWith(clipboardActivity.id);
+      expect(api.getClipboardPreview).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "批量选择" }));
+      fireEvent.click(text);
+      expect(
+        screen.getByRole("checkbox", { name: "选择剪贴板文本" }),
+      ).toBeChecked();
+      expect(api.copyActivity).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "退出多选" }));
+      fireEvent.keyDown(card, { key: " " });
+      expect(await screen.findByRole("dialog")).toHaveTextContent("完整内容");
+      expect(api.getClipboardPreview).toHaveBeenCalledWith(
+        clipboardActivity.id,
+      );
+    });
   });
 
   it("取消确认时不会删除记录，确认后才会调用删除", async () => {

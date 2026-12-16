@@ -247,6 +247,41 @@ kbd {
 .grid .activity-thumb img {
   object-fit: contain;
 }
+/* 文本和图片共用 136px 缩略区。按实际换行后的高度决定是否渐隐。 */
+.grid .text-thumbnail {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 14px 12px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 21px;
+  user-select: none;
+}
+.text-thumbnail > span {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  /* 正好五行时保留末行，超过五行才在第五行渐隐。 */
+  --fade: clamp(0px, 100% - 105px, 21px);
+  mask-image: linear-gradient(#000 calc(105px - var(--fade)), transparent 105px);
+}
+.grid .text-thumbnail.short {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  text-wrap: balance;
+}
+.text-thumbnail.short > span {
+  mask-image: none;
+}
+.grid .activity-select + .activity-main .text-thumbnail {
+  padding-left: 28px;
+}
 .grid .activity-source {
   grid-row: 2;
   grid-column: 1;
@@ -626,11 +661,11 @@ kbd {
   pointer-events: none;
   overflow-x: hidden;
 }
-.quick-line-numbers > div {
+.quick-line-numbers [data-line] {
   position: relative;
   min-height: 26px;
 }
-.quick-line-numbers > div::after {
+.quick-line-numbers [data-line]::after {
   content: attr(data-line);
   visibility: hidden;
 }
@@ -668,4 +703,94 @@ kbd {
   max-width: none;
   max-height: none;
   pointer-events: none;
+}
+
+.search-hit {
+  color: inherit;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  border-radius: 3px;
+}
+
+.clipboard-preview-body .large-preview {
+  height: min(600px, calc(100vh - 180px));
+  font-family: "SF Mono", monospace;
+}
+.large-preview .quick-line-numbers {
+  overflow-anchor: none;
+}
+.clipboard-exclusions {
+  display: grid;
+  gap: 7px;
+  padding: 14px 15px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.clipboard-exclusions span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.clipboard-exclusions textarea {
+  resize: vertical;
+  min-height: 64px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font: inherit;
+  line-height: 1.5;
+  background: var(--surface);
+  color: var(--text);
+}
+.clipboard-exclusions textarea:focus {
+  outline: 0;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.log-more {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+}
+.log-filters .settings-select select {
+  width: 108px;
+  text-overflow: ellipsis;
+}
+
+.large-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.large-preview .quick-text-view {
+  flex: 1;
+}
+.text-page-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.text-page-controls > span:first-child {
+  margin-right: auto;
+}
+.text-page-controls .settings-select select {
+  padding-right: 30px;
+  cursor: pointer;
+}
+.text-page-controls select,
+.text-page-controls button {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--surface);
+  padding: 4px 8px;
+  font: inherit;
+}
+.text-page-controls button:disabled {
+  opacity: 0.45;
 }

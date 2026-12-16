@@ -166,7 +166,7 @@ const tabs = [
 export type SettingsTab = (typeof tabs)[number][0];
 const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
   general: ["trayClick"],
-  clipboard: ["clipboardIntervalMs"],
+  clipboard: ["clipboardIntervalMs", "clipboardExcludedApps"],
   shortcuts: ["shortcuts"],
   storage: [
     "historyAutoCleanupDays",
@@ -820,6 +820,30 @@ export function SettingsView({
                     {formatShortcut(settings.shortcuts.quickPanel)}
                   </button>
                 </div>
+                <label className="clipboard-exclusions">
+                  <strong>来源应用黑名单</strong>
+                  <span>
+                    每行填写一个应用名称或 Bundle
+                    ID，保存后不再记录来自这些应用的新内容。未声明来源时按复制时检测到的前台应用判断。
+                  </span>
+                  <textarea
+                    aria-label="来源应用黑名单"
+                    spellCheck={false}
+                    rows={3}
+                    placeholder={"例如：1Password\ncom.apple.Passwords"}
+                    value={(settings.clipboardExcludedApps ?? []).join("\n")}
+                    onChange={(event) =>
+                      setSettings({
+                        ...settings,
+                        clipboardExcludedApps:
+                          event.currentTarget.value.split("\n"),
+                      })
+                    }
+                  />
+                  <span>
+                    自动跳过带有隐藏、临时或自动生成标记的剪贴板内容。已有历史记录不受影响。
+                  </span>
+                </label>
               </section>
             )}
             {tab === "translation" && translationConfig && (

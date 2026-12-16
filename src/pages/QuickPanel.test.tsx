@@ -32,6 +32,77 @@ describe("剪贴板快速面板", () => {
     ]);
     api.getClipboardPreview.mockResolvedValue({ text: "二号完整内容" });
   });
+  it("高亮命中摘要、来源和特殊字符，点击结果按原 ID 复制", async () => {
+    api.listActivities.mockResolvedValue([
+      {
+        id: "hit",
+        createdAt: "2026-12-12",
+        text: "开头",
+        matchPreview: "今天的会议纪要 [A+B]",
+        sourceAppName: "Safari",
+      },
+    ]);
+    render(<QuickPanel />);
+    fireEvent.change(screen.getByLabelText("搜索剪贴板"), {
+      target: { value: "会议 [a+b] safari" },
+    });
+    const hit = await screen.findByText("会议", { selector: "mark" });
+    expect(screen.getByText("[A+B]", { selector: "mark" })).toBeVisible();
+    expect(screen.getByText("Safari", { selector: "mark" })).toBeVisible();
+    fireEvent.click(hit);
+    expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("hit");
+  });
+
+  it("十万行预览限制行号节点，跨块选中后翻页清空选区，复制全部仍按原记录读取", async () => {
+    const text = Array.from(
+      { length: 100000 },
+      (_, i) => "第" + (i + 1) + "行",
+    ).join("\n");
+    api.getClipboardPreview.mockResolvedValue({ contentType: "text", text });
+    const { container } = render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    const field =
+      await screen.findByLabelText<HTMLTextAreaElement>("剪贴板文本");
+    expect(field.value.split("\n")).toHaveLength(2000);
+    expect(
+      container.querySelectorAll(".quick-line-numbers span").length,
+    ).toBeLessThan(400);
+    field.setSelectionRange(0, field.value.indexOf("第200行"));
+    fireEvent.select(field);
+    expect(screen.getByText("复制选中")).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("预览页码"), {
+      target: { value: "49" },
+    });
+    expect(screen.getByText("复制选中")).toBeDisabled();
+    expect(
+      screen
+        .getByLabelText<HTMLTextAreaElement>("剪贴板文本")
+        .value.endsWith("第100000行"),
+    ).toBe(true);
+    fireEvent.click(screen.getByText("复制全部"));
+    expect(api.copyActivity).toHaveBeenCalledExactlyOnceWith("1");
+  });
+
+  it("超长单行分段不拆开表情，选择部分内容时不含页码和行号", async () => {
+    const content = "a".repeat(98303) + "🐶End";
+    api.getClipboardPreview.mockResolvedValue({
+      contentType: "text",
+      text: content,
+    });
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    const field =
+      await screen.findByLabelText<HTMLTextAreaElement>("剪贴板文本");
+    expect(field.value.endsWith("🐶")).toBe(true);
+    fireEvent.click(screen.getByText("下一页"));
+    const last = screen.getByLabelText<HTMLTextAreaElement>("剪贴板文本");
+    expect(last.value).toBe("End");
+    last.setSelectionRange(0, 2);
+    fireEvent.select(last);
+    fireEvent.click(screen.getByText("复制选中"));
+    expect(api.copyClipboardSelection).toHaveBeenCalledExactlyOnceWith("En");
+  });
+
   it("聚焦搜索，键盘选择预览并复制后退出", async () => {
     render(<QuickPanel />);
     await screen.findByText("一号");

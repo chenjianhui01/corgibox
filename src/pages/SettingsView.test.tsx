@@ -171,6 +171,22 @@ describe("设置页", () => {
     });
   });
 
+  it("来源应用黑名单随剪贴板分类保存", async () => {
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板" }));
+    fireEvent.change(await screen.findByLabelText("来源应用黑名单"), {
+      target: { value: "密码管理器\ncom.example.secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(api.updateAppSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          clipboardExcludedApps: ["密码管理器", "com.example.secret"],
+        }),
+      ),
+    );
+  });
+
   it("可以立即暂停剪贴板监听", async () => {
     api.toggleClipboardMonitor.mockResolvedValue(true);
     render(<SettingsView />);

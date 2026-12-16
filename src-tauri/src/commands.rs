@@ -1,5 +1,5 @@
 use crate::capture;
-use crate::logging::{LogEntry, LogLevel, LogStore};
+use crate::logging::{LogLevel, LogPage, LogQuery, LogStore};
 use crate::storage::{
     ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, ClipboardPreview, Database,
     HistoryCleanupPreview, HistoryCleanupResult, OrphanCleanupResult, StorageSummary,
@@ -220,18 +220,48 @@ pub fn open_data_folder(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn copy_activity(
-    app: AppHandle,
-    database: State<'_, Database>,
-    id: String,
-) -> Result<(), String> {
-    let hash = database.copy_content_to_clipboard(&id)?;
-    if let Some(hash) = hash {
-        if let Some(state) = app.try_state::<crate::clipboard::ClipboardMonitorState>() {
-            state.suppress_hash(hash);
+pub async fn copy_activity(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let database = app.state::<Database>();
+        let item = database.get_activity(&id)?;
+        if let Some(text) = item.text {
+            let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+            arboard::Clipboard::new()
+                .and_then(|mut clipboard| clipboard.set_text(text))
+                .map_err(|e| e.to_string())?;
+            app.state::<crate::clipboard::ClipboardMonitorState>()
+                .suppress_hash(hash);
+        } else if let Some(path) = item.path {
+            copy_image_file(&app, &path)?;
+        } else {
+            return Err("该记录没有可复制内容".into());
         }
+        if item.kind == "clipboard" && database.touch_clipboard(&id).is_ok() {
+            let _ = app.emit("clipboard-updated", &id);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn copy_image_file(app: &AppHandle, path: &str) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.ends_with(b"IEND\xaeB\x60\x82") {
+        if app
+            .state::<crate::clipboard::ClipboardMonitorState>()
+            .copy_png(bytes)
+        {
+            return Ok(());
+        }
+        return capture::copy_pixels(
+            app,
+            image::open(path).map_err(|e| e.to_string())?.into_rgba8(),
+        );
     }
-    Ok(())
+    let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    capture::copy_pixels(app, image.into_rgba8())
 }
 
 #[tauri::command]
@@ -251,11 +281,14 @@ pub fn copy_clipboard_selection(
 }
 
 #[tauri::command]
-pub fn get_clipboard_preview(
+pub async fn get_clipboard_preview(
     database: State<'_, Database>,
     id: String,
 ) -> Result<ClipboardPreview, String> {
-    database.get_clipboard_preview(&id)
+    let db = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.get_clipboard_preview(&id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -301,7 +334,11 @@ pub async fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Resu
             return Err("标注图尺寸与当前截图不符".into());
         }
         let rendered = db.publish_render(&id, version, &bytes)?;
-        drop(bytes);
+        #[cfg(target_os = "macos")]
+        let copy = copy
+            && !app
+                .state::<crate::clipboard::ClipboardMonitorState>()
+                .copy_png(bytes);
         if copy {
             capture::copy_capture_image_to_clipboard(&app, &app.state::<LogStore>(), &image)
                 .then_some(())
@@ -359,12 +396,9 @@ pub fn save_capture_annotations(
 
 #[tauri::command]
 pub async fn copy_capture_file(app: AppHandle, source_path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let image = image::open(source_path).map_err(|e| e.to_string())?;
-        capture::copy_pixels(&app, image.into_rgba8())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || copy_image_file(&app, &source_path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -434,8 +468,19 @@ pub fn pin_capture_snapshot_from_file(
 }
 
 #[tauri::command]
-pub fn read_logs(store: State<'_, LogStore>, limit: usize) -> Result<Vec<LogEntry>, String> {
-    store.read_recent(limit).map_err(|error| error.to_string())
+pub async fn read_logs(
+    store: State<'_, LogStore>,
+    limit: usize,
+    filters: Option<LogQuery>,
+) -> Result<LogPage, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store
+            .query(limit, filters.unwrap_or_default())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -31,6 +31,7 @@ export const defaultAppSettings: AppSettings = {
   clipboardIntervalMs: 1000,
   trayClick: "main",
   clipboardPaused: false,
+  clipboardExcludedApps: [],
   historyAutoCleanupDays: 0,
   historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
   historyPreserveFavorites: true,
@@ -601,8 +602,9 @@ export async function pinCaptureSnapshotFromFile(
   });
 }
 
-export async function readLogs(limit = 200): Promise<LogEntry[]> {
-  return invoke<LogEntry[]>("read_logs", { limit });
+export interface LogCursor {file:string; end:number}
+export async function readLogs(filters:{module?:string;level?:string;query:string;cursor?:LogCursor}) {
+  return invoke<{entries:LogEntry[];modules:string[];next:LogCursor|null}>("read_logs",{limit:200,filters});
 }
 
 export async function writeDiagnosticLog(
