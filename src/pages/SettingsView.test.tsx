@@ -5,14 +5,15 @@ import { SettingsView } from "./SettingsView";
 const api = vi.hoisted(() => {
   const defaultSettings = {
     clipboardIntervalMs: 1000,
+    trayClick: "main",
     clipboardPaused: false,
     historyAutoCleanupDays: 0,
     historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
     historyPreserveFavorites: true,
     historyPreservePinned: true,
     shortcuts: {
+      quickPanel: "Control+Alt+Space",
       regionCapture: "F1",
-      regionCaptureAlt: "Control+Alt+A",
       windowCapture: "",
       windowCaptureAlt: "",
       fullscreenCapture: "Control+Alt+F",
@@ -31,6 +32,7 @@ const api = vi.hoisted(() => {
   return {
     defaultSettings,
     defaultTranslationConfig,
+    toggleClipboardMonitor: vi.fn(),
     appInfo: vi.fn(),
     cleanupHistoryBefore: vi.fn(),
     cleanupStorageOrphans: vi.fn(),
@@ -52,7 +54,9 @@ const api = vi.hoisted(() => {
 });
 
 vi.mock("../lib/tauri", () => ({
+  toggleClipboardMonitor: api.toggleClipboardMonitor,
   appInfo: api.appInfo,
+  isTauri: () => false,
   cleanupHistoryBefore: api.cleanupHistoryBefore,
   cleanupStorageOrphans: api.cleanupStorageOrphans,
   repairClipboardHistory: api.repairClipboardHistory,
@@ -75,6 +79,7 @@ vi.mock("../lib/tauri", () => ({
 
 describe("设置页", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     api.appInfo.mockResolvedValue({
       name: "柯基盒",
       version: "0.1.0",
@@ -91,7 +96,9 @@ describe("设置页", () => {
       cutoff: "2026-09-08T00:00:00Z",
       message: null,
     });
-    api.setAutostartEnabled.mockImplementation(async (enabled: boolean) => enabled);
+    api.setAutostartEnabled.mockImplementation(
+      async (enabled: boolean) => enabled,
+    );
     api.getStorageSummary.mockResolvedValue({
       totalBytes: 256 * 1024 * 1024,
       databaseBytes: 12 * 1024 * 1024,
@@ -140,8 +147,18 @@ describe("设置页", () => {
     }));
   });
 
+  it("保留截图主快捷键并移除截图备用项", async () => {
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "快捷键" }));
+    expect(
+      await screen.findByRole("button", { name: "修改截图快捷键，当前F1" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("截图（备用）")).not.toBeInTheDocument();
+  });
+
   it("可以切换剪贴板监控频率并保存", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板" }));
 
     const frequent = await screen.findByRole("radio", { name: /0.5 秒/ });
     fireEvent.click(frequent);
@@ -154,22 +171,19 @@ describe("设置页", () => {
     });
   });
 
-  it("可以暂停剪贴板监听并保存", async () => {
+  it("可以立即暂停剪贴板监听", async () => {
+    api.toggleClipboardMonitor.mockResolvedValue(true);
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板" }));
 
     fireEvent.click(
       await screen.findByRole("switch", { name: "暂停剪贴板监听" }),
     );
     expect(
-      screen.getByRole("switch", { name: "恢复剪贴板监听" }),
+      await screen.findByRole("switch", { name: "恢复剪贴板监听" }),
     ).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
-
-    await waitFor(() => {
-      expect(api.updateAppSettings).toHaveBeenCalledWith(
-        expect.objectContaining({ clipboardPaused: true }),
-      );
-    });
+    expect(api.toggleClipboardMonitor).toHaveBeenCalledOnce();
+    expect(api.updateAppSettings).not.toHaveBeenCalled();
   });
 
   it("可以立即开启开机自启", async () => {
@@ -191,6 +205,7 @@ describe("设置页", () => {
 
   it("展示存储占用并确认后清理过期历史", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
 
     expect(await screen.findByText("256 MB")).toBeInTheDocument();
     const cleanupType = screen.getByLabelText("历史清理类型");
@@ -230,10 +245,9 @@ describe("设置页", () => {
       cutoff: "2026-09-08T00:00:00Z",
     });
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "清理历史" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "清理历史" }));
 
     expect(
       await screen.findByText("90 天前没有可清理的历史记录"),
@@ -248,22 +262,31 @@ describe("设置页", () => {
 
   it("发现缺失主记录时需确认才可备份恢复，成功后刷新统计", async () => {
     const summary = await api.getStorageSummary();
-    api.getStorageSummary.mockResolvedValueOnce({ ...summary, orphanClipboardCount: 1 });
+    api.getStorageSummary.mockResolvedValueOnce({
+      ...summary,
+      orphanClipboardCount: 1,
+    });
     api.confirmAction.mockResolvedValueOnce(false);
     api.repairClipboardHistory.mockResolvedValue(1);
     render(<SettingsView />);
-    const button = await screen.findByRole("button", { name: "备份并恢复记录" });
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
+    const button = await screen.findByRole("button", {
+      name: "备份并恢复记录",
+    });
     fireEvent.click(button);
     await waitFor(() => expect(button).toBeEnabled());
     expect(api.repairClipboardHistory).not.toHaveBeenCalled();
     fireEvent.click(button);
-    expect(await screen.findByText(/已恢复 1 条剪贴板记录/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/已恢复 1 条剪贴板记录/),
+    ).toBeInTheDocument();
     expect(api.repairClipboardHistory).toHaveBeenCalledOnce();
     expect(button).not.toBeInTheDocument();
   });
 
   it("确认后可以清理孤儿文件", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
 
     fireEvent.click(
       await screen.findByRole("button", { name: "清理孤儿文件" }),
@@ -278,14 +301,12 @@ describe("设置页", () => {
 
   it("可以保存自动清理和收藏置顶保护策略", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
 
-    fireEvent.change(
-      await screen.findByLabelText("自动清理历史策略"),
-      { target: { value: "90" } },
-    );
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "自动清理保留收藏" }),
-    );
+    fireEvent.change(await screen.findByLabelText("自动清理历史策略"), {
+      target: { value: "90" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "自动清理保留收藏" }));
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() =>
@@ -301,11 +322,10 @@ describe("设置页", () => {
 
   it("显示最近一次自动清理结果", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
 
     expect(await screen.findByText("最近一次自动清理")).toBeInTheDocument();
-    expect(
-      screen.getByText(/删除 3 条 · 释放 4.0 MB/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/删除 3 条 · 释放 4.0 MB/)).toBeInTheDocument();
   });
 
   it("历史文件超过预警线时显示提示", async () => {
@@ -314,6 +334,7 @@ describe("设置页", () => {
       historyStorageWarningBytes: 100 * 1024 * 1024,
     });
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
 
     expect(
       await screen.findByText("历史文件已超过容量预警线"),
@@ -322,12 +343,14 @@ describe("设置页", () => {
 
   it("显示当前应用版本", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
 
     expect(await screen.findByText("v0.1.0")).toBeInTheDocument();
   });
 
   it("可以保存翻译 API Key 到本地数据库", async () => {
     render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
 
     const input = await screen.findByPlaceholderText("尚未配置");
     fireEvent.change(input, { target: { value: "test-key" } });
@@ -345,5 +368,44 @@ describe("设置页", () => {
       );
     });
     expect(screen.getByText("API Key 已配置")).toBeInTheDocument();
+  });
+
+  it("分类保存只应用当前页的值并保留其他草稿", async () => {
+    render(<SettingsView />);
+    fireEvent.click(
+      await screen.findByRole("radio", { name: "剪贴板快速面板" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板" }));
+    fireEvent.click(screen.getByRole("radio", { name: /0.5 秒/ }));
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await screen.findByText("已保存剪贴板设置");
+    expect(api.updateAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ trayClick: "main", clipboardIntervalMs: 500 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /通用/ }));
+    expect(
+      screen.getByRole("radio", { name: "剪贴板快速面板" }),
+    ).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(api.updateAppSettings).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          trayClick: "quickPanel",
+          clipboardIntervalMs: 500,
+        }),
+      ),
+    );
+  });
+  it("翻译配置异常时仍可修改快捷键，冲突时提示", async () => {
+    api.getTranslationModelConfig.mockRejectedValueOnce(new Error("测试失败"));
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "快捷键" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /修改剪贴板快速面板快捷键/ }),
+    );
+    fireEvent.keyDown(window, { key: "F1", code: "F1" });
+    expect(screen.getByRole("status")).toHaveTextContent("该快捷键已用于截图");
   });
 });

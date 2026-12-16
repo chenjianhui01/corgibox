@@ -99,7 +99,9 @@ export function ClipboardPreviewDialog({
             ref={closeButtonRef}
             className="clipboard-preview-close"
             type="button"
-            aria-label="关闭剪贴板预览"
+            aria-label={
+              item.kind === "capture" ? "关闭截图预览" : "关闭剪贴板预览"
+            }
             title="关闭"
             onClick={onClose}
           >
@@ -140,7 +142,10 @@ export function ClipboardPreviewDialog({
             </div>
           ) : preview?.contentType === "image" && imageSource ? (
             <div className="clipboard-preview-image">
-              <img src={imageSource} alt="剪贴板图片预览" />
+              <img
+                src={imageSource}
+                alt={item.kind === "capture" ? "截图预览" : "剪贴板图片预览"}
+              />
             </div>
           ) : (
             <div className="clipboard-preview-state">

@@ -4,7 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [react()],
   build: {
-    rollupOptions: { input: ["index.html", "capture.html"] },
+    rollupOptions: { input: ["index.html", "capture.html", "quick-panel.html"] },
   },
   clearScreen: false,
   server: {

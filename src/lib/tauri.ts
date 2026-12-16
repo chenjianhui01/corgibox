@@ -29,14 +29,15 @@ import type {
 
 export const defaultAppSettings: AppSettings = {
   clipboardIntervalMs: 1000,
+  trayClick: "main",
   clipboardPaused: false,
   historyAutoCleanupDays: 0,
   historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
   historyPreserveFavorites: true,
   historyPreservePinned: true,
   shortcuts: {
+    quickPanel: "Control+Alt+Space",
     regionCapture: "F1",
-    regionCaptureAlt: "Control+Alt+A",
     windowCapture: "",
     windowCaptureAlt: "",
     fullscreenCapture: "Control+Alt+F",
@@ -78,6 +79,10 @@ export async function getCaptureToast(): Promise<CaptureToastPayload | null> {
     return null;
   }
   return invoke<CaptureToastPayload | null>("get_capture_toast");
+}
+
+export async function toggleClipboardMonitor(): Promise<boolean> {
+  return invoke("toggle_clipboard_monitor");
 }
 
 export async function getAppSettings(): Promise<AppSettings> {

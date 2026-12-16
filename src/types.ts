@@ -49,6 +49,7 @@ export interface ActivityRecord {
 export interface ActivityQuery {
   kind?: "capture" | "clipboard";
   favoriteOnly?: boolean;
+  clipboardType?: "text" | "image";
   query?: string;
   limit?: number;
   offset?: number;
@@ -218,8 +219,8 @@ export interface TranslationDeltaEvent {
 export type ClipboardIntervalMs = 500 | 1000;
 
 export interface ShortcutSettings {
+  quickPanel: string;
   regionCapture: string;
-  regionCaptureAlt: string;
   windowCapture: string;
   windowCaptureAlt: string;
   fullscreenCapture: string;
@@ -247,6 +248,7 @@ export interface TranslationModelConfig {
 
 export interface AppSettings {
   clipboardIntervalMs: ClipboardIntervalMs;
+  trayClick: "main" | "capture" | "quickPanel";
   clipboardPaused: boolean;
   historyAutoCleanupDays: number;
   historyStorageWarningBytes: number;

@@ -90,6 +90,7 @@ describe("活动记录删除确认", () => {
     api.confirmAction.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     render(<ActivityView title="截图" kind="capture" />);
 
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
     const deleteButton = await screen.findByRole("button", {
       name: "删除记录",
     });
@@ -100,7 +101,8 @@ describe("活动记录删除确认", () => {
     await waitFor(() => expect(api.confirmAction).toHaveBeenCalledTimes(1));
     expect(api.deleteActivity).not.toHaveBeenCalled();
 
-    fireEvent.click(deleteButton);
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除记录" }));
 
     await waitFor(() =>
       expect(api.deleteActivity).toHaveBeenCalledWith("capture-1"),
@@ -124,6 +126,7 @@ describe("活动记录删除确认", () => {
       ),
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "时间筛选" }));
     fireEvent.click(screen.getByRole("button", { name: "近 7 天" }));
     await waitFor(() =>
       expect(api.listActivityPage).toHaveBeenLastCalledWith(
@@ -134,6 +137,33 @@ describe("活动记录删除确认", () => {
         }),
       ),
     );
+  });
+
+  it("调整每页条数后回到第一页，并在重新打开时保留选择", async () => {
+    api.listActivityPage.mockResolvedValue({ items: [activity], total: 245 });
+    const { unmount } = render(<ActivityView />);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+      const size = screen.getByRole("combobox", { name: "每页记录数" });
+      expect(
+        within(size)
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ).toEqual(["20 条", "50 条", "100 条"]);
+      fireEvent.change(size, { target: { value: "100" } });
+      await waitFor(() =>
+        expect(api.listActivityPage).toHaveBeenLastCalledWith(
+          expect.objectContaining({ limit: 100, offset: 0 }),
+        ),
+      );
+      unmount();
+      render(<ActivityView />);
+      expect(
+        await screen.findByRole("combobox", { name: "每页记录数" }),
+      ).toHaveValue("100");
+    } finally {
+      localStorage.removeItem("page-size");
+    }
   });
 
   it("可以进入多选模式并批量删除记录", async () => {
@@ -163,9 +193,7 @@ describe("活动记录删除确认", () => {
     render(<ActivityView title="截图" kind="capture" />);
 
     fireEvent.click(await screen.findByRole("button", { name: "批量选择" }));
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: /全选本页/ }),
-    );
+    fireEvent.click(screen.getByRole("checkbox", { name: /全选本页/ }));
     expect(screen.getByText("已选 2 条")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "删除选中" }));
@@ -187,6 +215,7 @@ describe("活动记录删除确认", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "批量选择" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "选择区域截图" }));
+    fireEvent.click(screen.getByRole("button", { name: "时间筛选" }));
     fireEvent.click(screen.getByRole("button", { name: "近 7 天" }));
 
     await waitFor(() =>
@@ -233,9 +262,7 @@ describe("活动记录删除确认", () => {
       ).map((item) => item.textContent),
     ).toEqual(["1", "2"]);
 
-    fireEvent.click(
-      within(dialog).getByRole("button", { name: "复制内容" }),
-    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "复制内容" }));
     await waitFor(() =>
       expect(api.copyActivity).toHaveBeenCalledWith("clipboard-1"),
     );
@@ -256,9 +283,7 @@ describe("活动记录删除确认", () => {
     });
     render(<ActivityView title="剪贴板" kind="clipboard" />);
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: "复制内容" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "复制内容" }));
 
     await waitFor(() =>
       expect(api.copyActivity).toHaveBeenCalledWith("clipboard-1"),
@@ -270,12 +295,22 @@ describe("活动记录删除确认", () => {
     api.ocrRecognizeCapture.mockRejectedValueOnce(new Error("识别服务超时"));
     render(<ActivityView title="截图" kind="capture" />);
 
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "识别截图文字" }),
     );
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "OCR 失败",
-    );
+    expect(await screen.findByRole("status")).toHaveTextContent("OCR 失败");
+  });
+
+  it("截图未完成渲染时不允许预览原图", async () => {
+    api.listActivityPage.mockResolvedValue({
+      items: [{ ...activity, path: null }],
+      total: 1,
+    });
+    render(<ActivityView kind="capture" />);
+    fireEvent.click(await screen.findByRole("button", { name: "预览截图" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent("暂时无法预览");
   });
 });

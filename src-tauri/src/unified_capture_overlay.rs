@@ -89,7 +89,7 @@ pub struct UnifiedCaptureSelection {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum UnifiedCaptureAction {
     Copy,
     Edit,
@@ -97,23 +97,17 @@ pub enum UnifiedCaptureAction {
     Ocr,
     Pin,
     Save,
+    #[serde(alias = "silentOcr")]
     SilentOcr,
     Translate,
 }
 
 impl UnifiedCaptureAction {
     fn parse(value: &str) -> Result<Self, String> {
-        match value {
-            "copy" => Ok(Self::Copy),
-            "edit" => Ok(Self::Edit),
-            "long" => Ok(Self::Long),
-            "ocr" => Ok(Self::Ocr),
-            "pin" => Ok(Self::Pin),
-            "save" => Ok(Self::Save),
-            "silent-ocr" => Ok(Self::SilentOcr),
-            "translate" => Ok(Self::Translate),
-            _ => Err(format!("不支持的统一截图动作：{value}")),
-        }
+        // 标注请求的动作来自 HTTP 头，和普通选区的 JSON 参数共用同一套名称。
+        use serde::de::value::{Error, StrDeserializer};
+        Self::deserialize(StrDeserializer::<Error>::new(value))
+            .map_err(|_| format!("不支持的统一截图动作：{value}"))
     }
 }
 
@@ -1099,12 +1093,15 @@ async fn complete_prepared_capture(
     }
 
     insert_capture_history(&database, &record, &source_app)?;
+    // 静默 OCR 只应复制识别到的文字，不能提前用截图覆盖剪贴板。
+    let copy_image = !matches!(action, UnifiedCaptureAction::SilentOcr);
     let finalized = capture::finalize_capture_record_with_image(
         app.clone(),
         store.clone(),
         database,
         record,
         image,
+        copy_image,
     )
     .await?;
     dispatch_action(&app, action, &finalized)?;
@@ -2271,6 +2268,24 @@ mod tests {
             UnifiedCaptureIntent::from_mode("silent-ocr").unwrap(),
             UnifiedCaptureIntent::SilentOcr
         );
+    }
+
+    #[test]
+    fn silent_ocr_action_accepts_the_overlay_intent_and_legacy_spelling() {
+        let intent = UnifiedCaptureIntent::SilentOcr.query_value();
+        assert_eq!(intent, "silent-ocr");
+        for name in [intent, "silentOcr"] {
+            let action = serde_json::from_value::<UnifiedCaptureAction>(serde_json::json!(name));
+            assert!(
+                matches!(action, Ok(UnifiedCaptureAction::SilentOcr)),
+                "{action:?}"
+            );
+            assert!(matches!(
+                UnifiedCaptureAction::parse(name),
+                Ok(UnifiedCaptureAction::SilentOcr)
+            ));
+        }
+        assert!(UnifiedCaptureAction::parse("invalid").is_err());
     }
 
     #[test]

@@ -273,6 +273,7 @@ pub fn run() {
             translation::translation_cancel,
             translation::translation_test_connection,
             translation::translation_copy_text,
+            settings::toggle_clipboard_monitor,
             settings::get_app_settings,
             settings::update_app_settings,
             settings::get_history_maintenance_status,

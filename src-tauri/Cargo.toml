@@ -1,6 +1,6 @@
 [package]
 name = "corgibox"
-version = "0.2.10"
+version = "0.2.11"
 description = "柯基盒 macOS 效率工具"
 authors = ["chenjianhui01"]
 edition = "2021"

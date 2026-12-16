@@ -3,15 +3,30 @@ use crate::storage::{Database, NewClipboardImage, NewClipboardText};
 use arboard::Clipboard;
 use chrono::Utc;
 use regex::Regex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[derive(Default)]
+struct MonitorGate {
+    paused: bool,
+    generation: u64,
+    baseline: Option<i64>,
+}
+
+impl MonitorGate {
+    fn transition(&mut self, paused: bool, change_count: Option<i64>) {
+        self.generation += 1;
+        self.paused = paused;
+        self.baseline = change_count;
+    }
+}
+
 #[derive(Clone)]
 pub struct ClipboardMonitorState {
-    paused: Arc<AtomicBool>,
+    gate: Arc<Mutex<MonitorGate>>,
     interval_ms: Arc<AtomicU64>,
     suppressed_hash: Arc<Mutex<Option<String>>>,
     own_png_change: Arc<Mutex<Option<i64>>>,
@@ -19,7 +34,10 @@ pub struct ClipboardMonitorState {
 
 impl ClipboardMonitorState {
     pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
+        self.gate
+            .lock()
+            .unwrap()
+            .transition(paused, clipboard_change_count());
     }
 
     pub fn set_interval_ms(&self, interval_ms: u64) {
@@ -61,12 +79,15 @@ pub fn start_monitor(
 ) -> ClipboardMonitorState {
     let interval_ms = Arc::new(AtomicU64::new(interval_ms));
     let state = ClipboardMonitorState {
-        paused: Arc::new(AtomicBool::new(paused)),
+        gate: Arc::new(Mutex::new(MonitorGate {
+            paused,
+            ..Default::default()
+        })),
         interval_ms: interval_ms.clone(),
         suppressed_hash: Arc::new(Mutex::new(None)),
         own_png_change: Arc::new(Mutex::new(None)),
     };
-    let paused = state.paused.clone();
+    let gate = state.gate.clone();
     let interval = state.interval_ms.clone();
     let suppressed_hash = state.suppressed_hash.clone();
     let own_png_change = state.own_png_change.clone();
@@ -100,7 +121,15 @@ pub fn start_monitor(
             let mut last_change_count: Option<i64> = None;
 
             loop {
-                if paused.load(Ordering::Relaxed) {
+                let (paused, generation) = {
+                    let mut state = gate.lock().unwrap();
+                    if let Some(baseline) = state.baseline.take() {
+                        last_change_count = Some(baseline);
+                        last_hash.clear();
+                    }
+                    (state.paused, state.generation)
+                };
+                if paused {
                     sleep_for_interval(&interval);
                     continue;
                 }
@@ -119,6 +148,9 @@ pub fn start_monitor(
                 }
 
                 if let Ok(text) = clipboard.get_text() {
+                    if gate.lock().unwrap().generation != generation {
+                        continue;
+                    }
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
                         let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
@@ -171,6 +203,9 @@ pub fn start_monitor(
                 }
 
                 if let Ok(image) = clipboard.get_image() {
+                    if gate.lock().unwrap().generation != generation {
+                        continue;
+                    }
                     let hash = blake3::hash(&image.bytes).to_hex().to_string();
                     if hash != last_hash {
                         if consume_suppressed(&suppressed_hash, &hash) {
@@ -309,6 +344,17 @@ mod tests {
             assert_eq!(read.to_vec(), data);
             board.clearContents();
         });
+    }
+
+    #[test]
+    fn resume_skips_the_last_change_while_paused() {
+        let mut gate = MonitorGate::default();
+        let before = gate.generation;
+        gate.transition(true, Some(3));
+        gate.transition(false, Some(8));
+        assert!(!gate.paused);
+        assert_ne!(gate.generation, before);
+        assert_eq!(gate.baseline.take(), Some(8));
     }
 
     #[test]

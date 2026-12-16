@@ -6,6 +6,7 @@ import { CaptureToast } from "./pages/CaptureToast";
 import { OcrResult } from "./pages/OcrResult";
 import { PinnedCapture } from "./pages/PinnedCapture";
 import "./styles.css";
+import "./workspace.css";
 
 const windowMode = new URLSearchParams(window.location.search).get("window");
 

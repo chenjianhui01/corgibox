@@ -543,6 +543,15 @@ async fn recognize_capture(
         created_at: Utc::now().to_rfc3339(),
     })?;
     let copied = !silent.unwrap_or(false) && copy_text(&result.text).is_ok();
+    let payload = build_payload(
+        &document,
+        &input_path.display().to_string(),
+        capture.width,
+        capture.height,
+        copied,
+        auto_translate.unwrap_or(false),
+    );
+    let payload = present_ocr_result(&app, payload, silent.unwrap_or(false))?;
     let _ = store.append(
         LogLevel::Info,
         "ocr",
@@ -556,18 +565,10 @@ async fn recognize_capture(
             result.confidence.unwrap_or_default(),
             result.duration_ms,
             started.elapsed().as_millis(),
-            copied
+            payload.copied_to_clipboard
         ),
     );
-    let payload = build_payload(
-        &document,
-        &input_path.display().to_string(),
-        capture.width,
-        capture.height,
-        copied,
-        auto_translate.unwrap_or(false),
-    );
-    present_ocr_result(&app, payload, silent.unwrap_or(false))
+    Ok(payload)
 }
 
 fn present_ocr_result(

@@ -492,3 +492,71 @@ mod tests {
         assert_eq!(editor_window_size(300, 200), (360.0, 344.0));
     }
 }
+
+pub fn toggle_quick_panel(app: &AppHandle) {
+    if let Some(panel) = app.get_webview_window("quick-panel") {
+        let _ = panel.close();
+        return;
+    }
+    if let Err(error) = open_quick_panel(app) {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog()
+            .message(format!("打开剪贴板快速面板失败：{error}"))
+            .show(|_| {});
+    }
+}
+
+fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    let previous = objc2_app_kit::NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+        .filter(|pid| *pid != std::process::id() as i32);
+    let panel = WebviewWindowBuilder::new(
+        app,
+        "quick-panel",
+        WebviewUrl::App("quick-panel.html".into()),
+    )
+    .title("剪贴板快速面板")
+    .inner_size(610.0, 488.0)
+    .visible(false)
+    .decorations(false)
+    .always_on_top(true)
+    .resizable(false)
+    .skip_taskbar(true)
+    .accept_first_mouse(true)
+    .visible_on_all_workspaces(true)
+    .build()?;
+    if let Some(monitor) = app
+        .cursor_position()
+        .ok()
+        .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+    {
+        let area = monitor.work_area();
+        let size = panel.outer_size()?;
+        panel.set_position(PhysicalPosition::new(
+            area.position.x + (area.size.width.saturating_sub(size.width) / 2) as i32,
+            area.position.y + (area.size.height.saturating_sub(size.height) / 3) as i32,
+        ))?;
+    } else {
+        panel.center()?;
+    }
+    let target = panel.clone();
+    panel.on_window_event(move |event| match event {
+        tauri::WindowEvent::Focused(false) => {
+            let _ = target.destroy();
+        }
+        #[cfg(target_os = "macos")]
+        tauri::WindowEvent::CloseRequested { .. } => {
+            use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+            if let Some(app) =
+                previous.and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+            {
+                let _ = app.activateWithOptions(NSApplicationActivationOptions::empty());
+            }
+        }
+        _ => {}
+    });
+    panel.show()?;
+    panel.set_focus()
+}

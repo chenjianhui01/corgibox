@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -19,8 +19,8 @@ pub const CLIPBOARD_INTERVAL_FREQUENT_MS: u64 = 500;
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct ShortcutSettings {
+    pub quick_panel: String,
     pub region_capture: String,
-    pub region_capture_alt: String,
     pub window_capture: String,
     pub window_capture_alt: String,
     pub fullscreen_capture: String,
@@ -32,8 +32,8 @@ pub struct ShortcutSettings {
 impl Default for ShortcutSettings {
     fn default() -> Self {
         Self {
+            quick_panel: "Control+Alt+Space".into(),
             region_capture: "F1".to_string(),
-            region_capture_alt: "Control+Alt+A".to_string(),
             window_capture: String::new(),
             window_capture_alt: String::new(),
             fullscreen_capture: "Control+Alt+F".to_string(),
@@ -47,8 +47,8 @@ impl Default for ShortcutSettings {
 impl ShortcutSettings {
     fn normalize(&self) -> Result<Self, String> {
         let mut normalized = self.clone();
+        normalized.quick_panel = normalized.quick_panel.trim().to_string();
         normalized.region_capture = normalized.region_capture.trim().to_string();
-        normalized.region_capture_alt = normalized.region_capture_alt.trim().to_string();
         normalized.window_capture = normalized.window_capture.trim().to_string();
         normalized.window_capture_alt = normalized.window_capture_alt.trim().to_string();
         // 旧版默认键不再占用，全局自定义键仍可在设置中修改或清除。
@@ -93,11 +93,6 @@ impl ShortcutSettings {
             (ShortcutAction::RegionCapture, "截图", &self.region_capture),
             (
                 ShortcutAction::RegionCapture,
-                "截图备用",
-                &self.region_capture_alt,
-            ),
-            (
-                ShortcutAction::RegionCapture,
                 "截图旧快捷键",
                 &self.window_capture,
             ),
@@ -121,6 +116,11 @@ impl ShortcutSettings {
                 ShortcutAction::SilentScreenshotOcr,
                 "静默截图 OCR",
                 &self.silent_screenshot_ocr,
+            ),
+            (
+                ShortcutAction::QuickPanel,
+                "剪贴板快速面板",
+                &self.quick_panel,
             ),
         ]
     }
@@ -160,6 +160,7 @@ fn is_function_key(key: Code) -> bool {
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct AppSettings {
+    pub tray_click: TrayClick,
     pub clipboard_interval_ms: u64,
     pub clipboard_paused: bool,
     pub history_auto_cleanup_days: u64,
@@ -169,9 +170,19 @@ pub struct AppSettings {
     pub shortcuts: ShortcutSettings,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TrayClick {
+    #[default]
+    Main,
+    Capture,
+    QuickPanel,
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            tray_click: TrayClick::Main,
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
             clipboard_paused: false,
             history_auto_cleanup_days: 0,
@@ -201,6 +212,7 @@ impl AppSettings {
             return Err("存储预警上限仅支持关闭、1GB、2GB 或 5GB".to_string());
         }
         Ok(Self {
+            tray_click: self.tray_click,
             clipboard_interval_ms: self.clipboard_interval_ms,
             clipboard_paused: self.clipboard_paused,
             history_auto_cleanup_days: self.history_auto_cleanup_days,
@@ -214,6 +226,7 @@ impl AppSettings {
 
 #[derive(Clone)]
 pub struct SettingsStore {
+    changes: Arc<tauri::async_runtime::Mutex<()>>,
     path: PathBuf,
     settings: Arc<Mutex<AppSettings>>,
 }
@@ -224,10 +237,17 @@ impl SettingsStore {
         let settings = fs::read_to_string(&path)
             .ok()
             .and_then(|value| serde_json::from_str::<AppSettings>(&value).ok())
-            .and_then(|value| value.normalize().ok())
+            .and_then(|mut value| {
+                // 新增默认键与老用户的自定义键冲突时优先保留原配置。
+                if value.shortcuts.normalize().is_err() {
+                    value.shortcuts.quick_panel.clear();
+                }
+                value.normalize().ok()
+            })
             .unwrap_or_default();
         Self {
             path,
+            changes: Default::default(),
             settings: Arc::new(Mutex::new(settings)),
         }
     }
@@ -293,7 +313,8 @@ impl HistoryMaintenanceStore {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum ShortcutAction {
+pub(crate) enum ShortcutAction {
+    QuickPanel,
     RegionCapture,
     FullscreenCapture,
     LongCapture,
@@ -357,8 +378,9 @@ fn register_shortcut(
         .map_err(|error| format!("{label}快捷键“{accelerator}”注册失败：{error}"))
 }
 
-fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
+pub(crate) fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
     match action {
+        ShortcutAction::QuickPanel => crate::windows::toggle_quick_panel(app),
         ShortcutAction::RegionCapture => crate::unified_capture_overlay::start_background(
             app.clone(),
             crate::unified_capture_overlay::UnifiedCaptureIntent::Region,
@@ -388,6 +410,20 @@ pub fn get_app_settings(store: State<'_, SettingsStore>) -> AppSettings {
 }
 
 #[tauri::command]
+pub async fn toggle_clipboard_monitor(app: AppHandle) -> Result<bool, String> {
+    let store = app.state::<SettingsStore>();
+    let _change = store.changes.lock().await;
+    let mut settings = store.snapshot();
+    let paused = !settings.clipboard_paused;
+    settings.clipboard_paused = paused;
+    store.commit(settings)?;
+    app.state::<ClipboardMonitorState>().set_paused(paused);
+    crate::menu::refresh(app.clone());
+    let _ = app.emit("clipboard-paused", paused);
+    Ok(paused)
+}
+
+#[tauri::command]
 pub async fn update_app_settings(
     app: AppHandle,
     store: State<'_, SettingsStore>,
@@ -397,38 +433,50 @@ pub async fn update_app_settings(
     log: State<'_, LogStore>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
-    let normalized = settings.normalize()?;
+    let _change = store.changes.lock().await;
     let previous = store.snapshot();
+    let mut normalized = settings.normalize()?;
+    // 监听状态由独立的即时操作维护，不能被尚未保存的表单覆盖。
+    normalized.clipboard_paused = previous.clipboard_paused;
+    let shortcuts_changed = normalized.shortcuts != previous.shortcuts;
     let store = store.inner().clone();
     let clipboard = clipboard.inner().clone();
     let log = log.inner().clone();
-    let register_app = app.clone();
-    let next_for_registration = normalized.clone();
-    let previous_for_registration = previous.clone();
+    if shortcuts_changed {
+        let register_app = app.clone();
+        let next_for_registration = normalized.clone();
+        let previous_for_registration = previous.clone();
 
-    tauri::async_runtime::spawn_blocking(move || {
-        replace_shortcuts(
-            &register_app,
-            &next_for_registration,
-            &previous_for_registration,
-        )
-    })
-    .await
-    .map_err(|error| format!("快捷键更新任务异常：{error}"))??;
-
+        tauri::async_runtime::spawn_blocking(move || {
+            replace_shortcuts(
+                &register_app,
+                &next_for_registration,
+                &previous_for_registration,
+            )
+        })
+        .await
+        .map_err(|error| format!("快捷键更新任务异常：{error}"))??;
+    }
     if let Err(error) = store.commit(normalized.clone()) {
-        let _ = replace_shortcuts(&app, &previous, &normalized);
+        if shortcuts_changed {
+            let _ = replace_shortcuts(&app, &previous, &normalized);
+        }
         return Err(error);
     }
 
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
-    clipboard.set_paused(normalized.clipboard_paused);
-    schedule_automatic_cleanup(
-        database.inner().clone(),
-        normalized.clone(),
-        log.clone(),
-        maintenance.inner().clone(),
-    );
+    crate::menu::refresh(app.clone());
+    if normalized.history_auto_cleanup_days != previous.history_auto_cleanup_days
+        || normalized.history_preserve_favorites != previous.history_preserve_favorites
+        || normalized.history_preserve_pinned != previous.history_preserve_pinned
+    {
+        schedule_automatic_cleanup(
+            database.inner().clone(),
+            normalized.clone(),
+            log.clone(),
+            maintenance.inner().clone(),
+        );
+    }
     let _ = log.append(
         LogLevel::Info,
         "settings",
@@ -639,9 +687,29 @@ mod tests {
     }
 
     #[test]
+    fn ignores_retired_capture_shortcut_and_preserves_custom_primary() {
+        let shortcuts: ShortcutSettings = serde_json::from_str(
+            r#"{"regionCapture":"F8","regionCaptureAlt":"F9","longCapture":"F9"}"#,
+        )
+        .unwrap();
+        let shortcuts = shortcuts.normalize().unwrap();
+        let capture_keys: Vec<_> = shortcuts
+            .bindings()
+            .into_iter()
+            .filter_map(|(action, _, key)| {
+                (matches!(action, ShortcutAction::RegionCapture) && !key.is_empty()).then_some(key)
+            })
+            .collect();
+        assert_eq!(capture_keys, ["F8"]);
+        assert_eq!(shortcuts.long_capture, "F9");
+        let saved = serde_json::to_value(&shortcuts).unwrap();
+        assert!(saved.get("regionCaptureAlt").is_none());
+    }
+
+    #[test]
     fn rejects_duplicate_shortcuts() {
         let mut settings = AppSettings::default();
-        settings.shortcuts.region_capture_alt = "F1".to_string();
+        settings.shortcuts.fullscreen_capture = "F1".to_string();
         assert!(settings.normalize().is_err());
     }
 
@@ -673,7 +741,22 @@ mod tests {
     }
 
     #[test]
-    fn loads_legacy_settings_without_quick_panel_or_pause() {
+    fn new_default_never_replaces_an_existing_custom_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{"clipboardPaused":true,"shortcuts":{"regionCapture":"Control+Alt+Space"}}"#,
+        )
+        .unwrap();
+        let loaded = SettingsStore::load(dir.path().to_path_buf()).snapshot();
+        assert!(loaded.clipboard_paused);
+        assert_eq!(loaded.shortcuts.region_capture, "Control+Alt+Space");
+        assert_eq!(loaded.shortcuts.quick_panel, "");
+        assert_eq!(loaded.tray_click, TrayClick::Main);
+    }
+
+    #[test]
+    fn loads_legacy_settings_without_pause() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("settings.json"),

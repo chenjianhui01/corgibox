@@ -494,6 +494,10 @@ pub fn export_diagnostics(store: State<'_, LogStore>) -> Result<String, String> 
 
 #[tauri::command]
 pub fn show_window(app: AppHandle, label: String) -> Result<(), String> {
+    if label == "quick-panel" {
+        crate::windows::toggle_quick_panel(&app);
+        return Ok(());
+    }
     let target_label = match label.as_str() {
         "logs" | "settings" => "main",
         other => other,

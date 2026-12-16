@@ -628,9 +628,9 @@ describe("统一截图覆盖层", () => {
     );
   });
 
-  it("截图 OCR 模式在选区完成后自动执行 OCR", async () => {
+  it.each(["ocr", "silent-ocr"] as const)("%s 模式在选区完成后直接提交对应动作", async (intent) => {
     const { container } = render(
-      <CaptureOverlayV2 displayId={1} intent="ocr" />,
+      <CaptureOverlayV2 displayId={1} intent={intent} />,
     );
     await waitFor(() =>
       expect(container.querySelector("img.is-final")).not.toBeNull(),
@@ -673,7 +673,7 @@ describe("统一截图覆盖层", () => {
         "freeze-1",
         1,
         expect.objectContaining({ x: 100, y: 100, width: 500, height: 400 }),
-        "ocr",
+        intent,
       ),
     );
   });

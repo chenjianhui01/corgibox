@@ -25,9 +25,10 @@ pub async fn finalize_capture_record_with_image(
     database: Database,
     record: CaptureRecord,
     image: image::DynamicImage,
+    copy_image: bool,
 ) -> Result<CaptureRecord, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        finalize_capture(&app, &store, &database, record, image)
+        finalize_capture(&app, &store, &database, record, image, copy_image)
     })
     .await
     .map_err(|error| format!("截图后处理任务异常：{error}"))?
@@ -39,13 +40,14 @@ fn finalize_capture(
     database: &Database,
     mut record: CaptureRecord,
     image: image::DynamicImage,
+    copy_image: bool,
 ) -> Result<CaptureRecord, String> {
     let finalize_started = Instant::now();
     let preview_started = Instant::now();
     let preview = database.save_capture_preview(&record.id, &image);
     let preview_ms = preview_started.elapsed().as_millis();
     let clipboard_started = Instant::now();
-    let copied_to_clipboard = copy_pixels(app, image.into_rgba8()).is_ok();
+    let copied_to_clipboard = copy_image && copy_pixels(app, image.into_rgba8()).is_ok();
     let clipboard_ms = clipboard_started.elapsed().as_millis();
     record.copied_to_clipboard = Some(copied_to_clipboard);
     database

@@ -25,6 +25,7 @@ pub struct Database {
 pub struct ActivityQuery {
     pub kind: Option<String>,
     pub favorite_only: bool,
+    pub clipboard_type: Option<String>,
     pub query: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
@@ -703,6 +704,7 @@ impl Database {
                   )
                   AND (?5 IS NULL OR a.created_at >= ?5)
                   AND (?6 IS NULL OR a.created_at < ?6)
+                  AND (?9 IS NULL OR b.content_type = ?9)
                 ORDER BY a.pinned DESC, a.created_at DESC
                 LIMIT ?4 OFFSET ?7
                 ",
@@ -712,6 +714,7 @@ impl Database {
         let ActivityQuery {
             kind,
             favorite_only,
+            clipboard_type,
             query,
             limit,
             offset,
@@ -732,7 +735,8 @@ impl Database {
                     start_at,
                     end_at,
                     offset,
-                    fts_query
+                    fts_query,
+                    clipboard_type
                 ],
                 activity_from_row,
             )
@@ -753,6 +757,7 @@ impl Database {
         let ActivityQuery {
             kind,
             favorite_only,
+            clipboard_type,
             query,
             start_at,
             end_at,
@@ -777,6 +782,8 @@ impl Database {
                   )
                   AND (?4 IS NULL OR a.created_at >= ?4)
                   AND (?5 IS NULL OR a.created_at < ?5)
+                  AND (?7 IS NULL OR EXISTS (SELECT 1 FROM clipboard_details b
+                       WHERE b.activity_id = a.id AND b.content_type = ?7))
                 ",
                 params![
                     kind,
@@ -784,7 +791,8 @@ impl Database {
                     keyword,
                     start_at,
                     end_at,
-                    fts_query
+                    fts_query,
+                    clipboard_type
                 ],
                 |row| row.get::<_, i64>(0),
             )
@@ -2842,6 +2850,18 @@ mod tests {
         })
         .unwrap();
 
+        for (filter, expected) in [("image", 1), ("text", 0)] {
+            let page = db
+                .activity_page(ActivityQuery {
+                    kind: Some("clipboard".into()),
+                    clipboard_type: Some(filter.into()),
+                    limit: Some(1),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(page.total, expected);
+            assert_eq!(page.items.len(), expected);
+        }
         let preview = db.get_clipboard_preview("clip-image-preview").unwrap();
         assert_eq!(preview.content_type, "image");
         assert_eq!(preview.width, Some(16));

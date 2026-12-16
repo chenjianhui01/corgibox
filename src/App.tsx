@@ -1,142 +1,197 @@
 import {
   Clipboard,
+  ClipboardList,
   Crop,
   Heart,
-  ListFilter,
-  ScrollText,
+  History,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pause,
+  Play,
   Settings,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { BrandLogo } from "./components/BrandLogo";
-import { appInfo } from "./lib/tauri";
+import {
+  getAppSettings,
+  showWindow,
+  toggleClipboardMonitor,
+} from "./lib/tauri";
+import { useAppEvent } from "./lib/useAppEvent";
 import { ActivityView } from "./pages/ActivityView";
-import { LogsView } from "./pages/LogsView";
-import { SettingsView } from "./pages/SettingsView";
+import { SettingsView, type SettingsTab } from "./pages/SettingsView";
 
-type View =
-  | "activity"
-  | "screenshots"
-  | "clipboard"
-  | "favorites"
-  | "logs"
-  | "settings";
-
-const primaryItems = [
-  { id: "activity" as const, label: "全部活动", icon: ListFilter },
-  { id: "screenshots" as const, label: "截图", icon: Crop },
-  { id: "clipboard" as const, label: "剪贴板", icon: Clipboard },
-  { id: "favorites" as const, label: "收藏", icon: Heart },
-];
-
-const toolItems = [
-  { id: "logs" as const, label: "日志与诊断", icon: ScrollText },
-  { id: "settings" as const, label: "设置", icon: Settings },
-];
-
-const titles: Record<View, string> = {
-  activity: "全部活动",
-  screenshots: "截图",
-  clipboard: "剪贴板",
-  favorites: "收藏",
-  logs: "日志与诊断",
-  settings: "设置",
-};
+const sections = [
+  { id: "activity", label: "全部记录", icon: History },
+  { id: "screenshots", label: "截图", icon: Crop },
+  { id: "clipboard", label: "剪贴板", icon: Clipboard },
+  { id: "favorites", label: "收藏", icon: Heart },
+] as const;
+type View = (typeof sections)[number]["id"] | "settings";
 
 export default function App() {
-  const [view, setView] = useState<View>("activity");
-  const [version, setVersion] = useState("");
-
+  const [view, setView] = useState<View>(
+    () =>
+      sections.find((item) => item.id === localStorage.getItem("last-section"))
+        ?.id ?? "activity",
+  );
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem("sidebar") === "compact",
+  );
+  const [tab, setTab] = useState<SettingsTab>("general");
+  const [paused, setPaused] = useState<boolean | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [visited, setVisited] = useState(false);
+  const current = sections.find((item) => item.id === view);
   useEffect(() => {
-    let disposed = false;
-    void appInfo()
-      .then((info) => {
-        if (!disposed) {
-          setVersion(info.version);
-        }
-      })
-      .catch(() => {
-        // Browser preview does not expose the native version command.
-      });
-    return () => {
-      disposed = true;
+    void getAppSettings()
+      .then((next) => setPaused((p) => p ?? next.clipboardPaused))
+      .catch((e) => setError(String(e)));
+  }, []);
+  useEffect(() => {
+    if (view === "settings") setVisited(true);
+    else localStorage.setItem("last-section", view);
+    document.querySelector(".content")?.scrollTo?.(0, 0);
+  }, [view, tab]);
+  useAppEvent<boolean>("clipboard-paused", setPaused);
+  useAppEvent<string>("navigate", (page) => {
+    if (page === "logs" || page === "about" || page === "settings") {
+      setTab(page === "settings" ? "general" : page);
+      setView("settings");
+    } else if (sections.some(({ id }) => id === page)) setView(page as View);
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey && event.key === "," && !event.defaultPrevented) {
+        event.preventDefault();
+        setView("settings");
+      }
     };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  useEffect(() => {
-    if (!("__TAURI_INTERNALS__" in window)) {
-      return;
+  const toggle = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      setPaused(await toggleClipboardMonitor());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
     }
-
-    let unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      unlisten = await listen<string>("navigate", (event) => {
-        if (event.payload in titles) {
-          setView(event.payload as View);
-        }
-      });
-    });
-
-    return () => unlisten?.();
-  }, []);
-
+  };
+  const collapseLabel = collapsed ? "展开侧栏" : "收起侧栏";
+  const monitorLabel = paused ? "恢复剪贴板监听" : "暂停剪贴板监听";
   return (
-    <main className="app-shell">
+    <main className={collapsed ? "app-shell compact" : "app-shell"}>
       <aside className="sidebar">
         <div className="brand">
-          <BrandLogo />
-          <div>
-            <strong>柯基盒</strong>
-            <span>CorgiBox</span>
-          </div>
+          {!collapsed && (
+            <>
+              <BrandLogo />
+              <div>
+                <strong>柯基盒</strong>
+                <span>CorgiBox</span>
+              </div>
+            </>
+          )}
+          <button
+            aria-label={collapseLabel}
+            title={collapseLabel}
+            onClick={() => {
+              localStorage.setItem("sidebar", collapsed ? "wide" : "compact");
+              setCollapsed(!collapsed);
+            }}
+          >
+            {collapsed ? (
+              <PanelLeftOpen size={16} />
+            ) : (
+              <PanelLeftClose size={16} />
+            )}
+          </button>
         </div>
-
         <nav aria-label="主要导航">
-          <p className="nav-label">内容</p>
-          {primaryItems.map(({ id, label, icon: Icon }) => (
+          {sections.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               className={view === id ? "active" : ""}
               aria-current={view === id ? "page" : undefined}
+              aria-label={label}
+              title={label}
               onClick={() => setView(id)}
             >
               <Icon size={17} />
-              {label}
-            </button>
-          ))}
-          <p className="nav-label">工具</p>
-          {toolItems.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={view === id ? "active" : ""}
-              aria-current={view === id ? "page" : undefined}
-              onClick={() => setView(id)}
-            >
-              <Icon size={17} />
-              {label}
+              {!collapsed && label}
             </button>
           ))}
         </nav>
-
-        <div className="sidebar-footer">
-          <span className="status-dot" />
-          <span>本机运行</span>
-          {version && <small>v{version}</small>}
-        </div>
+        <nav className="sidebar-tools" aria-label="常用操作">
+          <button
+            aria-label="剪贴板快速面板"
+            title="剪贴板快速面板"
+            onClick={() =>
+              void showWindow("quick-panel").catch((e) => setError(String(e)))
+            }
+          >
+            <ClipboardList size={17} />
+            {!collapsed && "快速面板"}
+          </button>
+          <button
+            aria-label="设置"
+            title="设置 ⌘,"
+            className={view === "settings" ? "active" : ""}
+            onClick={() => setView("settings")}
+          >
+            <Settings size={17} />
+            {!collapsed && "设置"}
+          </button>
+          <button
+            className="monitor-toggle"
+            aria-label={monitorLabel}
+            title={monitorLabel}
+            disabled={busy || paused === null}
+            onClick={() => void toggle()}
+          >
+            <i className={paused ? "status-dot paused" : "status-dot"} />
+            {!collapsed && (
+              <>
+                {paused === null
+                  ? "读取状态中"
+                  : paused
+                    ? "监听已暂停"
+                    : "正在监听剪贴板"}
+                {paused ? <Play size={13} /> : <Pause size={13} />}
+              </>
+            )}
+          </button>
+          {error && (
+            <small role="alert" onClick={() => setError("")}>
+              {error}
+            </small>
+          )}
+        </nav>
       </aside>
-
       <section className="content">
-        {view === "logs" ? (
-          <LogsView />
-        ) : view === "settings" ? (
-          <SettingsView />
-        ) : view === "clipboard" ? (
-          <ActivityView title={titles[view]} kind="clipboard" />
-        ) : view === "screenshots" ? (
-          <ActivityView title={titles[view]} kind="capture" />
-        ) : view === "favorites" ? (
-          <ActivityView title={titles[view]} favoritesOnly />
-        ) : (
-          <ActivityView title={titles[view]} />
+        {current && (
+          <ActivityView
+            key={view}
+            title={current.label}
+            kind={
+              view === "screenshots"
+                ? "capture"
+                : view === "clipboard"
+                  ? "clipboard"
+                  : undefined
+            }
+            favoritesOnly={view === "favorites"}
+          />
+        )}
+        {(visited || !current) && (
+          <div hidden={!!current}>
+            <SettingsView tab={tab} onTabChange={setTab} active={!current} />
+          </div>
         )}
       </section>
     </main>
