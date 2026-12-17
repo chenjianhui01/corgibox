@@ -1,5 +1,5 @@
+import { Select } from "../components/Controls";
 import {
-  ChevronDown,
   FolderOpen,
   HardDrive,
   RefreshCw,
@@ -421,46 +421,38 @@ export function StorageSettings({
               <div className="storage-cleanup-options">
                 <label>
                   自动清理
-                  <div className="settings-select">
-                    <select
-                      aria-label="自动清理历史策略"
-                      value={settings.historyAutoCleanupDays}
-                      onChange={(event) =>
-                        updateHistorySettings({
-                          historyAutoCleanupDays: Number(event.target.value),
-                        })
-                      }
-                    >
-                      <option value="0">关闭</option>
-                      <option value="30">保留 30 天</option>
-                      <option value="90">保留 90 天</option>
-                      <option value="180">保留 180 天</option>
-                      <option value="365">保留 365 天</option>
-                    </select>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </div>
+                  <Select
+                    aria-label="自动清理历史策略"
+                    value={settings.historyAutoCleanupDays}
+                    onChange={(event) =>
+                      updateHistorySettings({
+                        historyAutoCleanupDays: Number(event.target.value),
+                      })
+                    }
+                  >
+                    <option value="0">关闭</option>
+                    <option value="30">保留 30 天</option>
+                    <option value="90">保留 90 天</option>
+                    <option value="180">保留 180 天</option>
+                    <option value="365">保留 365 天</option>
+                  </Select>
                 </label>
                 <label>
                   容量预警
-                  <div className="settings-select">
-                    <select
-                      aria-label="存储容量预警"
-                      value={settings.historyStorageWarningBytes}
-                      onChange={(event) =>
-                        updateHistorySettings({
-                          historyStorageWarningBytes: Number(
-                            event.target.value,
-                          ),
-                        })
-                      }
-                    >
-                      <option value="0">关闭</option>
-                      <option value={1024 ** 3}>1 GB</option>
-                      <option value={2 * 1024 ** 3}>2 GB</option>
-                      <option value={5 * 1024 ** 3}>5 GB</option>
-                    </select>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </div>
+                  <Select
+                    aria-label="存储容量预警"
+                    value={settings.historyStorageWarningBytes}
+                    onChange={(event) =>
+                      updateHistorySettings({
+                        historyStorageWarningBytes: Number(event.target.value),
+                      })
+                    }
+                  >
+                    <option value="0">关闭</option>
+                    <option value={1024 ** 3}>1 GB</option>
+                    <option value={2 * 1024 ** 3}>2 GB</option>
+                    <option value={5 * 1024 ** 3}>5 GB</option>
+                  </Select>
                 </label>
                 <label className="storage-checkbox">
                   <input
@@ -501,40 +493,34 @@ export function StorageSettings({
               <div className="storage-cleanup-options">
                 <label>
                   清理范围
-                  <div className="settings-select">
-                    <select
-                      aria-label="历史清理类型"
-                      value={cleanupKind}
-                      onChange={(event) =>
-                        setCleanupKind(
-                          event.target.value as "all" | "capture" | "clipboard",
-                        )
-                      }
-                    >
-                      <option value="all">全部历史</option>
-                      <option value="capture">仅截图</option>
-                      <option value="clipboard">仅剪贴板</option>
-                    </select>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </div>
+                  <Select
+                    aria-label="历史清理类型"
+                    value={cleanupKind}
+                    onChange={(event) =>
+                      setCleanupKind(
+                        event.target.value as "all" | "capture" | "clipboard",
+                      )
+                    }
+                  >
+                    <option value="all">全部历史</option>
+                    <option value="capture">仅截图</option>
+                    <option value="clipboard">仅剪贴板</option>
+                  </Select>
                 </label>
                 <label>
                   清理早于
-                  <div className="settings-select">
-                    <select
-                      aria-label="历史清理时间范围"
-                      value={cleanupDays}
-                      onChange={(event) =>
-                        setCleanupDays(Number(event.target.value))
-                      }
-                    >
-                      <option value="30">30 天</option>
-                      <option value="90">90 天</option>
-                      <option value="180">180 天</option>
-                      <option value="365">365 天</option>
-                    </select>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </div>
+                  <Select
+                    aria-label="历史清理时间范围"
+                    value={cleanupDays}
+                    onChange={(event) =>
+                      setCleanupDays(Number(event.target.value))
+                    }
+                  >
+                    <option value="30">30 天</option>
+                    <option value="90">90 天</option>
+                    <option value="180">180 天</option>
+                    <option value="365">365 天</option>
+                  </Select>
                 </label>
                 <label className="storage-checkbox">
                   <input

@@ -1,8 +1,9 @@
+import { useHistoryPage } from "../lib/useHistoryPage";
+import { Select, FailureNotice } from "../components/Controls";
 import { useSearchHighlight } from "../components/SearchHighlight";
 import {
   ArrowUpToLine,
   CalendarDays,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clipboard,
@@ -11,6 +12,7 @@ import {
   Eye,
   GalleryVerticalEnd,
   Heart,
+  History,
   LayoutGrid,
   List,
   Ellipsis,
@@ -41,7 +43,6 @@ import {
   deleteActivities,
   getClipboardPreview,
   isTauri,
-  listActivityPage,
   openCaptureEditor,
   openScreenCaptureSettings,
   ocrRecognizeCapture,
@@ -53,13 +54,47 @@ import {
   toggleActivityFavorite,
   toggleActivityPinned,
 } from "../lib/tauri";
-import type { ActivityRecord, CaptureMode, ClipboardPreview } from "../types";
+import type {
+  ActivityRecord,
+  ActivityQuery,
+  CaptureMode,
+  ClipboardPreview,
+} from "../types";
 
 interface ActivityViewProps {
   title?: string;
   kind?: "capture" | "clipboard";
   favoritesOnly?: boolean;
+  onBrowseAll?: () => void;
 }
+
+const emptyStates = {
+  all: {
+    icon: Crop,
+    title: "还没有活动记录",
+    description: "截图和剪贴板内容会自动保存在这里。",
+  },
+  capture: {
+    icon: Crop,
+    title: "还没有截图",
+    description: "开始截图后，可在这里查看和管理截图。",
+  },
+  clipboard: {
+    icon: Clipboard,
+    title: "还没有剪贴板记录",
+    description: "复制文本或图片后，内容会显示在这里。",
+  },
+  favorites: {
+    icon: Heart,
+    title: "还没有收藏",
+    description: "点击记录上的爱心图标，将常用内容收藏到这里。",
+  },
+  filtered: {
+    icon: Search,
+    title: "没有符合条件的记录",
+    description: "请调整搜索关键词或筛选条件。",
+  },
+};
 
 function dayGroup(item: ActivityRecord) {
   if (item.pinned) return "置顶";
@@ -141,23 +176,6 @@ function buildDateRange(
     endAt: storageTimestamp(tomorrow),
     invalid: false,
   };
-}
-
-function statusTone(message: string): "info" | "success" | "error" {
-  if (/失败|错误|需要|无法|拒绝/.test(message)) {
-    return "error";
-  }
-  if (/已|完成|成功/.test(message)) {
-    return "success";
-  }
-  return "info";
-}
-
-function shouldShowStatusToast(message: string, permissionDenied: boolean) {
-  if (permissionDenied || message.includes("无法预览")) {
-    return true;
-  }
-  return /(OCR|翻译)/i.test(message) && /(失败|异常|错误|超时)/.test(message);
 }
 
 function formatTime(value: string) {
@@ -273,8 +291,12 @@ export function ActivityView({
   title = "全部记录",
   kind,
   favoritesOnly = false,
+  onBrowseAll,
 }: ActivityViewProps) {
-  const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [source, setSource] = useState("");
+  const [contentType, setContentType] =
+    useState<ActivityQuery["contentType"]>();
+  const [composing, setComposing] = useState(false);
   const [busyMode, setBusyMode] = useState<CaptureMode | null>(null);
   const [status, setStatus] = useState("");
   const [permissionDenied, setPermissionDenied] = useState(false);
@@ -355,9 +377,7 @@ export function ActivityView({
     const value = Number(localStorage.getItem("page-size"));
     return [20, 50, 100].includes(value) ? value : 20;
   });
-  const [total, setTotal] = useState(0);
   const [debouncedQuery, setDebouncedQuery] = useState("");
-  const [loading, setLoading] = useState(true);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -366,130 +386,121 @@ export function ActivityView({
     useState<ClipboardPreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
-  const requestSequence = useRef(0);
   const previewRequestSequence = useRef(0);
   const dateRange = useMemo(
     () => buildDateRange(timeRange, customStart, customEnd),
     [customEnd, customStart, timeRange],
   );
+  const params = useMemo<ActivityQuery>(
+    () => ({
+      kind,
+      favoriteOnly: favoritesOnly,
+      contentType,
+      sourceApp: source ? source.slice(1) : undefined,
+      query: debouncedQuery.trim() || undefined,
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      startAt: dateRange.startAt,
+      endAt: dateRange.endAt,
+    }),
+    [
+      kind,
+      favoritesOnly,
+      source,
+      contentType,
+      debouncedQuery,
+      pageSize,
+      page,
+      dateRange,
+    ],
+  );
+  const {
+    activities,
+    total,
+    loading,
+    loadError,
+    loadActivities,
+    sources,
+    sourceError,
+    loadSources,
+  } = useHistoryPage(params, dateRange.invalid, setPage);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   useEffect(() => {
-    const timeout = window.setTimeout(() => setDebouncedQuery(query), 180);
+    if (source && !sources.includes(source.slice(1))) {
+      setSource("");
+      setPage(1);
+    }
+  }, [source, sources]);
+
+  useEffect(() => {
+    if (composing || query === debouncedQuery) return;
+    const timeout = window.setTimeout(() => {
+      setDebouncedQuery(query);
+      setPage(1);
+    }, 180);
     return () => window.clearTimeout(timeout);
-  }, [query]);
+  }, [query, composing, debouncedQuery]);
 
   useEffect(() => {
     if (!status) {
       return;
     }
     const timeout = window.setTimeout(
-      () => setStatus(""),
+      () => {
+        setStatus("");
+        setPermissionDenied(false);
+      },
       permissionDenied ? 8_000 : 3_200,
     );
     return () => window.clearTimeout(timeout);
   }, [permissionDenied, status]);
 
-  const loadActivities = useCallback(async () => {
-    const requestId = ++requestSequence.current;
-    if (dateRange.invalid) {
-      setActivities([]);
-      setTotal(0);
-      setLoading(false);
-      setStatus("开始日期不能晚于结束日期");
-      return;
-    }
-    setLoading(true);
-    try {
-      const result = await listActivityPage({
-        kind,
-        favoriteOnly: favoritesOnly,
-        query: debouncedQuery.trim() || undefined,
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-        startAt: dateRange.startAt,
-        endAt: dateRange.endAt,
-      });
-      if (requestId !== requestSequence.current) {
-        return;
-      }
-      setTotal(result.total);
-      if (result.items.length === 0 && page > 1) {
-        if (result.total === 0) {
-          setPage(1);
-        } else {
-          setPage((current) => Math.max(1, current - 1));
-        }
-        return;
-      }
-      setActivities(result.items);
-    } catch (error) {
-      if (requestId === requestSequence.current) {
-        setStatus(`读取历史失败：${String(error)}`);
-      }
-    } finally {
-      if (requestId === requestSequence.current) {
-        setLoading(false);
-      }
-    }
-  }, [
-    debouncedQuery,
-    dateRange.endAt,
-    dateRange.invalid,
-    dateRange.startAt,
-    favoritesOnly,
-    kind,
-    page,
-    pageSize,
-  ]);
-
-  useEffect(() => {
-    void loadActivities();
-  }, [loadActivities]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [favoritesOnly, kind]);
-
   useEffect(() => {
     setSelectionMode(false);
     setSelectedIds(new Set());
-  }, [customEnd, customStart, debouncedQuery, favoritesOnly, kind, timeRange]);
+  }, [
+    customEnd,
+    customStart,
+    debouncedQuery,
+    favoritesOnly,
+    kind,
+    timeRange,
+    source,
+    contentType,
+  ]);
 
-  const refresh = () => {
-    if (!document.hidden) void loadActivities();
-  };
-  useAppEvent("capture-completed", refresh);
-  useAppEvent("clipboard-updated", refresh);
   useAppEvent<string>("capture-failed", (error) => {
     setBusyMode(null);
     setStatus("截图失败 · " + error);
   });
-  useEffect(() => {
-    if (!isTauri()) return;
-    const refreshWhenVisible = refresh;
-    document.addEventListener("visibilitychange", refreshWhenVisible);
-    window.addEventListener("focus", refreshWhenVisible);
-
-    return () => {
-      document.removeEventListener("visibilitychange", refreshWhenVisible);
-      window.removeEventListener("focus", refreshWhenVisible);
-    };
-  }, [loadActivities]);
-
+  const editCapture = (id: string) =>
+    openCaptureEditor(id).catch((e) =>
+      setStatus("打开编辑器失败：" + String(e)),
+    );
+  const openPermissions = async () => {
+    try {
+      if (!(await requestScreenCapturePermission()))
+        await openScreenCaptureSettings();
+    } catch (e) {
+      setStatus("打开录屏权限设置失败：" + String(e));
+    }
+  };
   const runCapture = async (mode: Exclude<CaptureMode, "window">) => {
     setBusyMode(mode);
     setPermissionDenied(false);
-    setStatus("正在准备截图…");
+    setStatus("");
     try {
       await startUnifiedCapture(mode);
-      setStatus("单击选中窗口，或拖动框选区域…");
+      setStatus("");
     } catch (error) {
       const message = String(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
         setPermissionDenied(true);
         setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
-        await showScreenCapturePermissionDialog();
+        await showScreenCapturePermissionDialog().catch((e) =>
+          setStatus("权限提示失败：" + String(e)),
+        );
       } else {
         setStatus(`截图失败：${message}`);
       }
@@ -501,7 +512,7 @@ export function ActivityView({
   const handleLongCapture = async () => {
     setBusyMode("long");
     setPermissionDenied(false);
-    setStatus("请选择滚动区域，确认后向下滚动拼接…");
+    setStatus("");
     try {
       await startUnifiedCapture("long");
     } catch (error) {
@@ -509,7 +520,9 @@ export function ActivityView({
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
         setPermissionDenied(true);
         setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
-        await showScreenCapturePermissionDialog();
+        await showScreenCapturePermissionDialog().catch((e) =>
+          setStatus("权限提示失败：" + String(e)),
+        );
       } else {
         setStatus(`长截图失败：${message}`);
       }
@@ -521,7 +534,7 @@ export function ActivityView({
   const handleFavorite = async (item: ActivityRecord) => {
     try {
       await toggleActivityFavorite(item.id);
-      await loadActivities();
+      await loadActivities([item.id]);
     } catch (error) {
       setStatus(`收藏失败：${String(error)}`);
     }
@@ -530,7 +543,7 @@ export function ActivityView({
   const handlePin = async (item: ActivityRecord) => {
     try {
       await toggleActivityPinned(item.id);
-      await loadActivities();
+      await loadActivities([item.id]);
     } catch (error) {
       setStatus(`置顶失败：${String(error)}`);
     }
@@ -539,7 +552,7 @@ export function ActivityView({
   const handlePinToDesktop = async (id: string) => {
     try {
       await pinCapture(id);
-      setStatus("截图已固定到桌面");
+      setStatus("");
     } catch (error) {
       setStatus(`固定到桌面失败：${String(error)}`);
     }
@@ -548,11 +561,9 @@ export function ActivityView({
   const handleCopy = async (item: ActivityRecord) => {
     try {
       await copyActivity(item.id);
-      setStatus("内容已复制到剪贴板");
-      return true;
+      setStatus("");
     } catch (error) {
       setStatus(`复制失败：${String(error)}`);
-      return false;
     }
   };
 
@@ -566,7 +577,13 @@ export function ActivityView({
 
   const handleClipboardPreview = async (item: ActivityRecord) => {
     if (item.kind === "capture" && !item.path) {
-      setStatus("截图正在处理，暂时无法预览");
+      if (previewItem) {
+        previewRequestSequence.current++;
+        setPreviewItem(item);
+        setClipboardPreview(null);
+        setPreviewLoading(false);
+        setPreviewError("截图正在处理，请稍后重试");
+      } else setStatus("截图正在处理，暂时无法预览");
       return;
     }
     const requestId = ++previewRequestSequence.current;
@@ -616,21 +633,21 @@ export function ActivityView({
   }, [activities, closeClipboardPreview, previewItem]);
 
   const handleOcr = async (item: ActivityRecord) => {
-    setStatus("正在打开 OCR 结果…");
+    setStatus("");
     try {
       await ocrRecognizeCapture({
         captureId: item.id,
         force: false,
         options: { mode: "raw" },
       });
-      setStatus("OCR 结果已打开");
+      setStatus("");
     } catch (error) {
       setStatus(`OCR 失败：${String(error)}`);
     }
   };
 
   const handleScreenshotOcr = async () => {
-    setStatus("请选择要识别的屏幕区域…");
+    setStatus("");
     try {
       await startScreenshotOcr();
     } catch (error) {
@@ -639,13 +656,12 @@ export function ActivityView({
   };
 
   const handleDelete = async (item: ActivityRecord) => {
-    if (!(await confirmAction("确认删除这条记录？", "删除记录"))) {
-      return;
-    }
     try {
+      if (!(await confirmAction("确认删除这条记录？", "删除记录"))) return;
       await deleteActivity(item.id);
-      setStatus("记录已删除");
-      await loadActivities();
+      void loadSources();
+      setStatus("");
+      await loadActivities([item.id]);
     } catch (error) {
       setStatus(`删除失败：${String(error)}`);
     }
@@ -701,11 +717,12 @@ export function ActivityView({
       ) {
         return;
       }
-      const deleted = await deleteActivities([...selectedIds]);
+      await deleteActivities([...selectedIds]);
+      void loadSources();
       setSelectedIds(new Set());
       setSelectionMode(false);
-      setStatus(`已删除 ${deleted} 条记录`);
-      await loadActivities();
+      setStatus("");
+      await loadActivities([...selectedIds]);
     } catch (error) {
       setStatus(`批量删除失败：${String(error)}`);
     } finally {
@@ -714,7 +731,19 @@ export function ActivityView({
   };
 
   const highlight = useSearchHighlight(debouncedQuery);
-  const hasActiveFilters = query.trim() !== "" || timeRange !== "all";
+  const hasActiveFilters =
+    query.trim() !== "" || timeRange !== "all" || !!source || !!contentType;
+  const empty =
+    emptyStates[
+      hasActiveFilters
+        ? "filtered"
+        : favoritesOnly
+          ? "favorites"
+          : (kind ?? "all")
+    ];
+  const previewIndex = activities.findIndex(
+    (row) => row.id === previewItem?.id,
+  );
   const allCurrentPageSelected =
     activities.length > 0 &&
     activities.every((item) => selectedIds.has(item.id));
@@ -731,7 +760,10 @@ export function ActivityView({
   };
 
   const clearFilters = () => {
+    setContentType(undefined);
+    setSource("");
     setQuery("");
+    setDebouncedQuery("");
     setTimeRange("all");
     setCustomStart("");
     setCustomEnd("");
@@ -779,15 +811,57 @@ export function ActivityView({
           <input
             ref={search}
             type="search"
-            placeholder="搜索标题、来源或文字"
+            placeholder="搜索历史"
+            title="搜索标题、来源或文字"
             value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(1);
-            }}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onChange={(event) => setQuery(event.target.value)}
           />
           {!query && <kbd>⌘F</kbd>}
         </label>
+        <Select
+          className="icon-text-button"
+          aria-label="内容类型"
+          value={contentType ?? ""}
+          onChange={(e) => {
+            setContentType(
+              (e.target.value || undefined) as ActivityQuery["contentType"],
+            );
+            setPage(1);
+          }}
+        >
+          <option value="">全部类型</option>
+          {kind !== "capture" && (
+            <>
+              <option value="text">文本</option>
+              <option value="image">图片</option>
+            </>
+          )}
+          {kind !== "clipboard" && (
+            <>
+              {!kind && <option value="capture">全部截图</option>}
+              <option value="long">长图</option>
+              <option value="ocr">已识别文字</option>
+            </>
+          )}
+        </Select>
+        <Select
+          className="icon-text-button"
+          aria-label="来源应用"
+          value={source}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setPage(1);
+          }}
+        >
+          <option value="">全部来源</option>
+          {sources.map((name) => (
+            <option key={name} value={"@" + name}>
+              {name || "未知来源"}
+            </option>
+          ))}
+        </Select>
         <div className="date-filter">
           <button
             className="icon-text-button"
@@ -920,32 +994,44 @@ export function ActivityView({
             </button>
           </div>
         )}
-        {loading && activities.length === 0 ? (
+        {sourceError && (
+          <FailureNotice
+            message={sourceError}
+            retry={() => void loadSources()}
+          />
+        )}
+        {loadError ? (
+          <FailureNotice
+            message={loadError}
+            retry={dateRange.invalid ? undefined : () => void loadActivities()}
+          />
+        ) : loading && activities.length === 0 ? (
           <div className="empty-state compact" aria-live="polite">
             <h2>正在读取历史</h2>
             <p>请稍候。</p>
           </div>
         ) : activities.length === 0 ? (
           <div className="empty-state compact">
-            <div className="empty-illustration">
-              <Crop size={28} />
-              <Clipboard size={16} />
+            <div className="empty-illustration" aria-hidden="true">
+              <empty.icon size={30} />
+              {empty === emptyStates.all && <Clipboard size={16} />}
             </div>
-            <h2>
-              {hasActiveFilters ? "没有符合条件的记录" : "还没有活动记录"}
-            </h2>
-            <p>
-              {hasActiveFilters
-                ? "调整搜索关键词、类型或时间范围后再试。"
-                : "从一次截图开始。之后的 OCR、翻译和剪贴板内容都会按时间归档。"}
-            </p>
-            <div className="empty-actions">
-              {hasActiveFilters ? (
-                <button className="secondary-button" onClick={clearFilters}>
-                  <X size={16} />
-                  清除筛选
+            <h2>{empty.title}</h2>
+            <p>{empty.description}</p>
+            {hasActiveFilters ? (
+              <button className="secondary-button" onClick={clearFilters}>
+                <X size={14} />
+                清除筛选
+              </button>
+            ) : favoritesOnly ? (
+              onBrowseAll && (
+                <button className="primary-button" onClick={onBrowseAll}>
+                  <History size={16} />
+                  浏览全部记录
                 </button>
-              ) : (
+              )
+            ) : (
+              kind !== "clipboard" && (
                 <button
                   className="primary-button"
                   disabled={busyMode !== null}
@@ -954,8 +1040,8 @@ export function ActivityView({
                   <Crop size={16} />
                   {busyMode ? "正在截图…" : "开始截图"}
                 </button>
-              )}
-            </div>
+              )
+            )}
           </div>
         ) : (
           <>
@@ -1009,7 +1095,7 @@ export function ActivityView({
                         if (selectionMode) {
                           toggleActivitySelection(item.id);
                         } else if (item.kind === "capture") {
-                          void openCaptureEditor(item.id);
+                          void editCapture(item.id);
                         } else {
                           void handleCopy(item);
                         }
@@ -1098,9 +1184,7 @@ export function ActivityView({
                         </button>
                         {item.kind === "capture" && (
                           <>
-                            <button
-                              onClick={() => void openCaptureEditor(item.id)}
-                            >
+                            <button onClick={() => void editCapture(item.id)}>
                               <Pencil size={15} />
                               标注截图
                             </button>
@@ -1140,23 +1224,21 @@ export function ActivityView({
               <div>
                 <label>
                   每页
-                  <span className="page-size-select">
-                    <select
-                      className="icon-text-button"
-                      aria-label="每页记录数"
-                      value={pageSize}
-                      onChange={(event) => {
-                        localStorage.setItem("page-size", event.target.value);
-                        setPageSize(Number(event.target.value));
-                        setPage(1);
-                      }}
-                    >
-                      <option value={20}>20 条</option>
-                      <option value={50}>50 条</option>
-                      <option value={100}>100 条</option>
-                    </select>
-                    <ChevronDown size={14} aria-hidden="true" />
-                  </span>
+                  <Select
+                    wrapperClass="page-size-select"
+                    className="icon-text-button"
+                    aria-label="每页记录数"
+                    value={pageSize}
+                    onChange={(event) => {
+                      localStorage.setItem("page-size", event.target.value);
+                      setPageSize(Number(event.target.value));
+                      setPage(1);
+                    }}
+                  >
+                    <option value={20}>20 条</option>
+                    <option value={50}>50 条</option>
+                    <option value={100}>100 条</option>
+                  </Select>
                 </label>
                 <button
                   className="icon-text-button"
@@ -1182,18 +1264,20 @@ export function ActivityView({
         )}
       </section>
 
-      {status && shouldShowStatusToast(status, permissionDenied) && (
+      {status && !previewItem && (
         <Toast
           message={status}
-          tone={statusTone(status)}
-          onClose={() => setStatus("")}
+          tone="error"
+          onClose={() => {
+            setStatus("");
+            setPermissionDenied(false);
+          }}
           action={
             permissionDenied ? (
               <button
                 className="app-toast-action"
                 onClick={() => {
-                  void requestScreenCapturePermission();
-                  void openScreenCaptureSettings();
+                  void openPermissions();
                 }}
               >
                 打开屏幕录制设置
@@ -1204,12 +1288,20 @@ export function ActivityView({
       )}
       {previewItem && (
         <ClipboardPreviewDialog
+          key={previewItem.id}
+          index={previewIndex}
+          total={activities.length}
+          onRetry={() => void handleClipboardPreview(previewItem)}
+          onStep={(delta) => {
+            const next = activities[previewIndex + delta];
+            if (next) void handleClipboardPreview(next);
+          }}
           item={previewItem}
           preview={clipboardPreview}
           loading={previewLoading}
           error={previewError}
           onClose={closeClipboardPreview}
-          onCopy={() => handleCopy(previewItem)}
+          onCopy={() => copyActivity(previewItem.id)}
         />
       )}
     </div>

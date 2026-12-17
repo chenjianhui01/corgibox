@@ -4,7 +4,7 @@ use arboard::Clipboard;
 use chrono::Utc;
 use regex::Regex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -27,6 +27,7 @@ impl MonitorGate {
 
 #[derive(Clone)]
 pub struct ClipboardMonitorState {
+    wake: Arc<Condvar>,
     gate: Arc<Mutex<MonitorGate>>,
     interval_ms: Arc<AtomicU64>,
     suppressed_hash: Arc<Mutex<Option<String>>>,
@@ -39,6 +40,7 @@ impl ClipboardMonitorState {
             .lock()
             .unwrap()
             .transition(paused, clipboard_change_count());
+        self.wake.notify_one();
     }
 
     pub fn set_excluded_apps(&self, apps: Vec<String>) {
@@ -88,6 +90,7 @@ pub fn start_monitor(
 ) -> ClipboardMonitorState {
     let interval_ms = Arc::new(AtomicU64::new(interval_ms));
     let state = ClipboardMonitorState {
+        wake: Default::default(),
         gate: Arc::new(Mutex::new(MonitorGate {
             paused,
             baseline: clipboard_change_count(),
@@ -121,14 +124,15 @@ pub fn start_monitor(
             };
             let mut last_change_count: Option<i64> = None;
             loop {
-                let (paused, generation) = {
-                    let mut state = monitor.gate.lock().unwrap();
+                let generation = {
+                    let state = monitor.gate.lock().unwrap();
+                    let mut state = monitor.wake.wait_while(state, |gate| gate.paused).unwrap();
                     if let Some(baseline) = state.baseline.take() {
                         last_change_count = Some(baseline);
                     }
-                    (state.paused, state.generation)
+                    state.generation
                 };
-                if !paused {
+                objc2::rc::autoreleasepool(|_| {
                     let change = clipboard_change_count();
                     if change.is_none() || change != last_change_count {
                         last_change_count = change;
@@ -153,7 +157,7 @@ pub fn start_monitor(
                             }
                         }
                     }
-                }
+                });
                 sleep_for_interval(&monitor.interval_ms);
             }
         })

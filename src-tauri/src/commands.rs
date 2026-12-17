@@ -42,10 +42,14 @@ pub fn request_screen_capture_permission() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn open_screen_capture_settings() -> Result<(), String> {
+pub fn open_screen_capture_settings(accessibility: Option<bool>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let result = Command::new("open")
-        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        .arg(if accessibility.unwrap_or(false) {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        } else {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        })
         .spawn();
 
     #[cfg(not(target_os = "macos"))]
@@ -56,7 +60,15 @@ pub fn open_screen_capture_settings() -> Result<(), String> {
 
     result
         .map(|_| ())
-        .map_err(|error| format!("无法打开屏幕录制设置：{error}"))
+        .map_err(|error| format!("无法打开系统权限设置：{error}"))
+}
+
+#[tauri::command]
+pub async fn activity_sources(database: State<'_, Database>) -> Result<Vec<String>, String> {
+    let db = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.activity_sources())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -282,13 +294,16 @@ pub fn copy_clipboard_selection(
 
 #[tauri::command]
 pub async fn get_clipboard_preview(
+    page: Option<usize>,
     database: State<'_, Database>,
     id: String,
 ) -> Result<ClipboardPreview, String> {
     let db = database.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || db.get_clipboard_preview(&id))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        db.get_clipboard_preview(&id, page.unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -295,11 +295,13 @@ export async function confirmAction(
   });
 }
 
-export async function openScreenCaptureSettings(): Promise<void> {
+export async function openScreenCaptureSettings(
+  accessibility = false,
+): Promise<void> {
   if (!isTauri()) {
     return;
   }
-  await invoke("open_screen_capture_settings");
+  await invoke("open_screen_capture_settings", { accessibility });
 }
 
 export async function listActivities(
@@ -344,10 +346,19 @@ export async function copyClipboardSelection(text: string): Promise<void> {
   await invoke("copy_clipboard_selection", { text });
 }
 
+export async function activitySources(): Promise<string[]> {
+  return isTauri() ? invoke<string[]>("activity_sources") : [];
+}
+export async function runtimeDiagnostics(retry = false) {
+  return invoke<import("../types").RuntimeDiagnostics>("runtime_diagnostics", {
+    retry,
+  });
+}
 export async function getClipboardPreview(
   id: string,
+  page = 0,
 ): Promise<ClipboardPreview> {
-  return invoke<ClipboardPreview>("get_clipboard_preview", { id });
+  return invoke<ClipboardPreview>("get_clipboard_preview", { id, page });
 }
 
 export async function getCaptureImage(id: string): Promise<CaptureImage> {

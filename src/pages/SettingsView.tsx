@@ -1,3 +1,4 @@
+import { Select } from "../components/Controls";
 import { LogsView } from "./LogsView";
 import { StorageSettings } from "./StorageSettings";
 import { useAppEvent } from "../lib/useAppEvent";
@@ -6,7 +7,6 @@ import {
   Settings2,
   BadgeCheck,
   Check,
-  ChevronDown,
   Clipboard,
   KeyRound,
   Keyboard,
@@ -599,7 +599,7 @@ export function SettingsView({
         </div>
       )}
       {tab === "logs" ? (
-        <LogsView />
+        active && <LogsView />
       ) : tab === "about" ? (
         <section
           className="settings-section"
@@ -886,22 +886,19 @@ export function SettingsView({
                   </label>
                   <label>
                     <span>目标语言</span>
-                    <div className="settings-select">
-                      <select
-                        value={translationConfig.targetLanguage}
-                        onChange={(event) =>
-                          updateTranslationConfig({
-                            targetLanguage: event.target
-                              .value as TranslationModelConfig["targetLanguage"],
-                          })
-                        }
-                      >
-                        <option value="auto">自动中英互译</option>
-                        <option value="zh-Hans">简体中文</option>
-                        <option value="en">English</option>
-                      </select>
-                      <ChevronDown size={14} aria-hidden="true" />
-                    </div>
+                    <Select
+                      value={translationConfig.targetLanguage}
+                      onChange={(event) =>
+                        updateTranslationConfig({
+                          targetLanguage: event.target
+                            .value as TranslationModelConfig["targetLanguage"],
+                        })
+                      }
+                    >
+                      <option value="auto">自动中英互译</option>
+                      <option value="zh-Hans">简体中文</option>
+                      <option value="en">English</option>
+                    </Select>
                   </label>
                   <label className="translation-glossary">
                     <span>术语表</span>

@@ -1,5 +1,6 @@
+import { RuntimeStatus } from "../components/RuntimeStatus";
+import { Select } from "../components/Controls";
 import {
-  ChevronDown,
   Download,
   FolderOpen,
   RefreshCcw,
@@ -115,15 +116,15 @@ export function LogsView({ initialLogs }: LogsViewProps) {
   };
 
   const handleClear = async () => {
-    if (
-      !(await confirmAction(
-        "确认清空本地日志？此操作不会删除截图和剪贴板历史。",
-        "清空日志",
-      ))
-    ) {
-      return;
-    }
     try {
+      if (
+        !(await confirmAction(
+          "确认清空本地日志？此操作不会删除截图和剪贴板历史。",
+          "清空日志",
+        ))
+      ) {
+        return;
+      }
       await clearLogs();
       request.current++;
       setBusy(false);
@@ -150,7 +151,11 @@ export function LogsView({ initialLogs }: LogsViewProps) {
           </button>
           <button
             className="icon-text-button"
-            onClick={() => void openLogsFolder()}
+            onClick={() =>
+              void openLogsFolder().catch((e) =>
+                setStatus("打开日志目录失败：" + String(e)),
+              )
+            }
           >
             <FolderOpen size={16} />
             日志目录
@@ -172,6 +177,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
         </div>
       </header>
 
+      {isTauri() && <RuntimeStatus />}
       <div className="filter-bar log-filters">
         <label className="search-field">
           <Search size={16} />
@@ -185,38 +191,32 @@ export function LogsView({ initialLogs }: LogsViewProps) {
         </label>
         <label>
           <span>按模块筛选</span>
-          <span className="settings-select">
-            <select
-              className="icon-text-button"
-              aria-label="按模块筛选"
-              value={moduleFilter}
-              onChange={(event) => setModuleFilter(event.target.value)}
-            >
-              {options.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} aria-hidden="true" />
-          </span>
+          <Select
+            className="icon-text-button"
+            aria-label="按模块筛选"
+            value={moduleFilter}
+            onChange={(event) => setModuleFilter(event.target.value)}
+          >
+            {options.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
         </label>
         <label>
           <span>按级别筛选</span>
-          <span className="settings-select">
-            <select
-              className="icon-text-button"
-              aria-label="按级别筛选"
-              value={levelFilter}
-              onChange={(event) => setLevelFilter(event.target.value)}
-            >
-              <option value="all">全部级别</option>
-              <option value="info">信息</option>
-              <option value="warn">警告</option>
-              <option value="error">错误</option>
-            </select>
-            <ChevronDown size={14} aria-hidden="true" />
-          </span>
+          <Select
+            className="icon-text-button"
+            aria-label="按级别筛选"
+            value={levelFilter}
+            onChange={(event) => setLevelFilter(event.target.value)}
+          >
+            <option value="all">全部级别</option>
+            <option value="info">信息</option>
+            <option value="warn">警告</option>
+            <option value="error">错误</option>
+          </Select>
         </label>
       </div>
 

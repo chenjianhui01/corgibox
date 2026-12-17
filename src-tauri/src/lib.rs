@@ -217,10 +217,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            settings::runtime_diagnostics,
             commands::request_screen_capture_permission,
             commands::open_screen_capture_settings,
             commands::read_logs,
             commands::write_diagnostic_log,
+            commands::activity_sources,
             commands::list_activities,
             commands::list_activity_page,
             commands::toggle_activity_favorite,

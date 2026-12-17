@@ -19,6 +19,7 @@ import {
 } from "../lib/tauri";
 import { useAppEvent } from "../lib/useAppEvent";
 import type { ActivityRecord } from "../types";
+import { FailureNotice } from "../components/Controls";
 import { QuickPreview } from "./QuickPreview";
 
 const timestamp = new Intl.DateTimeFormat("zh-CN", {
@@ -36,6 +37,11 @@ const tabs = [
 export function QuickPanel() {
   const [tab, setTab] = useState<(typeof tabs)[number][0]>("all");
   const [query, setQuery] = useState("");
+  const [composing, setComposing] = useState(false);
+  const deferredRefresh = useRef(false);
+  const previousFilter = useRef("");
+  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  const selection = useRef({ id: "", index: 0 });
   const [items, setItems] = useState<ActivityRecord[]>([]);
   const [index, setIndex] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -49,6 +55,20 @@ export function QuickPanel() {
   const copying = useRef(false);
   const current = items[index];
   const highlight = useSearchHighlight(query);
+  useLayoutEffect(() => {
+    selection.current = { id: current?.id ?? "", index };
+  }, [index, current]);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!node) return;
+    const saved = anchor.current;
+    anchor.current = null;
+    if (saved) {
+      const i = items.findIndex((r) => r.id === saved.id);
+      const row = document.getElementById("clip-" + i)?.parentElement;
+      if (row) node.scrollTop += row.getBoundingClientRect().top - saved.offset;
+    }
+  }, [items]);
 
   // macOS 的部分输入法会先发送 beforeinput，再发送键码为 229 的空格键事件。
   // 只在空搜索框拦截单独的空格，拼音选词和多词查询仍交给输入法。
@@ -70,12 +90,19 @@ export function QuickPanel() {
   }, []);
 
   useAppEvent("clipboard-updated", () => {
-    if (!previewing) setRefresh((value) => value + 1);
+    if (previewing) deferredRefresh.current = true;
+    else setRefresh((value) => value + 1);
   });
   useEffect(() => {
+    if (composing) return;
     let stale = false;
-    setLoading(true);
-    scrollTop.current = 0;
+    const filter = JSON.stringify([tab, query]);
+    const preserve = previousFilter.current === filter;
+    if (!preserve) {
+      setLoading(true);
+      scrollTop.current = 0;
+      if (list.current) list.current.scrollTop = 0;
+    }
     setError("");
     const timer = window.setTimeout(
       () => {
@@ -88,13 +115,37 @@ export function QuickPanel() {
         })
           .then((rows) => {
             if (!stale) {
+              if (preserve && previewRoot.current) {
+                deferredRefresh.current = true;
+                return;
+              }
+              previousFilter.current = filter;
+              const before = selection.current;
+              const i = preserve
+                ? rows.findIndex((r) => r.id === before.id)
+                : -1;
+              const active = document.getElementById(
+                "clip-" + before.index,
+              )?.parentElement;
+              if (i >= 0 && active && list.current?.scrollTop) {
+                anchor.current = {
+                  id: before.id,
+                  offset: active.getBoundingClientRect().top,
+                };
+              }
               setItems(rows);
-              setIndex(0);
+              setIndex(
+                !preserve
+                  ? 0
+                  : i >= 0
+                    ? i
+                    : Math.max(0, Math.min(before.index, rows.length - 1)),
+              );
             }
           })
           .catch((e) => {
             if (!stale) {
-              setItems([]);
+              if (!preserve) setItems([]);
               setError(String(e));
             }
           })
@@ -102,13 +153,13 @@ export function QuickPanel() {
             if (!stale) setLoading(false);
           });
       },
-      query ? 120 : 0,
+      query ? 120 : preserve ? 65 : 0,
     );
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, tab, refresh]);
+  }, [query, tab, refresh, composing]);
 
   useLayoutEffect(() => {
     if (previewing) previewRoot.current?.focus({ preventScroll: true });
@@ -131,6 +182,10 @@ export function QuickPanel() {
   const back = () => {
     setError("");
     setPreviewing(false);
+    if (deferredRefresh.current) {
+      deferredRefresh.current = false;
+      setRefresh((v) => v + 1);
+    }
   };
   const step = (delta: number) => {
     if (loading) return;
@@ -146,7 +201,14 @@ export function QuickPanel() {
     }
   };
 
-  const close = () => getCurrentWindow().close();
+  const close = async () => {
+    try {
+      await getCurrentWindow().close();
+    } catch (e) {
+      copying.current = false;
+      setError("关闭快速面板失败：" + String(e));
+    }
+  };
   const copy = async (item?: ActivityRecord, selection?: string) => {
     if (!item || loading || copying.current) return;
     copying.current = true;
@@ -215,6 +277,8 @@ export function QuickPanel() {
             aria-label="搜索剪贴板"
             placeholder="搜索剪贴板内容或来源应用"
             value={query}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
             onChange={(e) => setQuery(e.target.value)}
             aria-controls="quick-list"
             aria-activedescendant={current ? "clip-" + index : undefined}
@@ -247,7 +311,12 @@ export function QuickPanel() {
           )}
         </nav>
         <section ref={list} id="quick-list" aria-busy={loading}>
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <FailureNotice
+              message={error}
+              retry={!items.length ? () => setRefresh((v) => v + 1) : undefined}
+            />
+          )}
           {loading ? (
             <p>正在搜索…</p>
           ) : items.length === 0 && !error ? (

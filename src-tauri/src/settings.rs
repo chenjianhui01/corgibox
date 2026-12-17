@@ -333,6 +333,65 @@ pub(crate) enum ShortcutAction {
     SilentScreenshotOcr,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutDiagnostic {
+    label: String,
+    accelerator: String,
+    registered: bool,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeDiagnostics {
+    accessibility: bool,
+    screen_recording: bool,
+    shortcuts: Vec<ShortcutDiagnostic>,
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> u8;
+}
+
+#[tauri::command]
+pub async fn runtime_diagnostics(
+    app: AppHandle,
+    store: State<'_, SettingsStore>,
+    retry: bool,
+) -> Result<RuntimeDiagnostics, String> {
+    let _change = store.changes.lock().await;
+    let saved = store.snapshot();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut shortcuts = Vec::new();
+        for (action, label, accelerator) in saved.shortcuts.bindings() {
+            if accelerator.is_empty() {
+                continue;
+            }
+            let error = if retry && !app.global_shortcut().is_registered(accelerator) {
+                register_shortcut(&app, action, label, accelerator).err()
+            } else {
+                None
+            };
+            shortcuts.push(ShortcutDiagnostic {
+                label: label.into(),
+                accelerator: accelerator.into(),
+                registered: app.global_shortcut().is_registered(accelerator),
+                error,
+            });
+        }
+        RuntimeDiagnostics {
+            // 仅查询当前应用的权限，不弹出授权对话框。
+            accessibility: unsafe { AXIsProcessTrusted() != 0 },
+            screen_recording: core_graphics::access::ScreenCaptureAccess.preflight(),
+            shortcuts,
+        }
+    })
+    .await
+    .map_err(|e| format!("诊断失败：{e}"))
+}
+
 pub fn install_shortcuts(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
     if let Err(error) = app.global_shortcut().unregister_all() {
         return Err(format!("无法更新全局快捷键：{error}"));

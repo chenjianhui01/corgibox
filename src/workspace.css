@@ -265,7 +265,10 @@ kbd {
   tab-size: 4;
   /* 正好五行时保留末行，超过五行才在第五行渐隐。 */
   --fade: clamp(0px, 100% - 105px, 21px);
-  mask-image: linear-gradient(#000 calc(105px - var(--fade)), transparent 105px);
+  mask-image: linear-gradient(
+    #000 calc(105px - var(--fade)),
+    transparent 105px
+  );
 }
 .grid .text-thumbnail.short {
   align-items: center;
@@ -711,10 +714,6 @@ kbd {
   border-radius: 3px;
 }
 
-.clipboard-preview-body .large-preview {
-  height: min(600px, calc(100vh - 180px));
-  font-family: "SF Mono", monospace;
-}
 .large-preview .quick-line-numbers {
   overflow-anchor: none;
 }
@@ -793,4 +792,113 @@ kbd {
 }
 .text-page-controls button:disabled {
   opacity: 0.45;
+}
+
+.failure-notice {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  color: var(--danger);
+  padding: 14px;
+  font-size: 13px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.history-page .activity-filter-bar .search-field {
+  min-width: 130px;
+}
+.activity-filter-bar .settings-select select {
+  width: clamp(104px, 10vw, 148px);
+  height: 36px;
+  padding-right: 26px;
+  text-overflow: ellipsis;
+}
+.activity-filter-bar .settings-select + .settings-select select {
+  width: clamp(108px, 12vw, 180px);
+}
+.activity-filter-bar .settings-select svg {
+  right: 8px;
+}
+.activity-filter-bar .search-field input {
+  min-width: 0;
+}
+.clipboard-preview-dialog.quick-viewer {
+  height: min(660px, calc(100vh - 60px));
+  grid-template-rows: 66px minmax(0, 1fr) 54px;
+}
+.clipboard-preview-dialog .clipboard-preview-heading p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clipboard-preview-dialog .clipboard-preview-header {
+  padding: 0 16px;
+}
+.clipboard-preview-dialog .quick-text-view {
+  font-family: "SF Mono", monospace;
+}
+.runtime-status {
+  padding: 0 14px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.runtime-status summary,
+.diagnostic-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  flex-wrap: wrap;
+}
+.runtime-status summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text);
+}
+.runtime-status summary::-webkit-details-marker {
+  display: none;
+}
+.runtime-status summary span:last-child {
+  margin-left: auto;
+  color: var(--accent-strong);
+}
+.runtime-status .ok {
+  color: var(--success);
+}
+.runtime-status .issue {
+  color: var(--danger);
+}
+.diagnostic-row {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.diagnostic-row strong {
+  min-width: 128px;
+  color: var(--text);
+}
+.diagnostic-row :last-child {
+  margin-left: auto;
+}
+.diagnostic-row:has(button) :first-child {
+  margin-right: auto;
+}
+.diagnostic-row:has(button) button {
+  margin-left: 0;
+}
+
+@media (max-width: 1000px) {
+  .history-page .activity-filter-bar .search-field kbd {
+    display: none;
+  }
+  .history-page .activity-filter-bar {
+    gap: 6px;
+  }
+}
+.history-page .activity-filter-bar .search-field svg {
+  flex-shrink: 0;
 }

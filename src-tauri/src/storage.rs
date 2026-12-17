@@ -1,3 +1,5 @@
+mod history;
+mod text_pages;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{Duration as ChronoDuration, Utc};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
@@ -17,6 +19,7 @@ pub struct Database {
     read_connection: Arc<Mutex<Connection>>,
     assets_dir: PathBuf,
     maintenance: Arc<Mutex<()>>,
+    count_cache: Arc<Mutex<Option<history::CachedCount>>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -26,6 +29,9 @@ pub struct ActivityQuery {
     pub kind: Option<String>,
     pub favorite_only: bool,
     pub clipboard_type: Option<String>,
+    pub source_app: Option<String>,
+    pub content_type: Option<String>,
+    pub retained_ids: Vec<String>,
     pub query: Option<String>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
@@ -100,12 +106,18 @@ pub struct ActivityRecord {
 #[serde(rename_all = "camelCase")]
 pub struct ActivityPage {
     pub items: Vec<ActivityRecord>,
+    pub order: Vec<String>,
     pub total: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardPreview {
+    pub page: usize,
+    pub page_count: usize,
+    pub first_line: usize,
+    pub lines: usize,
+    pub characters: usize,
     pub id: String,
     pub content_type: String,
     pub text: Option<String>,
@@ -271,6 +283,7 @@ impl Database {
             read_connection: connection.clone(),
             assets_dir: app_data_dir.join("assets"),
             maintenance: Arc::new(Mutex::new(())),
+            count_cache: Default::default(),
         };
         initializer.initialize()?;
         #[cfg(unix)]
@@ -293,6 +306,7 @@ impl Database {
             read_connection: Arc::new(Mutex::new(read_connection)),
             assets_dir: app_data_dir.join("assets"),
             maintenance: initializer.maintenance,
+            count_cache: Default::default(),
         })
     }
 
@@ -308,6 +322,7 @@ impl Database {
             read_connection: connection,
             assets_dir,
             maintenance: Arc::new(Mutex::new(())),
+            count_cache: Default::default(),
         };
         db.initialize()?;
         Ok(db)
@@ -432,12 +447,18 @@ impl Database {
             )
             .map_err(|error| error.to_string())?;
         ensure_column(&connection, "clipboard_details", "preview_path", "TEXT")?;
+        ensure_column(&connection, "clipboard_details", "preview_index", "TEXT")?;
         ensure_column(
             &connection,
             "translation_model_config",
             "glossary",
             "TEXT NOT NULL DEFAULT ''",
         )?;
+        connection
+            .execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_activities_source ON activities(source_app_name);",
+            )
+            .map_err(|e| e.to_string())?;
         let schema_version = connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .map_err(|error| error.to_string())?;
@@ -569,6 +590,7 @@ impl Database {
             return Ok(existing);
         }
 
+        let preview_index = text_pages::PageIndex::for_insert(&item.text)?;
         let search_text = format!(
             "{} {}",
             item.source_app_name.as_deref().unwrap_or_default(),
@@ -598,14 +620,14 @@ impl Database {
             let changed = transaction
                 .execute(
                     "INSERT INTO clipboard_details
-                     (activity_id, content_type, text_content, content_hash)
-                     VALUES (?1, 'text', ?2, ?3)
+                     (activity_id, content_type, text_content, content_hash, preview_index)
+                     VALUES (?1, 'text', ?2, ?3, ?4)
                      ON CONFLICT(content_hash) DO UPDATE SET
-                         activity_id = excluded.activity_id, content_type = excluded.content_type,
+                         activity_id = excluded.activity_id, content_type = excluded.content_type, preview_index = excluded.preview_index,
                          text_content = excluded.text_content, path = excluded.path,
                          preview_path = excluded.preview_path, width = excluded.width, height = excluded.height
                      WHERE NOT EXISTS (SELECT 1 FROM activities WHERE id = clipboard_details.activity_id)",
-                    params![item.id, item.text, item.content_hash],
+                    params![item.id, item.text, item.content_hash,preview_index],
                 )
                 .map_err(|error| error.to_string())?;
             if changed != 1 {
@@ -648,7 +670,7 @@ impl Database {
                      (activity_id, content_type, path, preview_path, width, height, content_hash)
                      VALUES (?1, 'image', ?2, ?3, ?4, ?5, ?6)
                      ON CONFLICT(content_hash) DO UPDATE SET
-                         activity_id = excluded.activity_id, content_type = excluded.content_type,
+                         activity_id = excluded.activity_id, content_type = excluded.content_type, preview_index = excluded.preview_index,
                          text_content = excluded.text_content, path = excluded.path,
                          preview_path = excluded.preview_path, width = excluded.width, height = excluded.height
                      WHERE NOT EXISTS (SELECT 1 FROM activities WHERE id = clipboard_details.activity_id)",
@@ -668,166 +690,6 @@ impl Database {
             transaction.commit().map_err(|error| error.to_string())?;
         }
         Ok(())
-    }
-
-    pub fn list_activities(&self, query: ActivityQuery) -> Result<Vec<ActivityRecord>, String> {
-        let connection = self.read_connection.lock().unwrap();
-        let mut statement = connection
-            .prepare(
-                "
-                SELECT
-                    a.id, a.kind, a.title, a.created_at, a.favorite, a.pinned,
-                    c.mode, COALESCE(c.width, b.width), COALESCE(c.height, b.height),
-                    substr(b.text_content, 1, 121),
-                    CASE
-                        WHEN c.content_version <> c.rendered_version THEN NULL
-                        WHEN c.annotated_path IS NOT NULL THEN c.annotated_path
-                        ELSE COALESCE(c.editor_base_path,c.path, b.path)
-                    END,
-                    COALESCE(c.preview_path, b.preview_path),
-                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path,
-                    CASE
-                        WHEN ?10 = '' THEN NULL
-                        -- 来源和标题也能命中。只从正文取片段，纯来源命中时返回 NULL。
-                        WHEN b.content_type = 'text' THEN
-                            substr(b.text_content, max(1, nullif(instr(lower(b.text_content),
-                                coalesce((
-                                    SELECT term.value FROM json_each(?11) AS term
-                                    WHERE instr(lower(a.title), term.value) = 0
-                                      AND instr(lower(coalesce(a.source_app_name, '')), term.value) = 0
-                                    LIMIT 1
-                                ), lower(?10))
-                            ), 0) - 14), 121)
-                        ELSE substr(a.search_text, max(1, instr(lower(a.search_text),lower(?10))-14), 120)
-                    END
-                FROM activities a
-                LEFT JOIN capture_details c ON c.activity_id = a.id
-                LEFT JOIN clipboard_details b ON b.activity_id = a.id
-                WHERE (?1 IS NULL OR a.kind = ?1)
-                  AND (?2 = 0 OR a.favorite = 1)
-                  AND (?8 IS NULL OR a.rowid IN (
-                      SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?8
-                  ))
-                  AND (?3 IS NULL OR NOT EXISTS (
-                      SELECT 1 FROM json_each(?3) AS term
-                      WHERE instr(lower(a.title), term.value) = 0
-                        AND instr(lower(a.search_text), term.value) = 0
-                  ))
-                  AND (?5 IS NULL OR a.created_at >= ?5)
-                  AND (?6 IS NULL OR a.created_at < ?6)
-                  AND (?9 IS NULL OR b.content_type = ?9)
-                ORDER BY a.pinned DESC, a.created_at DESC
-                LIMIT ?4 OFFSET ?7
-                ",
-            )
-            .map_err(|error| error.to_string())?;
-
-        let ActivityQuery {
-            kind,
-            favorite_only,
-            clipboard_type,
-            query,
-            limit,
-            offset,
-            start_at,
-            end_at,
-        } = query;
-        let input = query.as_deref().unwrap_or_default();
-        let terms = SearchTerms::new(input);
-        // 多词时先排除标题、来源能解释的词，再定位正文，只扫描一次大文本。
-        let mut words: Vec<_> = input
-            .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .collect();
-        words.sort_by_key(|word| std::cmp::Reverse(word.len()));
-        let body_terms = (words.len() > 1).then(|| serde_json::json!(words).to_string());
-        let limit = limit.unwrap_or(100).clamp(1, 500) as i64;
-        let offset = offset.unwrap_or_default() as i64;
-        let rows = statement
-            .query_map(
-                params![
-                    kind,
-                    favorite_only as i64,
-                    terms.short,
-                    limit,
-                    start_at,
-                    end_at,
-                    offset,
-                    terms.indexed,
-                    clipboard_type,
-                    terms.focus,
-                    body_terms,
-                ],
-                |row| {
-                    let mut record = activity_from_row(row)?;
-                    record.match_preview = row.get(15)?;
-                    // 多取一个字符判断是否截断，避免对大文本执行 length 或读取全文。
-                    let head_cut = truncate_preview(&mut record.text);
-                    record.preview_truncated = if record.match_preview.is_some() {
-                        truncate_preview(&mut record.match_preview)
-                    } else {
-                        head_cut
-                    };
-                    Ok(record)
-                },
-            )
-            .map_err(|error| error.to_string())?;
-
-        rows.map(|row| row.map_err(|error| error.to_string()))
-            .collect()
-    }
-
-    pub fn activity_page(&self, query: ActivityQuery) -> Result<ActivityPage, String> {
-        let total = self.count_activities(query.clone())?;
-        let items = self.list_activities(query)?;
-        Ok(ActivityPage { items, total })
-    }
-
-    fn count_activities(&self, query: ActivityQuery) -> Result<usize, String> {
-        let connection = self.read_connection.lock().unwrap();
-        let ActivityQuery {
-            kind,
-            favorite_only,
-            clipboard_type,
-            query,
-            start_at,
-            end_at,
-            ..
-        } = query;
-        let terms = SearchTerms::new(query.as_deref().unwrap_or_default());
-        connection
-            .query_row(
-                "
-                SELECT COUNT(*)
-                FROM activities a
-                WHERE (?1 IS NULL OR a.kind = ?1)
-                  AND (?2 = 0 OR a.favorite = 1)
-                  AND (?6 IS NULL OR a.rowid IN (
-                      SELECT rowid FROM activities_fts WHERE activities_fts MATCH ?6
-                  ))
-                  AND (?3 IS NULL OR NOT EXISTS (
-                      SELECT 1 FROM json_each(?3) AS term
-                      WHERE instr(lower(a.title), term.value) = 0
-                        AND instr(lower(a.search_text), term.value) = 0
-                  ))
-                  AND (?4 IS NULL OR a.created_at >= ?4)
-                  AND (?5 IS NULL OR a.created_at < ?5)
-                  AND (?7 IS NULL OR EXISTS (SELECT 1 FROM clipboard_details b
-                       WHERE b.activity_id = a.id AND b.content_type = ?7))
-                ",
-                params![
-                    kind,
-                    favorite_only as i64,
-                    terms.short,
-                    start_at,
-                    end_at,
-                    terms.indexed,
-                    clipboard_type
-                ],
-                |row| row.get::<_, i64>(0),
-            )
-            .map(|count| count.max(0) as usize)
-            .map_err(|error| error.to_string())
     }
 
     pub fn get_activity(&self, id: &str) -> Result<ActivityRecord, String> {
@@ -857,74 +719,6 @@ impl Database {
             .optional()
             .map_err(|error| error.to_string())?
             .ok_or_else(|| format!("活动不存在：{id}"))
-    }
-
-    pub fn get_clipboard_preview(&self, id: &str) -> Result<ClipboardPreview, String> {
-        let connection = self.read_connection.lock().unwrap();
-        let (content_type, text, path, width, height, created_at, source_app_name) = connection
-            .query_row(
-                "
-                SELECT
-                    b.content_type,
-                    b.text_content,
-                    b.path,
-                    b.width,
-                    b.height,
-                    a.created_at,
-                    a.source_app_name
-                FROM activities a
-                JOIN clipboard_details b ON b.activity_id = a.id
-                WHERE a.id = ?1 AND a.kind = 'clipboard'
-                ",
-                params![id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, Option<u32>>(3)?,
-                        row.get::<_, Option<u32>>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, Option<String>>(6)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| format!("剪贴板记录不存在：{id}"))?;
-
-        match content_type.as_str() {
-            "text" => {
-                let text = text
-                    .filter(|value| !value.is_empty())
-                    .ok_or_else(|| "剪贴板文本内容为空".to_string())?;
-                Ok(ClipboardPreview {
-                    id: id.to_string(),
-                    content_type,
-                    text: Some(text),
-                    image_path: None,
-                    width: None,
-                    height: None,
-                    created_at,
-                    source_app_name,
-                })
-            }
-            "image" => {
-                let image_path = path.ok_or_else(|| "剪贴板图片路径缺失".to_string())?;
-                let image_path = self.validate_clipboard_image_path(&image_path)?;
-                Ok(ClipboardPreview {
-                    id: id.to_string(),
-                    content_type,
-                    text: None,
-                    image_path: Some(image_path.display().to_string()),
-                    width,
-                    height,
-                    created_at,
-                    source_app_name,
-                })
-            }
-            _ => Err(format!("暂不支持预览该剪贴板类型：{content_type}")),
-        }
     }
 
     fn validate_clipboard_image_path(&self, value: &str) -> Result<PathBuf, String> {
@@ -1990,36 +1784,6 @@ fn refresh_search(connection: &Connection, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-struct SearchTerms<'a> {
-    indexed: Option<String>,
-    short: Option<String>,
-    focus: &'a str,
-}
-
-impl<'a> SearchTerms<'a> {
-    fn new(input: &'a str) -> Self {
-        let mut indexed = Vec::new();
-        let mut short = Vec::new();
-        let mut focus = "";
-        for word in input.split_whitespace() {
-            if word.len() > focus.len() {
-                focus = word;
-            }
-            if word.chars().nth(2).is_some() {
-                // FTS 只接收带引号的字面量，避免标点被解释成查询语法。
-                indexed.push(format!("\"{}\"", word.replace('"', "\"\"")));
-            } else {
-                short.push(word.to_ascii_lowercase());
-            }
-        }
-        Self {
-            indexed: (!indexed.is_empty()).then(|| indexed.join(" AND ")),
-            short: (!short.is_empty()).then(|| serde_json::json!(short).to_string()),
-            focus,
-        }
-    }
-}
-
 fn validate_annotations(annotations: &serde_json::Value) -> Result<String, String> {
     if !annotations.is_array() {
         return Err("标注数据格式无效".to_string());
@@ -2270,6 +2034,135 @@ mod tests {
         }
     }
     #[test]
+    fn text_pages_round_trip_without_loading_other_pages() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        let text = format!(
+            "{}{}🐶\r\n尾行\r最后\n",
+            "开始🧩\r\n".repeat(4001),
+            "a".repeat(98303)
+        );
+        db.record_clipboard_text(search_fixture("huge", &text, "2026-11-11"))
+            .unwrap();
+        for legacy in [false, true] {
+            if legacy {
+                db.connection
+                    .lock()
+                    .unwrap()
+                    .execute("UPDATE clipboard_details SET preview_index=NULL", [])
+                    .unwrap();
+            }
+            let initial = db.get_clipboard_preview("huge", 0).unwrap();
+            assert!(initial.page_count >= 4);
+            assert_eq!(initial.lines, 4005);
+            assert_eq!(
+                initial.characters,
+                text.replace("\r\n", "\n").chars().count()
+            );
+            let mut original = String::new();
+            for n in 0..initial.page_count {
+                let chunk = db.get_clipboard_preview("huge", n).unwrap();
+                assert_eq!(
+                    chunk.first_line,
+                    original
+                        .replace("\r\n", "\n")
+                        .replace('\r', "\n")
+                        .matches('\n')
+                        .count()
+                        + 1
+                );
+                let part = chunk.text.unwrap();
+                assert!(part.replace("\r\n", "\n").encode_utf16().count() <= 98304);
+                assert!(!(original.ends_with('\r') && part.starts_with('\n')));
+                original += &part;
+            }
+            assert_eq!(original, text);
+            assert!(db
+                .get_clipboard_preview("huge", initial.page_count)
+                .is_err());
+        }
+        assert_eq!(db.get_activity("huge").unwrap().text.unwrap(), text);
+    }
+
+    #[test]
+    fn sources_cover_all_history_and_disappear_only_after_last_deletion() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        assert!(db.activity_sources().unwrap().is_empty());
+        for (id, name) in [
+            ("a", Some("Safari")),
+            ("b", Some("Safari")),
+            ("c", Some("Notes")),
+            ("d", None),
+            ("e", Some("")),
+        ] {
+            let mut item = search_fixture(id, id, "2026-12-17");
+            item.source_app_name = name.map(str::to_owned);
+            db.record_clipboard_text(item).unwrap();
+        }
+        db.toggle_favorite("a").unwrap();
+        let filtered = db
+            .activity_page(ActivityQuery {
+                favorite_only: true,
+                source_app: Some("Safari".into()),
+                limit: Some(1),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(filtered.total, 1);
+        assert_eq!(db.activity_sources().unwrap(), vec!["Notes", "Safari", ""]);
+        db.delete_activity("a").unwrap();
+        assert_eq!(db.activity_sources().unwrap(), vec!["Notes", "Safari", ""]);
+        db.delete_activity("b").unwrap();
+        db.delete_activity("d").unwrap();
+        assert_eq!(db.activity_sources().unwrap(), vec!["Notes", ""]);
+        db.delete_activity("e").unwrap();
+        assert_eq!(db.activity_sources().unwrap(), vec!["Notes"]);
+    }
+
+    #[test]
+    fn history_filters_counts_and_deltas_follow_committed_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        for id in ["a", "b", "c"] {
+            db.record_clipboard_text(search_fixture(id, "中文项目 ABC", "2026-11-11"))
+                .unwrap();
+        }
+        let mut other = search_fixture("d", "中文项目 ABC", "2026-11-11");
+        other.source_app_name = None;
+        db.record_clipboard_text(other).unwrap();
+        let mut q = ActivityQuery {
+            kind: Some("clipboard".into()),
+            source_app: Some("Safari".into()),
+            content_type: Some("text".into()),
+            query: Some("项目 ab".into()),
+            limit: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(db.activity_sources().unwrap(), vec!["Safari", ""]);
+        let first = db.activity_page(q.clone()).unwrap();
+        assert_eq!(first.total, 3);
+        assert_eq!(first.order, vec!["c", "b"]);
+        q.retained_ids = first.order;
+        db.record_clipboard_text(search_fixture("e", "中文项目 ABC", "2026-11-12"))
+            .unwrap();
+        let next = db.activity_page(q.clone()).unwrap();
+        assert_eq!(next.total, 4);
+        assert_eq!(next.order, vec!["e", "c"]);
+        assert_eq!(next.items.len(), 1);
+        assert_eq!(next.items[0].id, "e");
+        db.delete_activity("e").unwrap();
+        assert_eq!(db.activity_page(q.clone()).unwrap().total, 3);
+        q.source_app = Some(String::new());
+        assert_eq!(db.activity_page(q.clone()).unwrap().order, vec!["d"]);
+        q.content_type = Some("image".into());
+        assert_eq!(db.activity_page(q.clone()).unwrap().total, 0);
+        q.source_app = Some("' OR 1=1 --".into());
+        q.content_type = None;
+        assert_eq!(db.activity_page(q).unwrap().total, 0);
+    }
+
+    #[test]
     fn trigram_upgrade_preserves_history_and_matches_middle_short_and_literal_terms() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(dir.path().into()).unwrap();
@@ -2323,7 +2216,10 @@ mod tests {
                 "{q}"
             );
         }
-        assert_eq!(db.get_clipboard_preview("one").unwrap().text, Some(content));
+        assert_eq!(
+            db.get_clipboard_preview("one", 0).unwrap().text,
+            Some(content)
+        );
         db.delete_activity("one").unwrap();
         assert!(db
             .list_activities(ActivityQuery {
@@ -3016,7 +2912,7 @@ mod tests {
             .ends_with("tailkeyword"));
         assert!(!page.items[0].preview_truncated);
         assert_eq!(
-            db.get_clipboard_preview("large").unwrap().text.as_ref(),
+            db.get_clipboard_preview("large", 0).unwrap().text.as_ref(),
             Some(&text)
         );
         assert_eq!(db.get_activity("large").unwrap().text, Some(text));
@@ -3069,7 +2965,7 @@ mod tests {
         })
         .unwrap();
 
-        let preview = db.get_clipboard_preview("clip-text-preview").unwrap();
+        let preview = db.get_clipboard_preview("clip-text-preview", 0).unwrap();
         assert_eq!(preview.content_type, "text");
         assert_eq!(preview.text.as_deref(), Some(text));
         assert_eq!(preview.source_app_name.as_deref(), Some("Safari"));
@@ -3114,7 +3010,7 @@ mod tests {
             assert_eq!(page.total, expected);
             assert_eq!(page.items.len(), expected);
         }
-        let preview = db.get_clipboard_preview("clip-image-preview").unwrap();
+        let preview = db.get_clipboard_preview("clip-image-preview", 0).unwrap();
         assert_eq!(preview.content_type, "image");
         assert_eq!(preview.width, Some(16));
         assert_eq!(preview.height, Some(12));
@@ -3234,6 +3130,16 @@ mod tests {
             })
             .unwrap();
         assert_eq!(document.capture_id, "capture-ocr");
+        let with_ocr = || {
+            db.activity_page(ActivityQuery {
+                content_type: Some("ocr".into()),
+                source_app: Some("Finder".into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .total
+        };
+        assert_eq!(with_ocr(), 1);
 
         let items = db
             .list_activities(ActivityQuery {
@@ -3269,6 +3175,7 @@ mod tests {
         );
         let shapes = serde_json::json!([{"tool":"redact"}]);
         db.save_capture_annotations("capture-ocr", &shapes).unwrap();
+        assert_eq!(with_ocr(), 0);
         assert_eq!(search("人工校对"), 0);
         assert!(db.get_activity("capture-ocr").unwrap().path.is_none());
         assert!(db.rendered_image("capture-ocr").is_err());

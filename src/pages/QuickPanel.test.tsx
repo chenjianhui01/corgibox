@@ -8,6 +8,10 @@ import {
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickPanel } from "./QuickPanel";
 
+const events = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("../lib/useAppEvent", () => ({
+  useAppEvent: (name: string, handler: () => void) => events.set(name, handler),
+}));
 const api = vi.hoisted(() => ({
   listActivities: vi.fn(),
   copyActivity: vi.fn(),
@@ -32,6 +36,61 @@ describe("剪贴板快速面板", () => {
     ]);
     api.getClipboardPreview.mockResolvedValue({ text: "二号完整内容" });
   });
+  it("后台插入后按 ID 保留选中项，预览期间的更新在返回后合并", async () => {
+    render(<QuickPanel />);
+    await screen.findByText("二号");
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "ArrowDown" });
+    const rows = ["3", "1", "2"].map((id) => ({
+      id,
+      text: "记录" + id,
+      createdAt: "2026-12-12",
+    }));
+    api.listActivities.mockResolvedValue(rows);
+    act(() => events.get("clipboard-updated")!());
+    expect(
+      (await screen.findByText("记录2")).closest("button"),
+    ).toHaveAttribute("aria-current", "true");
+    fireEvent.click(screen.getByLabelText("预览第 3 条"));
+    await screen.findByDisplayValue("二号完整内容");
+    api.listActivities.mockResolvedValue(rows.slice(1));
+    act(() => events.get("clipboard-updated")!());
+    expect(api.listActivities).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText("返回列表"));
+    await waitFor(() => expect(screen.queryByText("记录3")).toBeNull());
+    expect(screen.getByText("记录2").closest("button")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+  it("按页向后端请求大文本，翻页后行号、统计和复制指向原记录", async () => {
+    const meta = {
+      id: "1",
+      contentType: "text",
+      pageCount: 2,
+      lines: 2001,
+      characters: 12000,
+    };
+    api.getClipboardPreview
+      .mockResolvedValueOnce({ ...meta, page: 0, text: "开头\n", firstLine: 1 })
+      .mockResolvedValueOnce({
+        ...meta,
+        page: 1,
+        text: "结尾",
+        firstLine: 2001,
+      });
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByLabelText("预览第 1 条"));
+    await screen.findByDisplayValue("开头");
+    expect(api.getClipboardPreview).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText("下一页"));
+    await screen.findByDisplayValue("结尾");
+    expect(api.getClipboardPreview).toHaveBeenLastCalledWith("1", 1);
+    expect(screen.getByText("2001")).toBeInTheDocument();
+    expect(screen.getByText("12,000 个字符 · 2,001 行")).toBeVisible();
+    fireEvent.click(screen.getByText("复制全部"));
+    expect(api.copyActivity).toHaveBeenCalledWith("1");
+  });
+
   it("高亮命中摘要、来源和特殊字符，点击结果按原 ID 复制", async () => {
     api.listActivities.mockResolvedValue([
       {

@@ -48,7 +48,21 @@ export interface ActivityRecord {
   sourceAppIconPath: string | null;
 }
 
+export interface RuntimeDiagnostics {
+  accessibility: boolean;
+  screenRecording: boolean;
+  shortcuts: {
+    label: string;
+    accelerator: string;
+    registered: boolean;
+    error: string | null;
+  }[];
+}
+
 export interface ActivityQuery {
+  sourceApp?: string;
+  contentType?: "text" | "image" | "capture" | "long" | "ocr";
+  retainedIds?: string[];
   kind?: "capture" | "clipboard";
   favoriteOnly?: boolean;
   clipboardType?: "text" | "image";
@@ -60,11 +74,17 @@ export interface ActivityQuery {
 }
 
 export interface ActivityPage {
+  order?: string[];
   items: ActivityRecord[];
   total: number;
 }
 
 export interface ClipboardPreview {
+  page?: number;
+  pageCount?: number;
+  lines?: number;
+  firstLine?: number;
+  characters?: number;
   id: string;
   contentType: "text" | "image";
   text: string | null;

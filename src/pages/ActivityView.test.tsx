@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,7 +9,14 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActivityView } from "./ActivityView";
 
+const events = vi.hoisted(() => new Map<string, (id: string) => void>());
+vi.mock("../lib/useAppEvent", () => ({
+  useAppEvent: (name: string, handler: (id: string) => void) =>
+    events.set(name, handler),
+}));
 const api = vi.hoisted(() => ({
+  activitySources: vi.fn(),
+  copyClipboardSelection: vi.fn(),
   listActivityPage: vi.fn(),
   confirmAction: vi.fn(),
   copyActivity: vi.fn(),
@@ -23,6 +31,8 @@ vi.mock("../lib/tauri", async (importOriginal) => {
   return {
     ...actual,
     listActivityPage: api.listActivityPage,
+    activitySources: api.activitySources,
+    copyClipboardSelection: api.copyClipboardSelection,
     confirmAction: api.confirmAction,
     copyActivity: api.copyActivity,
     deleteActivity: api.deleteActivity,
@@ -73,7 +83,10 @@ const clipboardActivity = {
 
 describe("活动记录", () => {
   beforeEach(() => {
-    api.listActivityPage.mockResolvedValue({ items: [activity], total: 1 });
+    api.listActivityPage
+      .mockClear()
+      .mockResolvedValue({ items: [activity], total: 1 });
+    api.activitySources.mockReset().mockResolvedValue(["Safari"]);
     api.confirmAction.mockReset();
     api.copyActivity.mockReset();
     api.copyActivity.mockResolvedValue(undefined);
@@ -84,6 +97,183 @@ describe("活动记录", () => {
     api.getClipboardPreview.mockReset();
     api.ocrRecognizeCapture.mockReset();
     api.ocrRecognizeCapture.mockResolvedValue({});
+  });
+
+  it.each([
+    [undefined, "还没有活动记录", true],
+    ["capture", "还没有截图", true],
+    ["clipboard", "还没有剪贴板记录", false],
+  ] as const)("空列表显示对应引导 %s", async (kind, heading, showCapture) => {
+    api.listActivityPage.mockResolvedValue({ items: [], total: 0 });
+    api.activitySources.mockResolvedValue([]);
+    render(<ActivityView kind={kind} />);
+    expect(await screen.findByText(heading)).toBeVisible();
+    expect(Boolean(screen.queryByText("开始截图"))).toBe(showCapture);
+    expect(
+      within(screen.getByLabelText("来源应用")).getAllByRole("option"),
+    ).toHaveLength(1);
+  });
+
+  it("收藏为空时引导收藏和浏览全部，筛选无结果时保留全历史来源", async () => {
+    const browse = vi.fn();
+    api.activitySources.mockResolvedValue(["Notes", "Safari", ""]);
+    api.listActivityPage.mockResolvedValue({ items: [], total: 0 });
+    render(<ActivityView title="收藏" favoritesOnly onBrowseAll={browse} />);
+    expect(await screen.findByText("还没有收藏")).toBeVisible();
+    expect(screen.getByText(/爱心图标/)).toBeVisible();
+    expect(screen.queryByText("开始截图")).toBeNull();
+    const source = screen.getByLabelText("来源应用");
+    expect(source).toHaveValue("");
+    fireEvent.change(source, { target: { value: "@Safari" } });
+    expect(await screen.findByText("没有符合条件的记录")).toBeVisible();
+    expect(
+      within(source)
+        .getAllByRole("option")
+        .map((el) => el.textContent),
+    ).toEqual(["全部来源", "Notes", "Safari", "未知来源"]);
+    expect(screen.queryByText("浏览全部记录")).toBeNull();
+    fireEvent.click(screen.getByText("清除筛选"));
+    expect(source).toHaveValue("");
+    fireEvent.click(await screen.findByText("浏览全部记录"));
+    expect(browse).toHaveBeenCalledTimes(1);
+  });
+
+  it("跨分区同步新增来源，删除所选应用的最后一条后恢复全部来源", async () => {
+    render(<ActivityView kind="capture" />);
+    const source = screen.getByLabelText("来源应用");
+    await screen.findByRole("option", { name: "Safari" });
+    expect(screen.queryByText("未知来源")).toBeNull();
+    api.activitySources.mockResolvedValue(["Notes", "Safari"]);
+    act(() => events.get("clipboard-updated")!("new"));
+    await screen.findByRole("option", { name: "Notes" });
+    expect(api.listActivityPage).toHaveBeenCalledTimes(1);
+    fireEvent.change(source, { target: { value: "@Safari" } });
+    await waitFor(() =>
+      expect(api.listActivityPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sourceApp: "Safari" }),
+      ),
+    );
+    api.confirmAction.mockResolvedValue(true);
+    api.activitySources.mockResolvedValue(["Notes"]);
+    api.listActivityPage.mockResolvedValue({ items: [], total: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除记录" }));
+    await waitFor(() => expect(source).toHaveValue(""));
+    expect(within(source).queryByText("Safari")).toBeNull();
+    expect(within(source).getByText("Notes")).toBeInTheDocument();
+    expect(await screen.findByText("还没有截图")).toBeVisible();
+  });
+
+  it("历史读取失败显示重试入口，复制失败显示具体原因", async () => {
+    api.listActivityPage.mockRejectedValueOnce("数据库忙");
+    api.copyActivity.mockRejectedValueOnce("系统剪贴板忙");
+    render(<ActivityView />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("数据库忙");
+    fireEvent.click(screen.getByText("重试"));
+    fireEvent.click(await screen.findByLabelText("复制内容"));
+    expect(await screen.findByText(/复制失败：系统剪贴板忙/)).toBeVisible();
+  });
+  it("类型和来源可组合筛选，并可清除", async () => {
+    render(<ActivityView />);
+    await screen.findByRole("option", { name: "Safari" });
+    fireEvent.change(screen.getByLabelText("来源应用"), {
+      target: { value: "@Safari" },
+    });
+    fireEvent.change(screen.getByLabelText("内容类型"), {
+      target: { value: "text" },
+    });
+    await waitFor(() =>
+      expect(api.listActivityPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          sourceApp: "Safari",
+          contentType: "text",
+          offset: 0,
+        }),
+      ),
+    );
+    fireEvent.click(screen.getByLabelText("清除筛选"));
+    await waitFor(() =>
+      expect(api.listActivityPage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          sourceApp: undefined,
+          contentType: undefined,
+        }),
+      ),
+    );
+  });
+  it("合并连续刷新并按后端顺序复用原记录", async () => {
+    render(<ActivityView />);
+    await screen.findByText("区域截图");
+    api.listActivityPage.mockResolvedValue({
+      items: [clipboardActivity],
+      order: [clipboardActivity.id, activity.id],
+      total: 2,
+    });
+    act(() => {
+      events.get("clipboard-updated")!(clipboardActivity.id);
+      events.get("clipboard-updated")!(clipboardActivity.id);
+    });
+    await screen.findByText("剪贴板文本");
+    expect(api.listActivityPage).toHaveBeenCalledTimes(2);
+    expect(api.listActivityPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ retainedIds: [activity.id] }),
+    );
+    expect(screen.getByText("区域截图")).toBeVisible();
+  });
+  it("刷新过程中到达的新事件不会被旧响应清除", async () => {
+    const initial = {
+      items: [activity, secondActivity, clipboardActivity],
+      total: 3,
+    };
+    let resolve!: (page: typeof initial) => void;
+    api.listActivityPage
+      .mockResolvedValueOnce(initial)
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof initial>((done) => {
+            resolve = done;
+          }),
+      )
+      .mockResolvedValueOnce(initial);
+    render(<ActivityView />);
+    await screen.findByText("区域截图");
+    act(() => events.get("capture-completed")!(activity.id));
+    await waitFor(() => expect(api.listActivityPage).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      events.get("clipboard-updated")!(clipboardActivity.id);
+      resolve(initial);
+    });
+    await waitFor(() => expect(api.listActivityPage).toHaveBeenCalledTimes(3));
+    expect(api.listActivityPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ retainedIds: [secondActivity.id] }),
+    );
+  });
+  it("主预览支持选中复制和左右切换", async () => {
+    api.listActivityPage.mockResolvedValue({
+      items: [clipboardActivity, { ...clipboardActivity, id: "second" }],
+      total: 2,
+    });
+    api.getClipboardPreview.mockImplementation(async (id) => ({
+      ...clipboardActivity,
+      contentType: "text",
+      id,
+      text: id === "second" ? "第二条" : "第一条",
+    }));
+    render(<ActivityView />);
+    fireEvent.click((await screen.findAllByLabelText("预览剪贴板内容"))[0]);
+    const field =
+      await screen.findByDisplayValue<HTMLTextAreaElement>("第一条");
+    field.setSelectionRange(0, 2);
+    fireEvent.select(field);
+    fireEvent.click(screen.getByText("复制选中"));
+    await waitFor(() =>
+      expect(api.copyClipboardSelection).toHaveBeenCalledWith("第一"),
+    );
+    fireEvent.click(screen.getByLabelText("下一条"));
+    await screen.findByDisplayValue("第二条");
+    expect(screen.getByText("复制选中")).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "ArrowLeft" });
+    await screen.findByDisplayValue("第一条");
   });
 
   describe("网格文本缩略图", () => {

@@ -186,6 +186,7 @@ export default function App() {
                   : undefined
             }
             favoritesOnly={view === "favorites"}
+            onBrowseAll={() => setView("activity")}
           />
         )}
         {(visited || !current) && (

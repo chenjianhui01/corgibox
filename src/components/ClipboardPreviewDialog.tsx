@@ -1,8 +1,9 @@
-import { LargeTextPreview, usePreviewText } from "./LargeTextPreview";
-import { Clipboard, Copy, Image as ImageIcon, X } from "lucide-react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { TextPreview } from "./TextPreview";
+import { ImagePreview } from "./ImagePreview";
+import { PreviewNavigation, FailureNotice } from "./Controls";
+import { Clipboard, Image as ImageIcon, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { isTauri } from "../lib/tauri";
+import { copyClipboardSelection } from "../lib/tauri";
 import type { ActivityRecord, ClipboardPreview } from "../types";
 
 interface ClipboardPreviewDialogProps {
@@ -11,7 +12,11 @@ interface ClipboardPreviewDialogProps {
   loading: boolean;
   error: string;
   onClose: () => void;
-  onCopy: () => Promise<boolean>;
+  onCopy: () => Promise<void>;
+  index: number;
+  total: number;
+  onStep: (delta: number) => void;
+  onRetry: () => void;
 }
 
 function formatPreviewTime(value: string) {
@@ -32,6 +37,10 @@ export function ClipboardPreviewDialog({
   error,
   onClose,
   onCopy,
+  index,
+  total,
+  onStep,
+  onRetry,
 }: ClipboardPreviewDialogProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [copyStatus, setCopyStatus] = useState<
@@ -50,18 +59,35 @@ export function ClipboardPreviewDialog({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const imageSource =
-    preview?.imagePath && isTauri() ? convertFileSrc(preview.imagePath) : "";
-  const {
-    content,
-    lines: textLineCount,
-    characters,
-    large,
-  } = usePreviewText(preview?.text ?? "");
-  const textLines = large ? [] : content.split("\n");
-  const handleCopy = async () => {
+  const [failure, setFailure] = useState("");
+  const handleCopy = async (selection?: string) => {
+    if (copyStatus === "copying") return;
+    setFailure("");
     setCopyStatus("copying");
-    setCopyStatus((await onCopy()) ? "copied" : "error");
+    try {
+      if (selection !== undefined) await copyClipboardSelection(selection);
+      else await onCopy();
+      setCopyStatus("copied");
+    } catch (e) {
+      setFailure("复制失败：" + String(e));
+      setCopyStatus("error");
+    }
+  };
+  useEffect(() => {
+    if (copyStatus !== "copied") return;
+    const t = setTimeout(() => setCopyStatus("idle"), 1300);
+    return () => clearTimeout(t);
+  }, [copyStatus]);
+  const actions = {
+    shortcut: false,
+    onCopy: handleCopy,
+    disabled: copyStatus === "copying",
+    copyLabel:
+      copyStatus === "copied"
+        ? "已复制"
+        : copyStatus === "copying"
+          ? "正在复制…"
+          : "复制内容",
   };
 
   return (
@@ -74,7 +100,21 @@ export function ClipboardPreviewDialog({
       }}
     >
       <section
-        className="clipboard-preview-dialog"
+        className="clipboard-preview-dialog quick-panel quick-viewer"
+        onKeyDown={(e) => {
+          if (
+            e.target instanceof HTMLTextAreaElement ||
+            e.target instanceof HTMLSelectElement ||
+            e.altKey ||
+            e.metaKey ||
+            e.shiftKey
+          )
+            return;
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            e.preventDefault();
+            onStep(e.key === "ArrowLeft" ? -1 : 1);
+          }
+        }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="clipboard-preview-title"
@@ -98,6 +138,7 @@ export function ClipboardPreviewDialog({
               </p>
             </div>
           </div>
+          <PreviewNavigation index={index} total={total} onStep={onStep} />
           <button
             ref={closeButtonRef}
             className="clipboard-preview-close"
@@ -112,93 +153,24 @@ export function ClipboardPreviewDialog({
           </button>
         </header>
 
-        <div className="clipboard-preview-body">
-          {loading ? (
-            <div className="clipboard-preview-state" aria-live="polite">
-              <span className="editor-spinner" />
-              <strong>正在读取剪贴板内容</strong>
-            </div>
-          ) : error ? (
-            <div className="clipboard-preview-state error" role="alert">
-              <strong>无法预览</strong>
-              <span>{error}</span>
-            </div>
-          ) : preview?.contentType === "text" && large ? (
-            <LargeTextPreview content={content} lines={textLineCount} />
-          ) : preview?.contentType === "text" ? (
-            <div className="clipboard-preview-code">
-              {textLines.map((line, index) => (
-                <div
-                  key={index}
-                  className="clipboard-preview-line-row"
-                  data-line-number={index + 1}
-                >
-                  <span
-                    className="clipboard-preview-line-number"
-                    aria-hidden="true"
-                  >
-                    {index + 1}
-                  </span>
-                  <span className="clipboard-preview-line-content">
-                    {line || "\u00a0"}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ) : preview?.contentType === "image" && imageSource ? (
-            <div className="clipboard-preview-image">
-              <img
-                src={imageSource}
-                alt={item.kind === "capture" ? "截图预览" : "剪贴板图片预览"}
-              />
-            </div>
-          ) : (
-            <div className="clipboard-preview-state">
-              <strong>暂无可预览内容</strong>
-              <span>记录可能已被清理。</span>
-            </div>
-          )}
-        </div>
-
-        <footer className="clipboard-preview-footer">
-          <span>
-            {preview?.contentType === "text" && preview.text
-              ? `${textLineCount.toLocaleString("zh-CN")} 行 · ${characters.toLocaleString("zh-CN")} 个字符`
-              : preview?.contentType === "image"
-                ? `${preview.width ?? 0} × ${preview.height ?? 0}`
-                : "剪贴板记录"}
-          </span>
-          <div>
-            <button
-              type="button"
-              className="clipboard-preview-secondary"
-              onClick={onClose}
-            >
-              关闭
-            </button>
-            <button
-              type="button"
-              className="clipboard-preview-primary"
-              disabled={
-                loading ||
-                Boolean(error) ||
-                !preview ||
-                copyStatus === "copying" ||
-                copyStatus === "copied"
-              }
-              onClick={() => void handleCopy()}
-            >
-              <Copy size={15} />
-              {copyStatus === "copying"
-                ? "正在复制…"
-                : copyStatus === "copied"
-                  ? "已复制"
-                  : copyStatus === "error"
-                    ? "复制失败"
-                    : "复制内容"}
-            </button>
+        {failure && (
+          <div className="quick-copy-error" role="alert">
+            {failure}
           </div>
-        </footer>
+        )}
+        {loading ? (
+          <div className="clipboard-preview-state" role="status">
+            正在读取…
+          </div>
+        ) : error ? (
+          <FailureNotice message={"无法预览：" + error} retry={onRetry} />
+        ) : preview?.contentType === "text" ? (
+          <TextPreview preview={preview} {...actions} />
+        ) : preview?.imagePath ? (
+          <ImagePreview path={preview.imagePath} {...actions} />
+        ) : (
+          <FailureNotice message="暂无可预览内容" retry={onRetry} />
+        )}
       </section>
     </div>
   );

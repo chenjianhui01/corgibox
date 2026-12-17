@@ -34,11 +34,17 @@ function zoom(view: View, b: Bounds, factor: number, x = 0, y = 0) {
   );
 }
 
-export function QuickImagePreview({
+export function ImagePreview({
   path,
   onCopy,
+  copyLabel = "复制图片",
+  disabled = false,
+  shortcut = true,
 }: {
   path: string;
+  copyLabel?: string;
+  disabled?: boolean;
+  shortcut?: boolean;
   onCopy: () => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -72,6 +78,29 @@ export function QuickImagePreview({
     };
     node.addEventListener("wheel", wheel, { passive: false });
     return () => node.removeEventListener("wheel", wheel);
+  }, [bounds]);
+
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || !bounds || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (
+        el.clientWidth === bounds.viewportWidth &&
+        el.clientHeight === bounds.viewportHeight
+      )
+        return;
+      const next = {
+        ...bounds,
+        viewportWidth: el.clientWidth,
+        viewportHeight: el.clientHeight,
+      };
+      setView((v) =>
+        v.scale === fit(bounds) ? center(fit(next)) : constrain(v, next),
+      );
+      setBounds(next);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [bounds]);
 
   return (
@@ -177,9 +206,14 @@ export function QuickImagePreview({
             <button onClick={() => setView(center(1))}>原始尺寸</button>
           </>
         )}
-        <button className="quick-copy" onClick={onCopy}>
+        <button
+          className="quick-copy"
+          disabled={disabled || failed}
+          onClick={onCopy}
+        >
           <Copy size={14} />
-          复制图片<kbd>↵</kbd>
+          {copyLabel}
+          {shortcut && <kbd>↵</kbd>}
         </button>
       </footer>
     </>

@@ -19,6 +19,7 @@ static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub struct OcrService(Arc<Mutex<Option<VisionWorker>>>);
 
 struct VisionWorker {
+    last_used: Instant,
     child: Child,
     stdin: ChildStdin,
     responses: Receiver<Result<String, String>>,
@@ -110,9 +111,33 @@ impl OcrService {
 
         let mut guard = self.0.lock().unwrap();
         if guard.is_none() {
-            *guard = Some(spawn_worker()?);
+            let worker = spawn_worker()?;
+            let pid = worker.child.id();
+            *guard = Some(worker);
+            // 只在识别进程存活期间等待，识别持有同一把锁，回收不会中断在途请求。
+            let service = Arc::downgrade(&self.0);
+            std::thread::spawn(move || {
+                const IDLE: Duration = Duration::from_secs(180);
+                let mut wait = IDLE;
+                loop {
+                    std::thread::sleep(wait);
+                    let Some(service) = service.upgrade() else {
+                        break;
+                    };
+                    let Ok(mut guard) = service.lock() else { break };
+                    let Some(worker) = guard.as_ref().filter(|w| w.child.id() == pid) else {
+                        break;
+                    };
+                    wait = IDLE.saturating_sub(worker.last_used.elapsed());
+                    if wait.is_zero() {
+                        stop_worker(guard.take());
+                        break;
+                    }
+                }
+            });
         }
         let worker = guard.as_mut().expect("worker just initialized");
+        worker.last_used = Instant::now();
         writeln!(worker.stdin, "{payload}")
             .and_then(|_| worker.stdin.flush())
             .map_err(|error| format!("无法向 OCR 服务发送请求：{error}"))?;
@@ -132,6 +157,7 @@ impl OcrService {
                 return Err("OCR 识别超时，请重试".to_string());
             }
         };
+        worker.last_used = Instant::now();
         let parsed: SidecarResponse =
             serde_json::from_str(&response).map_err(|error| format!("OCR 响应无效：{error}"))?;
         if let Some(error) = parsed.error {
@@ -213,6 +239,7 @@ fn spawn_worker() -> Result<VisionWorker, String> {
         let _ = sender.send(Err("OCR 服务已退出".to_string()));
     });
     Ok(VisionWorker {
+        last_used: Instant::now(),
         child,
         stdin,
         responses,
@@ -542,6 +569,7 @@ async fn recognize_capture(
         duration_ms: result.duration_ms,
         created_at: Utc::now().to_rfc3339(),
     })?;
+    let _ = app.emit("ocr-updated", &capture_id);
     let copied = !silent.unwrap_or(false) && copy_text(&result.text).is_ok();
     let payload = build_payload(
         &document,
@@ -625,11 +653,13 @@ pub fn ocr_get_session(
 
 #[tauri::command]
 pub fn ocr_update_text(
+    app: AppHandle,
     database: State<'_, Database>,
     document_id: String,
     text: String,
 ) -> Result<(), String> {
-    database.update_ocr_text(&document_id, &text)?;
+    let document = database.update_ocr_text(&document_id, &text)?;
+    let _ = app.emit("ocr-updated", document.capture_id);
     Ok(())
 }
 

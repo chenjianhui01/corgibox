@@ -1,4 +1,6 @@
-import { ChevronDown } from "lucide-react";
+import type { ClipboardPreview } from "../types";
+import { getClipboardPreview } from "../lib/tauri";
+import { Select, FailureNotice } from "./Controls";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
 export function usePreviewText(text: string) {
@@ -48,52 +50,88 @@ interface Props {
   lines: number;
   onSelection?: (value: string) => void;
 }
-export function LargeTextPreview({ content, lines, onSelection }: Props) {
-  const pages = useMemo(() => pagesFor(content), [content]);
-  const [requested, setPage] = useState(0);
-  const page = Math.min(requested, pages.length - 1);
-  const { offset, line } = pages[page];
-  const next = pages[page + 1]?.offset;
-  const slice = content.slice(
-    offset,
-    next && content[next - 1] === "\n" ? next - 1 : next,
+export function LargeTextPreview({
+  content,
+  lines,
+  onSelection,
+  initial,
+}: Props & { initial: ClipboardPreview }) {
+  const remote = (initial.pageCount ?? 1) > 1;
+  const pages = useMemo(
+    () => (remote ? [] : pagesFor(content)),
+    [remote, content],
   );
-  const go = (index: number) => {
+  const [chunk, setChunk] = useState(initial);
+  const [localPage, setLocalPage] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const count = remote ? initial.pageCount! : pages.length;
+  const page = remote ? (chunk.page ?? 0) : localPage;
+  const firstLine = remote ? (chunk.firstLine ?? 1) : pages[page].line;
+  const next = pages[page + 1]?.offset;
+  const slice = remote
+    ? (chunk.text ?? "").replace(/\r\n?/g, "\n")
+    : content.slice(pages[page].offset, next);
+  const go = async (index: number) => {
+    if (busy || index === page) return;
     onSelection?.("");
-    setPage(index);
+    setError("");
+    if (!remote) {
+      setLocalPage(index);
+      return;
+    }
+    setBusy(true);
+    try {
+      setChunk(
+        index === 0 ? initial : await getClipboardPreview(initial.id, index),
+      );
+      onSelection?.("");
+    } catch (e) {
+      setError("读取预览页失败：" + String(e));
+    } finally {
+      setBusy(false);
+    }
   };
   return (
-    <div className="large-preview">
-      {pages.length > 1 && (
+    <div className="large-preview" aria-busy={busy}>
+      {count > 1 && (
         <div className="text-page-controls">
-          <span>大文本分段预览 · 第 {line.toLocaleString("zh-CN")} 行起</span>
-          <button onClick={() => go(page - 1)} disabled={!page}>
+          <span>
+            {busy
+              ? "正在读取…"
+              : "大文本分段预览 · 第 " +
+                firstLine.toLocaleString("zh-CN") +
+                " 行起"}
+          </span>
+          <button disabled={busy || !page} onClick={() => void go(page - 1)}>
             上一页
           </button>
-          <span className="settings-select">
-            <select
-              aria-label="预览页码"
-              value={page}
-              onChange={(e) => go(Number(e.target.value))}
-            >
-              {pages.map((p, i) => (
-                <option value={i} key={p.offset}>
-                  {i + 1} / {pages.length}
-                </option>
-              ))}
-            </select>
-            <ChevronDown aria-hidden="true" size={14} />
-          </span>
-          <button onClick={() => go(page + 1)} disabled={!next}>
+          <Select
+            disabled={busy}
+            aria-label="预览页码"
+            value={page}
+            onChange={(e) => void go(Number(e.target.value))}
+          >
+            {Array.from({ length: count }, (_, i) => (
+              <option key={i} value={i}>
+                {i + 1} / {count}
+              </option>
+            ))}
+          </Select>
+          <button
+            disabled={busy || page + 1 >= count}
+            onClick={() => void go(page + 1)}
+          >
             下一页
           </button>
         </div>
       )}
+      {error && <FailureNotice message={error} />}
       <TextPage
-        key={offset}
-        content={slice}
-        lines={lines}
-        firstLine={line}
+        key={page}
+        content={page + 1 < count ? slice.replace(/\n$/, "") : slice}
+        lines={initial.lines ?? lines}
+        firstLine={firstLine}
         onSelection={onSelection}
       />
     </div>
