@@ -1,117 +1,209 @@
+import { permissions } from "../lib/settingsSearch";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity } from "lucide-react";
+import { RefreshCw, ShieldCheck, ExternalLink } from "lucide-react";
 import type { RuntimeDiagnostics } from "../types";
 import { openScreenCaptureSettings, runtimeDiagnostics } from "../lib/tauri";
 import { FailureNotice } from "./Controls";
 
-export function RuntimeStatus() {
+export function useRuntimeStatus(enabled: boolean) {
   const [value, setValue] = useState<RuntimeDiagnostics>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checkedAt, setCheckedAt] = useState("");
   const sequence = useRef(0);
-  const check = useCallback(async (retry = false) => {
-    const seq = ++sequence.current;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await runtimeDiagnostics(retry);
-      if (seq === sequence.current) setValue(result);
-    } catch (e) {
-      if (seq === sequence.current) setError("读取诊断信息失败：" + String(e));
-    } finally {
-      if (seq === sequence.current) setBusy(false);
-    }
-  }, []);
+  const check = useCallback(
+    async (action: "auto" | "manual" | "retry" = "manual") => {
+      const seq = ++sequence.current;
+      setBusy(true);
+      setError("");
+      setCheckedAt("");
+      try {
+        const result = await runtimeDiagnostics(action === "retry");
+        if (seq !== sequence.current) return;
+        setValue(result);
+        if (action !== "auto") {
+          setCheckedAt(
+            new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+          );
+        }
+      } catch (e) {
+        if (seq === sequence.current) {
+          setValue(undefined);
+          setError("检查失败：" + String(e));
+        }
+      } finally {
+        if (seq === sequence.current) setBusy(false);
+      }
+    },
+    [],
+  );
   useEffect(() => {
-    const refresh = () => void check();
+    if (!enabled) {
+      setValue(undefined);
+      setError("");
+      setCheckedAt("");
+      setBusy(false);
+      return;
+    }
+    const refresh = () => void check("auto");
     refresh();
     window.addEventListener("focus", refresh);
     return () => {
       sequence.current++;
       window.removeEventListener("focus", refresh);
     };
-  }, [check]);
-  const failed = value?.shortcuts.filter((s) => !s.registered) ?? [];
+  }, [check, enabled]);
+  return { value, error, busy, check, checkedAt };
+}
+
+type Diagnostics = ReturnType<typeof useRuntimeStatus>;
+
+export function CheckResult({
+  state,
+  summary,
+}: {
+  state: Diagnostics;
+  summary: string;
+}) {
   return (
-    <div className="runtime-status" aria-busy={busy}>
-      <details>
-        <summary>
-          <Activity size={16} />
-          快捷键与权限
-          {value && (
-            <>
-              <span className={value.screenRecording ? "ok" : "issue"}>
-                录屏{value.screenRecording ? "已授权" : "未授权"}
-              </span>
-              <span>辅助功能{value.accessibility ? "已授权" : "未授权"}</span>
-              <span className={failed.length ? "issue" : "ok"}>
-                {failed.length
-                  ? failed.length + " 个快捷键未注册"
-                  : value.shortcuts.length + " 个快捷键已注册"}
-              </span>
-            </>
-          )}
-          <span>{busy ? "检查中…" : "详情"}</span>
-        </summary>
-        {value && (
-          <>
-            {(
-              [
-                ["屏幕录制", value.screenRecording],
-                ["辅助功能（可选）", value.accessibility],
-              ] as const
-            ).map(([label, granted], i) => (
-              <div className="diagnostic-row" key={label}>
-                <strong>{label}</strong>
-                <span>{granted ? "已授权" : "未授权"}</span>
-                {!granted && (
-                  <button
-                    className="icon-text-button"
-                    onClick={() =>
-                      void openScreenCaptureSettings(i === 1).catch((e) =>
-                        setError(String(e)),
-                      )
+    <span aria-live="polite" aria-atomic="true">
+      {state.checkedAt && (
+        <span className="check-result">
+          {state.checkedAt} 检查完成 · {summary}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function CheckButton({ state }: { state: Diagnostics }) {
+  return (
+    <button
+      type="button"
+      className="icon-text-button check-status"
+      disabled={state.busy}
+      onClick={() => void state.check()}
+    >
+      <RefreshCw size={14} />
+      {state.busy ? "检查中…" : "重新检查"}
+    </button>
+  );
+}
+
+export function SystemPermissions() {
+  const state = useRuntimeStatus(true);
+  const [openError, setOpenError] = useState("");
+  const open = async (accessibility: boolean) => {
+    setOpenError("");
+    try {
+      await openScreenCaptureSettings(accessibility);
+    } catch (e) {
+      setOpenError("无法打开系统设置：" + String(e));
+    }
+  };
+  return (
+    <section
+      className="settings-section"
+      aria-labelledby="permissions-title"
+      data-setting="permissions"
+      aria-busy={state.busy}
+    >
+      <div className="settings-section-heading">
+        <span className="settings-section-icon">
+          <ShieldCheck size={18} />
+        </span>
+        <div>
+          <div className="setting-name">
+            <h2 id="permissions-title">系统权限</h2>
+            <CheckResult
+              state={state}
+              summary={`已授权 ${permissions.filter(({ id }) => state.value?.[id]).length}/${permissions.length} 项`}
+            />
+          </div>
+          <p>
+            从系统设置返回后会自动检查。屏幕录制授权未生效时，请重启柯基盒。
+          </p>
+        </div>
+        <CheckButton state={state} />
+      </div>
+      {state.error && <FailureNotice message={state.error} />}
+      {openError && <FailureNotice message={openError} />}
+      <div>
+        {permissions.map(({ id, title, detail }) => {
+          const granted = state.value?.[id];
+          return (
+            <div className="permission-row" data-setting={id} key={id}>
+              <div className="shortcut-copy">
+                <div className="setting-name">
+                  <strong>{title}</strong>
+                  <span
+                    className="state-badge"
+                    data-state={
+                      granted === undefined
+                        ? undefined
+                        : granted
+                          ? "ok"
+                          : id === "screenRecording"
+                            ? "issue"
+                            : undefined
                     }
                   >
-                    打开系统设置
-                  </button>
-                )}
+                    {granted === undefined
+                      ? state.error
+                        ? "未知"
+                        : "检查中…"
+                      : granted
+                        ? "已授权"
+                        : "未授权"}
+                  </span>
+                </div>
+                <small>{detail}</small>
               </div>
-            ))}
-            {value.shortcuts.map((s) => (
-              <div key={s.accelerator} className="diagnostic-row">
-                <strong>{s.label}</strong>
-                <kbd>{s.accelerator}</kbd>
-                <span className={s.registered ? "ok" : "issue"}>
-                  {s.registered
-                    ? "已注册"
-                    : s.error || "未注册，请检查是否被占用"}
-                </span>
-              </div>
-            ))}
-          </>
-        )}
-        <div className="diagnostic-row">
-          <span>仅检查已保存的快捷键。录屏授权后如未生效，请重启柯基盒。</span>
-          {failed.length > 0 && (
-            <button
-              disabled={busy}
-              className="icon-text-button"
-              onClick={() => void check(true)}
-            >
-              重试未注册项
-            </button>
-          )}
-          <button
-            disabled={busy}
-            className="icon-text-button"
-            onClick={() => void check()}
-          >
-            重新检查
-          </button>
-        </div>
-      </details>
-      {error && <FailureNotice message={error} retry={() => void check()} />}
-    </div>
+              {granted === false && (
+                <button
+                  className="icon-text-button"
+                  type="button"
+                  aria-label={"打开" + title + "系统设置"}
+                  onClick={() => void open(id === "accessibility")}
+                >
+                  打开系统设置
+                  <ExternalLink size={13} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function ShortcutStatus({
+  state,
+  value,
+  saved,
+}: {
+  state: Diagnostics;
+  value: string;
+  saved: string;
+}) {
+  if (value !== saved)
+    return (
+      <span className="state-badge" data-state="draft">
+        待保存
+      </span>
+    );
+  if (!value) return null;
+  const item = state.value?.shortcuts.find(
+    (item) => item.accelerator === saved,
+  );
+  if (!item)
+    return (
+      <span className="state-badge">{state.busy ? "检查中…" : "状态未知"}</span>
+    );
+  return (
+    <span className="state-badge" data-state={item.registered ? "ok" : "issue"}>
+      {item.registered ? "已注册" : "未注册"}
+    </span>
   );
 }

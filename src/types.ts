@@ -1,3 +1,4 @@
+import type { LanguageChoice, LanguagePreferences } from "./lib/languages";
 export type LogLevel = "info" | "warn" | "error";
 
 export interface LogEntry {
@@ -104,6 +105,8 @@ export interface CaptureImage {
 }
 
 export interface StorageSummary {
+  backupBytes?: number;
+  pendingDeletions?: number;
   totalBytes: number;
   databaseBytes: number;
   captureBytes: number;
@@ -194,6 +197,7 @@ export type OcrMode = "paragraph" | "raw" | "code" | "translate";
 export type ResultMode = "ocr" | "translation";
 
 export interface OcrOptions {
+  retryDocumentId?: string;
   languages?: string[];
   level?: "accurate" | "fast";
   languageCorrection?: boolean;
@@ -251,8 +255,11 @@ export interface ShortcutSettings {
   silentScreenshotOcr: string;
 }
 
-export type TranslationTargetLanguage = "auto" | "zh-Hans" | "en";
-export type TranslationDirection = "auto" | "zh-en" | "en-zh";
+export type TranslationDirection =
+  | "auto"
+  | "zh-en"
+  | "en-zh"
+  | { source: LanguageChoice; target: LanguageChoice };
 export type TranslationStyle =
   | "general"
   | "technical"
@@ -260,17 +267,24 @@ export type TranslationStyle =
   | "academic"
   | "ui";
 
-export interface TranslationModelConfig {
+export interface TranslationModelConfig extends LanguagePreferences {
   baseUrl: string;
   model: string;
-  targetLanguage: TranslationTargetLanguage;
   glossary: string;
   apiKeyConfigured: boolean;
 }
 
 export interface AppSettings {
+  captureCopy?: boolean;
+  ocrCopy?: boolean;
+  capturePrewarm?: boolean;
+  windowSnap?: boolean;
+  monitorText?: boolean;
+  monitorImages?: boolean;
+
   clipboardIntervalMs: ClipboardIntervalMs;
   trayClick: "main" | "capture" | "quickPanel";
+  trayHiddenItems: string[];
   clipboardPaused: boolean;
   clipboardExcludedApps?: string[];
   historyAutoCleanupDays: number;

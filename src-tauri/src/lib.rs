@@ -1,6 +1,7 @@
 mod capture;
 mod clipboard;
 mod commands;
+mod languages;
 mod logging;
 mod long_capture;
 mod menu;
@@ -37,6 +38,9 @@ fn schedule_startup_maintenance(
         std::thread::sleep(Duration::from_secs(2));
         let started = Instant::now();
         unified_capture_overlay::cleanup_stale_previews(&app, before);
+        if !matches!(database.retry_pending_deletions(), Ok(0)) {
+            let _ = store.append(logging::LogLevel::Warn, "storage", "部分历史文件仍待清理");
+        }
         match database.cleanup_startup_files_before(before) {
             Ok(removed) if removed > 0 => {
                 let _ = store.append(
@@ -137,8 +141,12 @@ pub fn run() {
 
             let data_dir = app.path().app_data_dir()?;
             let store = LogStore::new(data_dir.join("logs"));
-            let database = Database::open(data_dir.clone())
+            let mut database = Database::open(data_dir.clone())
                 .map_err(|error| format!("database initialization failed: {error}"))?;
+            let owner = app.handle().clone();
+            database.on_delete = Some(std::sync::Arc::new(move |ids| {
+                windows::history_deleted(&owner, ids)
+            }));
             let settings = settings::SettingsStore::load(data_dir.clone());
             let history_maintenance = settings::HistoryMaintenanceStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
@@ -166,11 +174,10 @@ pub fn run() {
                 app.handle().clone(),
                 database.clone(),
                 store.clone(),
-                current_settings.clipboard_interval_ms,
-                current_settings.clipboard_paused,
-                current_settings.clipboard_excluded_apps.clone(),
+                &current_settings,
             );
             app.manage(clipboard_state);
+            app.manage(windows::PasteTarget::default());
             app.manage(windows::EditorSession::default());
             app.manage(windows::CaptureToastSession::default());
             app.manage(windows::OcrResultSession::default());
@@ -187,7 +194,9 @@ pub fn run() {
             app.manage(store);
             menu::setup(app.handle())?;
             #[cfg(target_os = "macos")]
-            unified_capture_overlay::prewarm(app.handle().clone());
+            if current_settings.capture_prewarm {
+                unified_capture_overlay::prewarm(app.handle().clone());
+            }
             if autostart_launch {
                 if let Some(store) = app.try_state::<LogStore>() {
                     let _ = store.append(
@@ -216,20 +225,28 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            windows::paste_previous,
+            ocr::clipboard_ocr,
+            translation::clipboard_translate,
+            commands::copy_merged_text,
             commands::app_info,
             settings::runtime_diagnostics,
             commands::request_screen_capture_permission,
             commands::open_screen_capture_settings,
             commands::read_logs,
+            commands::read_log_page,
+            commands::release_log_query,
             commands::write_diagnostic_log,
             commands::activity_sources,
             commands::list_activities,
             commands::list_activity_page,
             commands::toggle_activity_favorite,
             commands::toggle_activity_pinned,
+            commands::retry_pending_deletions,
             commands::delete_activity,
             commands::delete_activities,
             commands::get_storage_summary,
+            commands::optimize_storage,
             commands::repair_clipboard_history,
             commands::preview_history_cleanup,
             commands::cleanup_history_before,

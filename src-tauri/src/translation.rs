@@ -7,24 +7,23 @@ use aes_gcm::{
 };
 use arboard::Clipboard;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use futures_util::StreamExt;
+use futures_util::{
+    future::{AbortHandle, AbortRegistration, Abortable},
+    StreamExt,
+};
 use keyring::Entry;
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_TRANSLATION_TOKENS: u32 = 4096;
 const KEYCHAIN_SERVICE: &str = "com.chenjianhui01.corgibox.translation";
 const KEYCHAIN_ACCOUNT: &str = "database-encryption-key";
 const ENCRYPTED_PREFIX: &str = "v1:";
-const CANCELLED_ERROR: &str = "TRANSLATION_CANCELLED";
 
 #[derive(Clone)]
 pub struct TranslationService {
@@ -34,6 +33,7 @@ pub struct TranslationService {
 impl TranslationService {
     pub fn new() -> Result<Self, String> {
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
             .timeout(REQUEST_TIMEOUT)
             .build()
@@ -49,7 +49,7 @@ pub struct TranslationTaskState {
 
 struct TranslationTask {
     capture_id: String,
-    cancelled: Arc<AtomicBool>,
+    cancel: AbortHandle,
 }
 
 impl TranslationTaskState {
@@ -61,24 +61,32 @@ impl TranslationTaskState {
             .values()
             .filter(|t| t.capture_id == id)
         {
-            task.cancelled.store(true, Ordering::Release);
+            task.cancel.abort();
         }
     }
 
-    fn begin(&self, request_id: &str, capture_id: &str) -> Arc<AtomicBool> {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        self.tasks.lock().unwrap().insert(
-            request_id.to_string(),
+    fn begin(&self, request_id: &str, capture_id: &str) -> AbortRegistration {
+        let (cancel, registration) = AbortHandle::new_pair();
+        let mut tasks = self.tasks.lock().unwrap();
+        for previous in tasks.values().filter(|t| t.capture_id == capture_id) {
+            previous.cancel.abort();
+        }
+        tasks.insert(
+            request_id.to_owned(),
             TranslationTask {
                 capture_id: capture_id.into(),
-                cancelled: cancelled.clone(),
+                cancel,
             },
         );
-        cancelled
+        registration
     }
 
-    fn finish(&self, request_id: &str) {
-        self.tasks.lock().unwrap().remove(request_id);
+    fn finish(&self, request_id: &str) -> bool {
+        self.tasks
+            .lock()
+            .unwrap()
+            .remove(request_id)
+            .is_some_and(|task| !task.cancel.is_aborted())
     }
 
     fn cancel(&self, request_id: &str) -> bool {
@@ -87,7 +95,7 @@ impl TranslationTaskState {
             .unwrap()
             .get(request_id)
             .map(|task| {
-                task.cancelled.store(true, Ordering::Release);
+                task.cancel.abort();
                 true
             })
             .unwrap_or(false)
@@ -100,7 +108,7 @@ impl TranslationService {
         text: &str,
         source_language: Option<&str>,
         config: &TranslationModelConfig,
-        direction: Option<&str>,
+        direction: Option<&TranslationDirection>,
         translation_style: &str,
     ) -> Result<TranslationResult, String> {
         self.translate_stream(
@@ -110,7 +118,6 @@ impl TranslationService {
             direction,
             translation_style,
             &mut |_| {},
-            Arc::new(AtomicBool::new(false)),
         )
         .await
     }
@@ -120,10 +127,9 @@ impl TranslationService {
         text: &str,
         source_language: Option<&str>,
         config: &TranslationModelConfig,
-        direction: Option<&str>,
+        direction: Option<&TranslationDirection>,
         translation_style: &str,
         on_delta: &mut F,
-        cancelled: Arc<AtomicBool>,
     ) -> Result<TranslationResult, String>
     where
         F: FnMut(&str),
@@ -141,8 +147,7 @@ impl TranslationService {
         let api_key = decrypt_api_key(&config.api_key)?;
 
         let endpoint = messages_endpoint(&config.base_url)?;
-        let (source_language, target) =
-            resolve_direction(&config.target_language, source_language, direction)?;
+        let (source_language, target) = resolve_direction(config, source_language, direction)?;
         let system_prompt =
             translation_system_prompt(target.display_name, translation_style, &config.glossary);
         let user_prompt = format!(
@@ -161,26 +166,20 @@ impl TranslationService {
         };
 
         let started = Instant::now();
-        if cancelled.load(Ordering::Acquire) {
-            return Err(CANCELLED_ERROR.into());
-        }
         let response = self
             .client
             .post(endpoint)
-            .header("x-api-key", api_key)
+            .header("x-api-key", &api_key)
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
             .json(&body)
             .send()
             .await
-            .map_err(|error| format!("翻译请求失败：{error}"))?;
+            .map_err(network_error)?;
         let status = response.status();
         if !status.is_success() {
-            let body = response
-                .text()
-                .await
-                .map_err(|error| format!("读取翻译响应失败：{error}"))?;
-            return Err(provider_error(status.as_u16(), &body));
+            let body = response.text().await.map_err(network_error)?;
+            return Err(provider_error(status.as_u16(), &body).replace(&api_key, "[已隐藏]"));
         }
 
         let mut stream = response.bytes_stream();
@@ -192,10 +191,7 @@ impl TranslationService {
             output_tokens: 0,
         };
         while let Some(chunk) = stream.next().await {
-            if cancelled.load(Ordering::Acquire) {
-                return Err(CANCELLED_ERROR.to_string());
-            }
-            let chunk = chunk.map_err(|error| format!("读取翻译流失败：{error}"))?;
+            let chunk = chunk.map_err(network_error)?;
             pending.extend_from_slice(&chunk);
             while let Some(line_end) = pending.iter().position(|byte| *byte == b'\n') {
                 let line = pending.drain(..=line_end).collect::<Vec<_>>();
@@ -206,7 +202,8 @@ impl TranslationService {
                     &mut stop_reason,
                     &mut usage,
                     on_delta,
-                )?;
+                )
+                .map_err(|e| e.replace(&api_key, "[已隐藏]"))?;
             }
         }
         if !pending.is_empty() {
@@ -216,10 +213,8 @@ impl TranslationService {
                 &mut stop_reason,
                 &mut usage,
                 on_delta,
-            )?;
-        }
-        if cancelled.load(Ordering::Acquire) {
-            return Err(CANCELLED_ERROR.to_string());
+            )
+            .map_err(|e| e.replace(&api_key, "[已隐藏]"))?;
         }
         if stop_reason.as_deref() == Some("max_tokens") {
             return Err("译文超过模型输出上限，请缩短截图区域后重试".to_string());
@@ -257,6 +252,8 @@ pub struct TranslationConfigPayload {
     pub base_url: String,
     pub model: String,
     pub target_language: String,
+    pub chinese_target: String,
+    pub foreign_target: String,
     pub glossary: String,
     pub api_key_configured: bool,
 }
@@ -267,6 +264,8 @@ impl From<TranslationModelConfig> for TranslationConfigPayload {
             base_url: config.base_url,
             model: config.model,
             target_language: config.target_language,
+            chinese_target: config.chinese_target,
+            foreign_target: config.foreign_target,
             glossary: config.glossary,
             api_key_configured: !config.api_key.trim().is_empty(),
         }
@@ -278,55 +277,58 @@ struct TargetLanguage {
     display_name: &'static str,
 }
 
-fn resolve_target(setting: &str, source_language: Option<&str>) -> TargetLanguage {
-    match setting {
-        "zh-Hans" => TargetLanguage {
-            code: "zh-Hans",
-            display_name: "Simplified Chinese",
-        },
-        "en" => TargetLanguage {
-            code: "en",
-            display_name: "English",
-        },
-        _ if source_language
-            .map(|language| language.to_ascii_lowercase().starts_with("zh"))
-            .unwrap_or(false) =>
-        {
-            TargetLanguage {
-                code: "en",
-                display_name: "English",
-            }
-        }
-        _ => TargetLanguage {
-            code: "zh-Hans",
-            display_name: "Simplified Chinese",
-        },
-    }
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum TranslationDirection {
+    Legacy(String),
+    Pair { source: String, target: String },
+}
+
+fn language(code: &str) -> Result<TargetLanguage, String> {
+    let (code, lang) = crate::languages::catalog()
+        .get_key_value(code)
+        .ok_or("不支持的翻译语言")?;
+    Ok(TargetLanguage {
+        code,
+        display_name: &lang.english,
+    })
 }
 
 fn resolve_direction<'a>(
-    setting: &str,
-    source_language: Option<&'a str>,
-    direction: Option<&str>,
+    config: &TranslationModelConfig,
+    detected: Option<&'a str>,
+    direction: Option<&TranslationDirection>,
 ) -> Result<(Option<&'a str>, TargetLanguage), String> {
-    match direction.unwrap_or("auto") {
-        "auto" => Ok((source_language, resolve_target(setting, source_language))),
-        "zh-en" => Ok((
-            Some("zh-Hans"),
-            TargetLanguage {
-                code: "en",
-                display_name: "English",
-            },
-        )),
-        "en-zh" => Ok((
-            Some("en"),
-            TargetLanguage {
-                code: "zh-Hans",
-                display_name: "Simplified Chinese",
-            },
-        )),
-        _ => Err("翻译方向无效".to_string()),
-    }
+    let (source, target) = match direction {
+        None => (detected, "auto"),
+        Some(TranslationDirection::Legacy(value)) => match value.as_str() {
+            "auto" => (detected, "auto"),
+            "zh-en" => (Some("zh-Hans"), "en"),
+            "en-zh" => (Some("en"), "zh-Hans"),
+            _ => return Err("翻译方向无效".into()),
+        },
+        Some(TranslationDirection::Pair { source, target }) => {
+            let source = if source == "auto" {
+                detected
+            } else {
+                Some(language(source)?.code)
+            };
+            (source, target.as_str())
+        }
+    };
+    let target = if target == "auto" {
+        config.target_language.as_str()
+    } else {
+        target
+    };
+    let code = match target {
+        "auto" if source.is_some_and(|s| s.to_ascii_lowercase().starts_with("zh")) => {
+            &config.chinese_target
+        }
+        "auto" => &config.foreign_target,
+        fixed => fixed,
+    };
+    Ok((source, language(code)?))
 }
 
 fn translation_system_prompt(
@@ -373,9 +375,17 @@ fn messages_endpoint(base_url: &str) -> Result<String, String> {
     let base_url = base_url.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(base_url)
         .map_err(|_| "翻译请求地址格式无效，请检查 Base URL".to_string())?;
+    if parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err("服务地址不能包含用户名、密码、查询参数或片段".into());
+    }
     let is_local = matches!(
         parsed.host_str(),
-        Some("localhost") | Some("127.0.0.1") | Some("::1")
+        Some("localhost") | Some("127.0.0.1") | Some("[::1]")
     );
     if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_local) {
         return Err("翻译请求地址必须使用 HTTPS，本地模型服务可使用 localhost HTTP".to_string());
@@ -401,21 +411,32 @@ fn normalize_model_config(
     if model.is_empty() {
         return Err("翻译模型不能为空".to_string());
     }
-    if !matches!(target_language.as_str(), "auto" | "zh-Hans" | "en") {
+    if target_language != "auto" && language(&target_language).is_err() {
         return Err("翻译目标语言无效".to_string());
     }
     let glossary = glossary.trim().to_string();
     if glossary.chars().count() > 8_000 {
         return Err("术语表不能超过 8000 字符".to_string());
     }
+    // 绑定完整服务端点，代理服务器上不同路径可能属于不同服务商。
+    let same_endpoint = messages_endpoint(&existing.base_url).ok().as_deref()
+        == Some(messages_endpoint(&base_url)?.as_str());
     let api_key = api_key
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .unwrap_or(existing.api_key);
+        .unwrap_or_else(|| {
+            if same_endpoint {
+                existing.api_key
+            } else {
+                String::new()
+            }
+        });
     Ok(TranslationModelConfig {
         base_url,
         model,
         target_language,
+        chinese_target: existing.chinese_target,
+        foreign_target: existing.foreign_target,
         glossary,
         api_key,
         updated_at: chrono::Utc::now().to_rfc3339(),
@@ -431,17 +452,78 @@ fn normalize_translation_style(style: Option<&str>) -> Result<String, String> {
     }
 }
 
-fn provider_error(status: u16, body: &str) -> String {
-    let message = serde_json::from_str::<ProviderErrorEnvelope>(body)
-        .ok()
-        .and_then(|value| value.error)
-        .map(|error| error.message)
-        .filter(|message| !message.trim().is_empty())
-        .unwrap_or_else(|| body.trim().chars().take(240).collect());
-    if message.is_empty() {
-        format!("翻译服务请求失败（HTTP {status}）")
+fn network_error(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        "翻译请求超时，请检查网络后重试"
+    } else if error.is_connect() {
+        "无法连接翻译服务，请检查网络和服务地址"
     } else {
-        format!("翻译服务请求失败（HTTP {status}）：{message}")
+        "翻译连接中断，请检查网络后重试"
+    }
+    .into()
+}
+
+fn provider_error(status: u16, body: &str) -> String {
+    let error = serde_json::from_str::<ProviderErrorEnvelope>(body)
+        .ok()
+        .and_then(|v| v.error);
+    service_error(Some(status), error.as_ref())
+}
+
+// 服务端可能回显请求内容或凭证。只根据错误类型、状态码和已知提示分类。
+fn service_error(status: Option<u16>, error: Option<&ProviderError>) -> String {
+    let hint = error
+        .map(|e| {
+            format!(
+                "{} {} {}",
+                e.kind,
+                e.code.as_str().unwrap_or_default(),
+                e.message
+            )
+            .to_lowercase()
+        })
+        .unwrap_or_default();
+    let has = |terms: &[&str]| terms.iter().any(|term| hint.contains(term));
+    let message = if status == Some(402)
+        || has(&[
+            "insufficient_balance",
+            "insufficient balance",
+            "insufficient_quota",
+            "credit balance",
+            "余额不足",
+            "额度不足",
+            "额度已用完",
+        ]) {
+        "翻译服务余额或用量额度不足，请检查服务商账户"
+    } else if status == Some(401)
+        || has(&[
+            "authentication_error",
+            "invalid_api_key",
+            "invalid api key",
+            "invalid x-api-key",
+            "api key 无效",
+        ])
+    {
+        "API Key 无效或已过期，请在翻译设置中更新"
+    } else if status == Some(403) || has(&["permission_error"]) {
+        "没有访问权限，请检查 API Key 的模型授权"
+    } else if status == Some(429) || has(&["rate_limit_error", "rate limit"]) {
+        "翻译请求过于频繁，请稍后重试"
+    } else if matches!(status, Some(408 | 504)) {
+        "翻译服务响应超时，请稍后重试"
+    } else if status == Some(404) || has(&["model_not_found", "model not found", "模型不存在"])
+    {
+        "找不到翻译服务或模型，请检查服务地址和模型名称"
+    } else if status.is_some_and(|s| s >= 500) || has(&["overloaded_error"]) {
+        "翻译服务暂时不可用，请稍后重试"
+    } else if status == Some(400) {
+        "翻译服务拒绝了请求，请检查模型和接口格式"
+    } else {
+        "翻译请求失败，请检查服务配置后重试"
+    };
+    match status {
+        Some(code) => format!("{message}（HTTP {code}）"),
+        None => message.into(),
     }
 }
 
@@ -530,22 +612,35 @@ pub fn translation_get_config(
 
 #[tauri::command]
 pub fn translation_update_config(
+    app: AppHandle,
     database: State<'_, Database>,
     base_url: String,
     model: String,
     target_language: String,
     glossary: String,
     api_key: Option<String>,
+    clear_key: Option<bool>,
+    chinese_target: Option<String>,
+    foreign_target: Option<String>,
 ) -> Result<TranslationConfigPayload, String> {
     let existing = load_model_config(database.inner())?;
     let mut config =
         normalize_model_config(existing, base_url, model, target_language, glossary, None)?;
-    if let Some(api_key) = api_key.filter(|value| !value.trim().is_empty()) {
+    if let Some(code) = chinese_target {
+        config.chinese_target = language(&code)?.code.to_string();
+    }
+    if let Some(code) = foreign_target {
+        config.foreign_target = language(&code)?.code.to_string();
+    }
+    if clear_key.unwrap_or(false) {
+        config.api_key.clear();
+    } else if let Some(api_key) = api_key.filter(|value| !value.trim().is_empty()) {
         config.api_key = encrypt_api_key(api_key.trim())?;
     }
-    Ok(TranslationConfigPayload::from(
-        database.save_translation_model_config(config)?,
-    ))
+    let saved = database.save_translation_model_config(config)?;
+    // 只通知配置已落盘，窗口按需读取，不通过事件传递密钥或术语表。
+    let _ = app.emit_to("ocr-result", "translation-config-changed", ());
+    Ok(TranslationConfigPayload::from(saved))
 }
 
 #[tauri::command]
@@ -557,7 +652,7 @@ pub async fn translation_translate_document(
     session: State<'_, OcrResultSession>,
     log: State<'_, LogStore>,
     document_id: String,
-    direction: Option<String>,
+    direction: Option<TranslationDirection>,
     translation_style: Option<String>,
     request_id: String,
 ) -> Result<OcrTranslationPayload, String> {
@@ -568,7 +663,17 @@ pub async fn translation_translate_document(
     let source_text = document.display_text().to_string();
     let config = load_model_config(&database)?;
     let translation_style = normalize_translation_style(translation_style.as_deref())?;
-    let cancelled = tasks.begin(&request_id, &document.capture_id);
+    let registration = tasks.begin(&request_id, &document.capture_id);
+    if let Some(current) = session
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .filter(|s| s.document_id == document_id)
+    {
+        current.translation = None;
+        current.auto_translate = false;
+    }
     // 解锁钥匙串期间标注也可能变化，发送前再次核对。
     if !database
         .get_ocr_document(&document_id)
@@ -591,26 +696,25 @@ pub async fn translation_translate_document(
             },
         );
     };
-    let translation_result = service
-        .translate_stream(
+    let translation_result = Abortable::new(
+        service.translate_stream(
             &source_text,
             document.language.as_deref(),
             &config,
-            direction.as_deref(),
+            direction.as_ref(),
             &translation_style,
             &mut on_delta,
-            cancelled,
-        )
-        .await;
-    tasks.finish(&request_id);
-    database.get_ocr_document(&document_id)?;
-    let translation = translation_result.map_err(|error| {
-        if error == CANCELLED_ERROR {
-            "翻译已取消".to_string()
-        } else {
-            error
-        }
-    })?;
+        ),
+        registration,
+    )
+    .await;
+    let latest = database.get_ocr_document(&document_id);
+    // 持有会话锁时核对任务并发布结果，避免旧请求在新任务清空译文后写回。
+    let mut guard = session.0.lock().unwrap();
+    if !tasks.finish(&request_id) || latest?.display_text() != source_text {
+        return Err("原文已更新或翻译已取消".into());
+    }
+    let translation = translation_result.map_err(|_| "翻译已取消")??;
     let payload = OcrTranslationPayload {
         ocr_document_id: document_id.clone(),
         translated_text: translation.translated_text,
@@ -622,16 +726,15 @@ pub async fn translation_translate_document(
         output_tokens: translation.output_tokens,
         duration_ms: translation.duration_ms,
     };
-    if let Ok(mut guard) = session.0.lock() {
-        if let Some(current) = guard
-            .as_mut()
-            .filter(|item| item.document_id == document_id)
-        {
-            current.translation = Some(payload.clone());
-            current.auto_translate = false;
-            current.result_mode = "translation".to_string();
-        }
+    if let Some(current) = guard
+        .as_mut()
+        .filter(|item| item.document_id == document_id && item.text == source_text)
+    {
+        current.translation = Some(payload.clone());
+        current.auto_translate = false;
+        current.result_mode = "translation".to_string();
     }
+    drop(guard);
     let _ = log.append(
         LogLevel::Info,
         "translation",
@@ -684,16 +787,20 @@ pub async fn translation_test_connection(
 
 #[tauri::command]
 pub fn translation_copy_text(
+    database: State<'_, Database>,
+    expected_text: String,
     session: State<'_, OcrResultSession>,
     document_id: String,
 ) -> Result<(), String> {
+    let document = database.get_ocr_document(&document_id)?;
     let translation = session
         .0
         .lock()
         .map_err(|_| "翻译结果状态不可用".to_string())?
         .as_ref()
-        .filter(|item| item.document_id == document_id)
+        .filter(|item| item.document_id == document_id && item.text == document.display_text())
         .and_then(|item| item.translation.as_ref())
+        .filter(|v| v.translated_text == expected_text)
         .map(|item| item.translated_text.clone())
         .ok_or_else(|| "这条 OCR 记录还没有译文".to_string())?;
     let mut clipboard = Clipboard::new().map_err(|error| error.to_string())?;
@@ -755,6 +862,11 @@ struct ProviderErrorEnvelope {
 
 #[derive(Deserialize)]
 struct ProviderError {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    code: serde_json::Value,
+    #[serde(default)]
     message: String,
 }
 
@@ -775,8 +887,8 @@ where
     if data.is_empty() || data == "[DONE]" {
         return Ok(());
     }
-    let event: StreamPayload =
-        serde_json::from_str(data).map_err(|error| format!("翻译流格式无效：{error}"))?;
+    let event: StreamPayload = serde_json::from_str(data)
+        .map_err(|_| "翻译响应格式无效，请检查服务接口是否兼容".to_string())?;
     match event.kind.as_str() {
         "message_start" => {
             if let Some(event_usage) = event.message.and_then(|message| message.usage) {
@@ -810,10 +922,7 @@ where
             }
         }
         "error" => {
-            return Err(event
-                .error
-                .map(|error| error.message)
-                .unwrap_or_else(|| "翻译服务返回未知错误".to_string()));
+            return Err(service_error(None, event.error.as_ref()));
         }
         _ => {}
     }
@@ -825,7 +934,7 @@ mod tests {
     use super::{
         decrypt_api_key_with_key, encrypt_api_key_with_key, messages_endpoint,
         normalize_model_config, normalize_translation_style, process_sse_line, resolve_direction,
-        resolve_target, translation_system_prompt,
+        translation_system_prompt, TranslationDirection,
     };
     use crate::storage::TranslationModelConfig;
     use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -849,36 +958,174 @@ mod tests {
     }
 
     #[test]
-    fn chooses_predictable_automatic_direction() {
-        assert_eq!(resolve_target("auto", Some("zh-Hans")).code, "en");
-        assert_eq!(resolve_target("auto", Some("en-US")).code, "zh-Hans");
-        assert_eq!(resolve_target("en", Some("zh-Hans")).code, "en");
+    fn all_languages_and_preferences_resolve_without_relabeling_the_source() {
+        let mut config = TranslationModelConfig::default();
+        assert_eq!(
+            resolve_direction(&config, Some("zh-Hant"), None)
+                .unwrap()
+                .1
+                .code,
+            "en"
+        );
+        assert_eq!(
+            resolve_direction(&config, Some("en-US"), None)
+                .unwrap()
+                .1
+                .code,
+            "zh-Hans"
+        );
+        config.chinese_target = "ja".into();
+        config.foreign_target = "ko".into();
+        for source in [Some("ja"), Some("ko"), None] {
+            assert_eq!(
+                resolve_direction(&config, source, None).unwrap().1.code,
+                "ko"
+            );
+        }
+        assert_eq!(
+            resolve_direction(&config, Some("zh-Hans"), None)
+                .unwrap()
+                .1
+                .code,
+            "ja"
+        );
+        config.target_language = "fr".into();
+        assert_eq!(
+            resolve_direction(&config, Some("zh-Hans"), None)
+                .unwrap()
+                .1
+                .code,
+            "fr"
+        );
+        assert_eq!(crate::languages::catalog().len(), 11);
+        for source in crate::languages::catalog().keys() {
+            for target in crate::languages::catalog().keys() {
+                let choice = TranslationDirection::Pair {
+                    source: source.clone(),
+                    target: target.clone(),
+                };
+                let (s, t) = resolve_direction(&config, None, Some(&choice)).unwrap();
+                assert_eq!(s, Some(source.as_str()));
+                assert_eq!(t.code, target);
+                assert!(!t.display_name.is_empty());
+            }
+        }
+    }
+    #[test]
+    fn streams_all_language_targets_through_local_messages_api() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = TranslationModelConfig {
+            base_url: format!("http://{}", listener.local_addr().unwrap()),
+            api_key: "synthetic".into(),
+            ..Default::default()
+        };
+        let server = std::thread::spawn(move || {
+            for lang in crate::languages::catalog().values() {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&socket);
+                let mut length = 0;
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request["stream"], true);
+                assert!(request["system"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("into {}.", lang.english)));
+                assert_eq!(
+                    request["messages"][0]["content"],
+                    "<source_language>ja</source_language>\n<source>\n設定\n</source>"
+                );
+                let data="data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"测试\"}}\n\n";
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
+            }
+        });
+        let service = super::TranslationService {
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap(),
+        };
+        tauri::async_runtime::block_on(async {
+            for target in crate::languages::catalog().keys() {
+                let direction = TranslationDirection::Pair {
+                    source: "ja".into(),
+                    target: target.clone(),
+                };
+                let mut stream = String::new();
+                let result = service
+                    .translate_stream(
+                        "設定",
+                        Some("zh-Hant"),
+                        &config,
+                        Some(&direction),
+                        "general",
+                        &mut |part| stream.push_str(part),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result.target_language, *target);
+                assert_eq!(stream, "测试");
+                assert_eq!(result.translated_text, stream);
+            }
+        });
+        server.join().unwrap();
     }
 
     #[test]
-    fn supports_explicit_chinese_english_directions() {
-        let (source, target) = resolve_direction("auto", Some("en-US"), Some("zh-en")).unwrap();
-        assert_eq!(source, Some("zh-Hans"));
-        assert_eq!(target.code, "en");
-
-        let (source, target) = resolve_direction("auto", Some("zh-Hans"), Some("en-zh")).unwrap();
-        assert_eq!(source, Some("en"));
-        assert_eq!(target.code, "zh-Hans");
+    fn legacy_and_invalid_directions() {
+        let config = TranslationModelConfig::default();
+        for (legacy, source, target) in [("zh-en", "zh-Hans", "en"), ("en-zh", "en", "zh-Hans")] {
+            let (s, t) = resolve_direction(
+                &config,
+                None,
+                Some(&TranslationDirection::Legacy(legacy.into())),
+            )
+            .unwrap();
+            assert_eq!(s, Some(source));
+            assert_eq!(t.code, target);
+        }
+        for direction in [
+            TranslationDirection::Legacy("fr-de".into()),
+            TranslationDirection::Pair {
+                source: "bad".into(),
+                target: "en".into(),
+            },
+            TranslationDirection::Pair {
+                source: "auto".into(),
+                target: "bad".into(),
+            },
+        ] {
+            assert!(resolve_direction(&config, None, Some(&direction)).is_err());
+        }
     }
-
     #[test]
-    fn rejects_unknown_translation_direction() {
-        assert!(resolve_direction("auto", None, Some("fr-de")).is_err());
-    }
-
-    #[test]
-    fn invalidation_only_cancels_same_capture() {
+    fn newer_request_and_invalidation_only_abort_the_same_capture() {
         let tasks = super::TranslationTaskState::default();
-        let a = tasks.begin("1", "a");
-        let b = tasks.begin("2", "b");
+        let _a = tasks.begin("1", "a");
+        let _b = tasks.begin("2", "b");
+        let _next = tasks.begin("3", "a");
+        assert!(!tasks.finish("1"));
         tasks.cancel_capture("a");
-        assert!(a.load(std::sync::atomic::Ordering::Acquire));
-        assert!(!b.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!tasks.finish("3"));
+        assert!(tasks.finish("2"));
     }
 
     #[test]
@@ -916,6 +1163,30 @@ mod tests {
     }
 
     #[test]
+    fn changing_endpoint_never_reuses_previous_key() {
+        for url in [
+            "https://other.example",
+            "https://api.deepseek.com:8443/anthropic",
+            "https://api.deepseek.com/other",
+        ] {
+            let config = normalize_model_config(
+                TranslationModelConfig {
+                    api_key: "existing".into(),
+                    ..Default::default()
+                },
+                url.into(),
+                "model".into(),
+                "auto".into(),
+                String::new(),
+                None,
+            )
+            .unwrap();
+            assert!(config.api_key.is_empty());
+        }
+        assert!(super::messages_endpoint("https://host.example/?key=a").is_err());
+    }
+
+    #[test]
     fn encrypts_and_decrypts_api_key() {
         let key = [7_u8; 32];
         let encrypted = encrypt_api_key_with_key("secret-value", &key).unwrap();
@@ -928,6 +1199,33 @@ mod tests {
             decrypt_api_key_with_key(&payload, &key).unwrap(),
             "secret-value"
         );
+    }
+
+    #[test]
+    fn classifies_errors_without_echoing_provider_content() {
+        for (status, expected) in [
+            (401, "API Key 无效"),
+            (402, "余额"),
+            (403, "访问权限"),
+            (404, "模型"),
+            (429, "频繁"),
+            (503, "暂时不可用"),
+            (504, "超时"),
+            (418, "翻译请求失败"),
+        ] {
+            let message =
+                super::provider_error(status, r#"{"error":{"message":"synthetic-secret"}}"#);
+            assert!(message.contains(expected));
+            assert!(!message.contains("synthetic-secret"));
+        }
+        assert!(
+            super::provider_error(429, r#"{"error":{"code":"insufficient_quota"}}"#)
+                .contains("额度不足")
+        );
+        let error = process_sse_line(r#"data: {"type":"error","error":{"type":"authentication_error","message":"synthetic-secret"}}"#,
+            &mut String::new(),&mut None,&mut super::AnthropicUsage::default(),&mut |_|{}).unwrap_err();
+        assert!(error.contains("API Key 无效"));
+        assert!(!error.contains("synthetic-secret"));
     }
 
     #[test]
@@ -951,4 +1249,28 @@ mod tests {
         assert_eq!(usage.input_tokens, 5);
         assert_eq!(usage.output_tokens, 2);
     }
+}
+
+#[tauri::command]
+pub async fn clipboard_translate(
+    app: AppHandle,
+    id: String,
+    endpoint: String,
+) -> Result<String, String> {
+    let db = app.state::<Database>();
+    let preview = db.get_clipboard_preview(&id, 0)?;
+    if preview.page_count != 1 {
+        return Err("文本过长，请先选取部分内容".into());
+    }
+    let text = preview.text.ok_or("仅支持文本翻译")?;
+    let config = load_model_config(&db)?;
+    if config.base_url != endpoint {
+        return Err("服务地址已变化，请重新确认".into());
+    }
+    let result = app
+        .state::<TranslationService>()
+        .translate(&text, None, &config, None, "general")
+        .await?;
+    db.get_clipboard_preview(&id, 0)?;
+    Ok(result.translated_text)
 }

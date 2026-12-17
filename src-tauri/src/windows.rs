@@ -512,6 +512,7 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
         .frontmostApplication()
         .map(|app| app.processIdentifier())
         .filter(|pid| *pid != std::process::id() as i32);
+    *app.state::<PasteTarget>().0.lock().unwrap() = previous;
     let panel = WebviewWindowBuilder::new(
         app,
         "quick-panel",
@@ -519,10 +520,11 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
     )
     .title("剪贴板快速面板")
     .inner_size(610.0, 488.0)
+    .min_inner_size(580., 390.)
     .visible(false)
     .decorations(false)
     .always_on_top(true)
-    .resizable(false)
+    .resizable(true)
     .skip_taskbar(true)
     .accept_first_mouse(true)
     .visible_on_all_workspaces(true)
@@ -559,4 +561,111 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
     });
     panel.show()?;
     panel.set_focus()
+}
+
+pub fn history_deleted(app: &AppHandle, ids: &[String]) {
+    let deleted: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
+    if let Some(tasks) = app.try_state::<crate::translation::TranslationTaskState>() {
+        for id in ids {
+            tasks.cancel_capture(id);
+        }
+    }
+    let _ = app.emit("history-deleted", ids);
+    let app = app.clone();
+    let ids = deleted
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<std::collections::HashSet<_>>();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Some(state) = app.try_state::<OcrResultSession>() {
+            let removed = state
+                .0
+                .lock()
+                .unwrap()
+                .take_if(|p| ids.contains(&p.capture_id));
+            if removed.is_some() {
+                if let Some(w) = app.get_webview_window("ocr-result") {
+                    let _ = w.destroy();
+                }
+            }
+        }
+        if let Some(state) = app.try_state::<EditorSession>() {
+            let removed = state.0.lock().unwrap().take_if(|p| ids.contains(&p.id));
+            if removed.is_some() {
+                if let Some(w) = app.get_webview_window("editor") {
+                    let _ = w.destroy();
+                }
+            }
+        }
+        for (label, w) in app.webview_windows() {
+            if label.starts_with("pin-")
+                && ids
+                    .iter()
+                    .any(|id| label == format!("pin-{}", sanitize_label(id)))
+            {
+                let _ = w.destroy();
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+pub struct PasteTarget(pub Mutex<Option<i32>>);
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PasteOutcome {
+    Scheduled,
+    NeedsAccessibility,
+}
+
+#[tauri::command]
+pub fn paste_previous(
+    window: tauri::WebviewWindow,
+    target: tauri::State<'_, PasteTarget>,
+) -> Result<PasteOutcome, String> {
+    use core_graphics::event::{CGEvent, CGEventFlags};
+    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    if window.label() != "quick-panel" || !window.is_focused().unwrap_or(false) {
+        return Err("快速面板已失去焦点".into());
+    }
+    if unsafe { crate::settings::AXIsProcessTrusted() } == 0 {
+        return Ok(PasteOutcome::NeedsAccessibility);
+    }
+    let pid = target
+        .0
+        .lock()
+        .unwrap()
+        .ok_or("已复制，请在目标应用中按 ⌘V")?;
+    let app =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid).ok_or("原应用已关闭")?;
+    let change = objc2_app_kit::NSPasteboard::generalPasteboard().changeCount();
+    if !app.activateWithOptions(NSApplicationActivationOptions::empty()) {
+        return Err("无法激活原应用，已保留剪贴板内容".into());
+    }
+    // 仅发送至打开面板之前的进程，焦点变化时不向其他应用粘贴。
+    std::thread::spawn(move || -> Result<(), String> {
+        let src = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "粘贴不可用")?;
+        let down = CGEvent::new_keyboard_event(src.clone(), 9, true).map_err(|_| "粘贴不可用")?;
+        let up = CGEvent::new_keyboard_event(src, 9, false).map_err(|_| "粘贴不可用")?;
+
+        for _ in 0..15 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if objc2::rc::autoreleasepool(|_| {
+                objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() == change
+                    && objc2_app_kit::NSWorkspace::sharedWorkspace()
+                        .frontmostApplication()
+                        .is_some_and(|a| a.processIdentifier() == pid)
+            }) {
+                for event in [down, up] {
+                    event.set_flags(CGEventFlags::CGEventFlagCommand);
+                    event.post_to_pid(pid);
+                }
+                break;
+            }
+        }
+        Ok(())
+    });
+    Ok(PasteOutcome::Scheduled)
 }

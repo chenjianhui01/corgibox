@@ -204,6 +204,10 @@ fn run_capture_from_region(
     }
     let first = &captures[0];
     let copied = parts.len() == 1
+        && app
+            .state::<crate::settings::SettingsStore>()
+            .snapshot()
+            .capture_copy
         && fs::read(&first.path).is_ok_and(|bytes| {
             app.state::<crate::clipboard::ClipboardMonitorState>()
                 .copy_png(bytes)

@@ -1,11 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsView } from "./SettingsView";
+import { entries, tabs } from "../lib/settingsSearch";
 
 const api = vi.hoisted(() => {
   const defaultSettings = {
     clipboardIntervalMs: 1000,
     trayClick: "main",
+    trayHiddenItems: [],
     clipboardPaused: false,
     historyAutoCleanupDays: 0,
     historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
@@ -26,6 +28,8 @@ const api = vi.hoisted(() => {
     baseUrl: "https://api.deepseek.com/anthropic",
     model: "deepseek-flash",
     targetLanguage: "auto",
+    chineseTarget: "en",
+    foreignTarget: "zh-Hans",
     glossary: "",
     apiKeyConfigured: false,
   };
@@ -34,6 +38,8 @@ const api = vi.hoisted(() => {
     defaultTranslationConfig,
     toggleClipboardMonitor: vi.fn(),
     appInfo: vi.fn(),
+    isTauri: vi.fn(),
+    runtimeDiagnostics: vi.fn(),
     cleanupHistoryBefore: vi.fn(),
     cleanupStorageOrphans: vi.fn(),
     repairClipboardHistory: vi.fn(),
@@ -56,7 +62,8 @@ const api = vi.hoisted(() => {
 vi.mock("../lib/tauri", () => ({
   toggleClipboardMonitor: api.toggleClipboardMonitor,
   appInfo: api.appInfo,
-  isTauri: () => false,
+  isTauri: api.isTauri,
+  runtimeDiagnostics: api.runtimeDiagnostics,
   cleanupHistoryBefore: api.cleanupHistoryBefore,
   cleanupStorageOrphans: api.cleanupStorageOrphans,
   repairClipboardHistory: api.repairClipboardHistory,
@@ -80,6 +87,7 @@ vi.mock("../lib/tauri", () => ({
 describe("设置页", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api.isTauri.mockReturnValue(false);
     api.appInfo.mockResolvedValue({
       name: "柯基盒",
       version: "0.1.0",
@@ -364,6 +372,35 @@ describe("设置页", () => {
     expect(await screen.findByText("v0.1.0")).toBeInTheDocument();
   });
 
+  it("11 种语言支持智能偏好，切换固定目标时保留两条规则", async () => {
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "翻译" }));
+    const target = await screen.findByLabelText("默认目标语言");
+    const chinese = screen.getByLabelText("中文原文译为");
+    const foreign = screen.getByLabelText("外文原文译为");
+    expect(target.querySelectorAll("option")).toHaveLength(12);
+    for (const field of [chinese, foreign])
+      expect(field.querySelectorAll("option")).toHaveLength(11);
+    fireEvent.change(chinese, { target: { value: "ja" } });
+    fireEvent.change(foreign, { target: { value: "zh-Hant" } });
+    fireEvent.change(target, { target: { value: "ko" } });
+    expect(chinese).toBeDisabled();
+    expect(foreign).toBeDisabled();
+    fireEvent.change(target, { target: { value: "auto" } });
+    expect(chinese).toHaveValue("ja");
+    expect(foreign).toHaveValue("zh-Hant");
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(api.updateTranslationModelConfig.mock.calls[0]?.[0]).toMatchObject(
+        {
+          targetLanguage: "auto",
+          chineseTarget: "ja",
+          foreignTarget: "zh-Hant",
+        },
+      ),
+    );
+  });
+
   it("可以保存翻译 API Key 到本地数据库", async () => {
     render(<SettingsView />);
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
@@ -378,6 +415,8 @@ describe("设置页", () => {
           baseUrl: "https://api.deepseek.com/anthropic",
           model: "deepseek-flash",
           targetLanguage: "auto",
+          chineseTarget: "en",
+          foreignTarget: "zh-Hans",
           glossary: "",
         },
         "test-key",
@@ -386,6 +425,76 @@ describe("设置页", () => {
     expect(screen.getByText("API Key 已配置")).toBeInTheDocument();
   });
 
+  it("右键菜单默认全选，按菜单顺序保存隐藏项，保留左键行为与快捷键", async () => {
+    render(<SettingsView />);
+    await screen.findByText("已选 12/12 项");
+    const save = screen.getByRole("button", { name: "保存设置" });
+    const capture = screen.getByRole("checkbox", { name: "截图" });
+    const pins = screen.getByRole("checkbox", { name: "桌面贴图" });
+    expect(capture).toBeChecked();
+    expect(save).toBeDisabled();
+    fireEvent.click(pins);
+    fireEvent.click(capture);
+    expect(screen.getByText("已选 10/12 项")).toBeVisible();
+    expect(api.updateAppSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "截图" }));
+    fireEvent.click(save);
+    await screen.findByText("已保存通用设置");
+    expect(api.updateAppSettings).toHaveBeenCalledWith({
+      ...api.defaultSettings,
+      trayClick: "capture",
+      trayHiddenItems: ["capture", "pins"],
+    });
+    expect(save).toBeDisabled();
+    fireEvent.click(capture);
+    fireEvent.click(capture);
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByText("恢复本页默认"));
+    expect(capture).toBeChecked();
+    expect(pins).toBeChecked();
+    expect(save).toBeEnabled();
+  });
+  it("右键菜单读取保存偏好，全部隐藏只影响可选项，失败时可重试", async () => {
+    api.getAppSettings.mockResolvedValueOnce({
+      ...api.defaultSettings,
+      trayHiddenItems: ["logs"],
+    });
+    render(<SettingsView />);
+    await screen.findByText("已选 11/12 项");
+    expect(
+      screen.getByRole("checkbox", { name: "日志与诊断" }),
+    ).not.toBeChecked();
+    fireEvent.click(screen.getByText("全部显示"));
+    expect(screen.getByText("全部显示")).toBeDisabled();
+    fireEvent.click(screen.getByText("全部隐藏"));
+    expect(screen.getByText("已选 0/12 项")).toBeVisible();
+    expect(screen.getByText("全部隐藏")).toBeDisabled();
+    api.updateAppSettings.mockRejectedValueOnce("无法更新菜单");
+    const save = screen.getByRole("button", { name: "保存设置" });
+    fireEvent.click(save);
+    await screen.findByText(/保存失败.*无法更新菜单/);
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await screen.findByText("已保存通用设置");
+    expect(api.updateAppSettings).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        trayHiddenItems: [
+          "show",
+          "capture",
+          "full",
+          "long",
+          "ocr",
+          "silent",
+          "screenshots",
+          "pins",
+          "quick",
+          "pause",
+          "logs",
+          "about",
+        ],
+      }),
+    );
+  });
   it("分类保存只应用当前页的值并保留其他草稿", async () => {
     render(<SettingsView />);
     fireEvent.click(
@@ -412,6 +521,22 @@ describe("设置页", () => {
       ),
     );
   });
+  it("快速面板快捷键只在快捷键页展示，搜索快速面板可直接定位", async () => {
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "剪贴板" }));
+    await screen.findByText("剪贴板监控");
+    expect(screen.queryByText("剪贴板快速面板")).toBeNull();
+    expect(screen.queryByTitle("修改快速面板快捷键")).toBeNull();
+    const field = screen.getByLabelText("搜索设置");
+    fireEvent.change(field, { target: { value: "快速面板" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(
+      await screen.findByRole("button", {
+        name: "修改剪贴板快速面板快捷键，当前⌃ + ⌥ + 空格",
+      }),
+    ).toBeVisible();
+    expect(api.updateAppSettings).not.toHaveBeenCalled();
+  });
   it("翻译配置异常时仍可修改快捷键，冲突时提示", async () => {
     api.getTranslationModelConfig.mockRejectedValueOnce(new Error("测试失败"));
     render(<SettingsView />);
@@ -423,5 +548,225 @@ describe("设置页", () => {
     );
     fireEvent.keyDown(window, { key: "F1", code: "F1" });
     expect(screen.getByRole("status")).toHaveTextContent("该快捷键已用于截图");
+  });
+  it("搜索设置，单独保存截图偏好", async () => {
+    render(<SettingsView />);
+    const field = screen.getByLabelText("搜索设置");
+    fireEvent.change(field, { target: { value: "吸附" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(await screen.findByLabelText("智能窗口吸附"));
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await waitFor(() =>
+      expect(api.updateAppSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ windowSnap: false }),
+      ),
+    );
+    await screen.findByText(/已保存/);
+  });
+  it("权限归入通用，快捷键按实际组合键显示状态，重试只在点击时触发", async () => {
+    api.isTauri.mockReturnValue(true);
+    const shortcut = {
+      label: "截图",
+      accelerator: "F1",
+      registered: false,
+      error: null,
+    };
+    const result = {
+      screenRecording: true,
+      accessibility: false,
+      shortcuts: [shortcut],
+    };
+    api.runtimeDiagnostics.mockResolvedValue(result);
+    const { rerender } = render(<SettingsView />);
+    await screen.findByText("系统权限");
+    expect(screen.queryByText("重试未注册项")).toBeNull();
+    const input = screen.getByLabelText("搜索设置");
+    fireEvent.change(input, { target: { value: "权限" } });
+    expect(screen.getByRole("button", { name: "通用" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "日志与诊断" })).toBeVisible();
+    expect(screen.getByRole("option", { name: /系统权限$/ })).toBeVisible();
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByText("快捷键"));
+    await screen.findByText("未注册");
+    expect(screen.queryByText("系统权限")).toBeNull();
+    expect(api.runtimeDiagnostics).not.toHaveBeenCalledWith(true);
+    api.runtimeDiagnostics.mockResolvedValueOnce({
+      ...result,
+      shortcuts: [{ ...shortcut, registered: true }],
+    });
+    fireEvent.click(screen.getByText("重试未注册项"));
+    await screen.findByText("已注册");
+    expect(screen.getByText(/检查完成 · 已注册 1 项/)).toBeVisible();
+    expect(api.runtimeDiagnostics).toHaveBeenLastCalledWith(true);
+    expect(screen.queryByText("重试未注册项")).toBeNull();
+    fireEvent.click(screen.getByLabelText("修改截图快捷键，当前F1"));
+    fireEvent.keyDown(window, { key: "F9", code: "F9" });
+    expect(screen.getByText("待保存")).toBeVisible();
+    expect(screen.queryByText("已注册")).toBeNull();
+    api.runtimeDiagnostics.mockResolvedValue({
+      ...result,
+      shortcuts: [{ ...shortcut, accelerator: "F9", registered: true }],
+    });
+    fireEvent.click(screen.getByText("保存设置"));
+    await screen.findByText("已注册");
+    expect(api.runtimeDiagnostics).toHaveBeenLastCalledWith(false);
+    rerender(<SettingsView active={false} />);
+    api.runtimeDiagnostics.mockClear();
+    fireEvent.focus(window);
+    expect(api.runtimeDiagnostics).not.toHaveBeenCalled();
+  });
+  it("每个静态结果在对应分类有且仅有一个定位目标", async () => {
+    api.isTauri.mockReturnValue(true);
+    api.runtimeDiagnostics.mockResolvedValue({
+      screenRecording: true,
+      accessibility: true,
+      shortcuts: [],
+    });
+    const { container } = render(<SettingsView />);
+    await screen.findByText("系统权限");
+    for (const [tab, name] of tabs) {
+      if (tab === "logs") api.isTauri.mockReturnValue(false);
+      fireEvent.click(screen.getByRole("button", { name }));
+      const targets = entries.filter(
+        (item) =>
+          item.tab === tab &&
+          !item.id.startsWith("category-") &&
+          !item.shortcut?.startsWith("windowCapture") &&
+          !item.requires,
+      );
+      await waitFor(() => {
+        for (const item of targets) {
+          expect(
+            container.querySelectorAll('[data-setting="' + item.id + '"]'),
+            item.id,
+          ).toHaveLength(1);
+        }
+      });
+    }
+  });
+  it("鼠标悬停和键盘选中同步，中文选词不误跳转，同页选中右键菜单不改变选项", async () => {
+    render(<SettingsView />);
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "剪贴板快速面板",
+    });
+    const field = screen.getByRole("combobox", { name: "搜索设置" });
+    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: "快速面板" } });
+    const target = screen.getByRole("option", { name: /右键菜单.*快速面板/ });
+    expect(target.querySelector("mark")).toHaveTextContent("快速面板");
+    fireEvent.mouseMove(target);
+    expect(target).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    expect(
+      screen.getByRole("option", { name: /左键操作.*快速面板/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(screen.getByRole("listbox")).toBeVisible();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(checkbox.closest("label")).toHaveClass("setting-located");
+    expect(checkbox).toBeChecked();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(api.updateAppSettings).not.toHaveBeenCalled();
+  });
+  it("无结果、清空、失焦及 Esc，离开设置后不拦截 ⌘F", async () => {
+    const { rerender } = render(<SettingsView />);
+    await screen.findByText("启动与运行");
+    const field = screen.getByLabelText("搜索设置");
+    fireEvent.keyDown(window, { key: "f", metaKey: true });
+    fireEvent.change(field, { target: { value: "没有对应词条xyz" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.getByText("未找到匹配的设置")).toBeVisible();
+    fireEvent.click(screen.getByLabelText("清空设置搜索"));
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "黑名单" } });
+    expect(screen.getByText("找到 1 项设置")).toBeVisible();
+    fireEvent.blur(field);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.change(field, { target: { value: "清理" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(field).toHaveValue("");
+    rerender(<SettingsView active={false} />);
+    expect(fireEvent.keyDown(window, { key: "f", metaKey: true })).toBe(true);
+    expect(field).not.toHaveFocus();
+  });
+  it("仅在选择后加载，定位存储与翻译字段，跳转保留草稿和隐私", async () => {
+    render(<SettingsView />);
+    const field = screen.getByLabelText("搜索设置");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "桌面贴图" }));
+    fireEvent.change(field, { target: { value: "API Key" } });
+    expect(api.getTranslationModelConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("option", { name: /翻译.*API Key/ }));
+    const key = await screen.findByPlaceholderText("尚未配置");
+    await waitFor(() =>
+      expect(key.closest("label")).toHaveClass("setting-located"),
+    );
+    fireEvent.change(key, { target: { value: "private-field-123" } });
+    fireEvent.change(field, { target: { value: "private-field-123" } });
+    expect(screen.getByText("未找到匹配的设置")).toBeVisible();
+    fireEvent.change(field, { target: { value: "容量预警" } });
+    expect(api.getStorageSummary).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    const warning = await screen.findByLabelText("存储容量预警");
+    await waitFor(() =>
+      expect(warning.closest("label")).toHaveClass("setting-located"),
+    );
+    fireEvent.change(field, { target: { value: "清理历史" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "清理历史" })).toHaveClass(
+      "setting-located",
+    );
+    expect(warning.closest("label")).not.toHaveClass("setting-located");
+    expect(api.previewHistoryCleanup).not.toHaveBeenCalled();
+    expect(api.confirmAction).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "密钥" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.getByPlaceholderText("尚未配置")).toHaveValue(
+      "private-field-123",
+    );
+    fireEvent.change(field, { target: { value: "桌面贴图" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(
+      screen.getByRole("checkbox", { name: "桌面贴图" }),
+    ).not.toBeChecked();
+    expect(api.updateTranslationModelConfig).not.toHaveBeenCalled();
+    expect(api.updateAppSettings).not.toHaveBeenCalled();
+  });
+  it("切换目标后延迟返回的翻译配置不抢回位置", async () => {
+    let finish!: (value: typeof api.defaultTranslationConfig) => void;
+    api.getTranslationModelConfig.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    render(<SettingsView />);
+    await screen.findByText("启动与运行");
+    const field = screen.getByLabelText("搜索设置");
+    for (const value of ["目标语言", "来源应用黑名单"]) {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.keyDown(field, { key: "Enter" });
+    }
+    finish(api.defaultTranslationConfig);
+    const area = await screen.findByLabelText("来源应用黑名单");
+    expect(area.closest("label")).toHaveClass("setting-located");
+    expect(screen.queryByText("目标语言")).toBeNull();
+  });
+  it("搜索只定位清空日志，不触发清空，录制快捷键时 ⌘F 不抢焦点", async () => {
+    render(<SettingsView />);
+    await screen.findByText("启动与运行");
+    const field = screen.getByLabelText("搜索设置");
+    fireEvent.change(field, { target: { value: "清空日志" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "清空" })).toHaveClass(
+      "setting-located",
+    );
+    expect(api.confirmAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "快捷键" }));
+    fireEvent.click(screen.getByLabelText("修改截图快捷键，当前F1"));
+    expect(field).toBeDisabled();
+    fireEvent.keyDown(window, { key: "f", code: "KeyF", metaKey: true });
+    expect(field).not.toHaveFocus();
+    expect(screen.getByLabelText("修改截图快捷键，当前⌘ + F")).toBeVisible();
   });
 });

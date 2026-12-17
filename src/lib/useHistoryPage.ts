@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { activitySources, isTauri, listActivityPage } from "./tauri";
 import { useAppEvent } from "./useAppEvent";
-import type { ActivityQuery, ActivityRecord } from "../types";
+import type { ActivityPage, ActivityQuery, ActivityRecord } from "../types";
 
 export function useHistoryPage(
   query: ActivityQuery,
@@ -9,8 +9,10 @@ export function useHistoryPage(
   setPage: (page: number) => void,
 ) {
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [loadedQuery, setLoadedQuery] = useState<ActivityQuery>();
   const [sources, setSources] = useState<string[]>([]);
   const [sourceError, setSourceError] = useState("");
+  const [counting, setCounting] = useState(false);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -41,6 +43,7 @@ export function useHistoryPage(
     async (ids?: string[]) => {
       clearTimeout(timer.current);
       const request = ++sequence.current;
+      setCounting(false);
       if (!ids) cache.current = null;
       else ids.forEach((id) => pending.current.add(id));
       if (invalid) {
@@ -55,13 +58,8 @@ export function useHistoryPage(
       // 直到最后一个请求成功前，所有尚未确认的变更都必须重新读取。
       const retained = old?.filter((row) => !pending.current.has(row.id));
       if (!old) setLoading(true);
-      try {
-        const result = await listActivityPage(
-          retained?.length
-            ? { ...query, retainedIds: retained.map((r) => r.id) }
-            : query,
-        );
-        if (request !== sequence.current) return;
+      let completed = false;
+      const assemble = (result: ActivityPage) => {
         const records = new Map(retained?.map((r) => [r.id, r]));
         for (const row of result.items) records.set(row.id, row);
         const rows =
@@ -70,6 +68,25 @@ export function useHistoryPage(
             if (!row) throw Error("记录已变化，请刷新");
             return row;
           }) ?? result.items;
+        return rows;
+      };
+      try {
+        const result = await listActivityPage({
+          ...query,
+          ...(retained?.length
+            ? { retainedIds: retained.map((r) => r.id) }
+            : {}),
+          onPartial: (part) => {
+            if (completed || request !== sequence.current) return;
+            setActivities(assemble(part));
+            setLoading(false);
+            setCounting(true);
+            setLoadError("");
+            setTotal(part.total);
+          },
+        });
+        if (request !== sequence.current) return;
+        const rows = assemble(result);
         pending.current.clear();
         setLoadError("");
         setTotal(result.total);
@@ -78,6 +95,7 @@ export function useHistoryPage(
           return;
         }
         cache.current = { query, rows };
+        setLoadedQuery(query);
         setActivities(rows);
       } catch (e) {
         if (request === sequence.current) {
@@ -85,21 +103,25 @@ export function useHistoryPage(
           setLoadError("读取历史失败：" + String(e));
         }
       } finally {
-        if (request === sequence.current) setLoading(false);
+        completed = true;
+        if (request === sequence.current) {
+          setCounting(false);
+          setLoading(false);
+        }
       }
     },
     [query, invalid, setPage],
   );
 
   useEffect(() => {
-    void loadActivities();
+    if (!document.hidden) void loadActivities();
     return () => {
       sequence.current++;
       clearTimeout(timer.current);
     };
   }, [loadActivities]);
   useEffect(() => {
-    void loadSources();
+    if (!document.hidden) void loadSources();
     return () => {
       sourceSequence.current++;
       clearTimeout(sourceTimer.current);
@@ -124,6 +146,10 @@ export function useHistoryPage(
     if (!document.hidden)
       timer.current = window.setTimeout(() => void loadActivities([]), 80);
   };
+  useAppEvent<string[]>("history-deleted", () => {
+    scheduleSources();
+    schedule();
+  });
   useAppEvent<string>("clipboard-updated", (id) => {
     scheduleSources();
     if (query.kind !== "capture") schedule(id);
@@ -156,12 +182,14 @@ export function useHistoryPage(
   }, [loadActivities]);
   return {
     activities,
+    loadedQuery,
     sources,
     sourceError,
     loadSources,
     loading,
     loadError,
     total,
+    counting,
     loadActivities: (ids?: string[]) => latestLoad.current(ids),
   };
 }

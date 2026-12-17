@@ -16,6 +16,8 @@ import {
   openDataFolder,
   previewHistoryCleanup,
   repairClipboardHistory,
+  retryPendingDeletions,
+  optimizeStorage,
   writeDiagnosticLog,
 } from "../lib/tauri";
 import type {
@@ -332,7 +334,35 @@ export function StorageSettings({
         </div>
       ) : (
         <>
-          <div className="storage-summary">
+          {!!storageSummary.pendingDeletions && (
+            <div className="failure-notice" role="alert">
+              {storageSummary.pendingDeletions} 个文件待清理，启动时会自动重试
+              <button
+                className="icon-text-button"
+                disabled={storageBusy}
+                onClick={async () => {
+                  setStorageBusy(true);
+                  try {
+                    const n = await retryPendingDeletions();
+                    await refreshStorageSummary();
+                    setStorageStatus({
+                      message: n
+                        ? "仍有文件待清理，请检查文件权限"
+                        : "待清理文件已处理",
+                      error: !!n,
+                    });
+                  } catch (e) {
+                    setStorageStatus({ message: String(e), error: true });
+                  } finally {
+                    setStorageBusy(false);
+                  }
+                }}
+              >
+                立即重试
+              </button>
+            </div>
+          )}
+          <div className="storage-summary" data-setting="usage">
             <div className="storage-total">
               <span>当前总占用</span>
               <strong>{formatBytes(storageSummary.totalBytes)}</strong>
@@ -350,6 +380,7 @@ export function StorageSettings({
                 ["标注文件", storageSummary.annotationBytes],
                 ["预览图", storageSummary.previewBytes],
                 ["数据库", storageSummary.databaseBytes],
+                ["数据库备份", storageSummary.backupBytes ?? 0],
                 ["日志", storageSummary.logBytes],
                 ["临时文件", storageSummary.transientBytes],
                 ["其他", storageSummary.otherBytes],
@@ -395,7 +426,7 @@ export function StorageSettings({
           )}
 
           <div className="storage-controls">
-            <div className="storage-cleanup-card">
+            <div className="storage-cleanup-card" data-setting="maintenance">
               <div>
                 <strong>自动维护</strong>
                 <span>
@@ -419,7 +450,7 @@ export function StorageSettings({
                 </span>
               </div>
               <div className="storage-cleanup-options">
-                <label>
+                <label data-setting="auto-clean">
                   自动清理
                   <Select
                     aria-label="自动清理历史策略"
@@ -437,7 +468,7 @@ export function StorageSettings({
                     <option value="365">保留 365 天</option>
                   </Select>
                 </label>
-                <label>
+                <label data-setting="warning">
                   容量预警
                   <Select
                     aria-label="存储容量预警"
@@ -454,7 +485,10 @@ export function StorageSettings({
                     <option value={5 * 1024 ** 3}>5 GB</option>
                   </Select>
                 </label>
-                <label className="storage-checkbox">
+                <label
+                  className="storage-checkbox"
+                  data-setting="auto-favorites"
+                >
                   <input
                     type="checkbox"
                     aria-label="自动清理保留收藏"
@@ -467,7 +501,7 @@ export function StorageSettings({
                   />
                   保留收藏
                 </label>
-                <label className="storage-checkbox">
+                <label className="storage-checkbox" data-setting="auto-pins">
                   <input
                     type="checkbox"
                     aria-label="自动清理保留置顶"
@@ -483,7 +517,7 @@ export function StorageSettings({
               </div>
             </div>
 
-            <div className="storage-cleanup-card">
+            <div className="storage-cleanup-card" data-setting="expired">
               <div>
                 <strong>清理过期历史</strong>
                 <span>
@@ -491,7 +525,7 @@ export function StorageSettings({
                 </span>
               </div>
               <div className="storage-cleanup-options">
-                <label>
+                <label data-setting="scope">
                   清理范围
                   <Select
                     aria-label="历史清理类型"
@@ -507,7 +541,7 @@ export function StorageSettings({
                     <option value="clipboard">仅剪贴板</option>
                   </Select>
                 </label>
-                <label>
+                <label data-setting="days">
                   清理早于
                   <Select
                     aria-label="历史清理时间范围"
@@ -522,7 +556,10 @@ export function StorageSettings({
                     <option value="365">365 天</option>
                   </Select>
                 </label>
-                <label className="storage-checkbox">
+                <label
+                  className="storage-checkbox"
+                  data-setting="manual-favorites"
+                >
                   <input
                     type="checkbox"
                     aria-label="手动清理保留收藏"
@@ -533,7 +570,7 @@ export function StorageSettings({
                   />
                   保留收藏
                 </label>
-                <label className="storage-checkbox">
+                <label className="storage-checkbox" data-setting="manual-pins">
                   <input
                     type="checkbox"
                     aria-label="手动清理保留置顶"
@@ -548,6 +585,7 @@ export function StorageSettings({
                   type="button"
                   className="storage-action-button danger"
                   disabled={storageBusy}
+                  data-setting="history-clean"
                   onClick={() => void handleHistoryCleanup()}
                 >
                   <Trash2 size={15} />
@@ -568,9 +606,36 @@ export function StorageSettings({
 
             <div className="storage-maintenance-actions">
               <button
+                data-setting="database"
+                className="icon-text-button"
+                disabled={storageBusy}
+                onClick={async () => {
+                  setStorageBusy(true);
+                  try {
+                    setStorageStatus({
+                      message: "正在合并搜索索引并回收数据库日志空间…",
+                      error: false,
+                    });
+                    await optimizeStorage();
+                    await refreshStorageSummary();
+                    setStorageStatus({
+                      message: "已完成索引整理和数据库日志回收",
+                      error: false,
+                    });
+                  } catch (e) {
+                    setStorageStatus({ message: String(e), error: true });
+                  } finally {
+                    setStorageBusy(false);
+                  }
+                }}
+              >
+                整理数据库
+              </button>
+              <button
                 type="button"
                 className="icon-text-button"
                 disabled={storageBusy}
+                data-setting="statistics"
                 onClick={() => void handleRefreshStorage()}
               >
                 <RefreshCw size={15} />
@@ -580,6 +645,7 @@ export function StorageSettings({
                 type="button"
                 className="icon-text-button"
                 disabled={storageBusy}
+                data-setting="orphans"
                 onClick={() => void handleOrphanCleanup()}
               >
                 <Trash2 size={15} />
@@ -588,6 +654,7 @@ export function StorageSettings({
               <button
                 type="button"
                 className="icon-text-button"
+                data-setting="folder"
                 onClick={() => void handleOpenDataFolder()}
               >
                 <FolderOpen size={15} />

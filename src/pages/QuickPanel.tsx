@@ -2,6 +2,7 @@ import { useSearchHighlight } from "../components/SearchHighlight";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  Ellipsis,
   Clipboard,
   Copy,
   Eye,
@@ -13,13 +14,25 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+  activitySources,
+  clipboardOcr,
+  clipboardTranslate,
+  copyMergedText,
+  deleteActivity,
+  getTranslationModelConfig,
+  showWindow,
+  pastePrevious,
+  openScreenCaptureSettings,
+  toggleActivityFavorite,
+  toggleActivityPinned,
   copyActivity,
   copyClipboardSelection,
   listActivities,
 } from "../lib/tauri";
+import { missingTranslationSetting, setupHints } from "../lib/translationSetup";
 import { useAppEvent } from "../lib/useAppEvent";
 import type { ActivityRecord } from "../types";
-import { FailureNotice } from "../components/Controls";
+import { FailureNotice, Select } from "../components/Controls";
 import { QuickPreview } from "./QuickPreview";
 
 const timestamp = new Intl.DateTimeFormat("zh-CN", {
@@ -35,6 +48,16 @@ const tabs = [
 ] as const;
 
 export function QuickPanel() {
+  const [sources, setSources] = useState<string[]>([]);
+  const [source, setSource] = useState("");
+  const [page, setPage] = useState(0);
+  const [more, setMore] = useState(false);
+  const [marked, setMarked] = useState<string[]>([]);
+  const [menu, setMenu] = useState<ActivityRecord | null>(null);
+  const [setupHint, setSetupHint] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [result, setResult] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<(typeof tabs)[number][0]>("all");
   const [query, setQuery] = useState("");
   const [composing, setComposing] = useState(false);
@@ -89,6 +112,36 @@ export function QuickPanel() {
     return () => field.removeEventListener("beforeinput", guardSpace);
   }, []);
 
+  useEffect(() => {
+    let stale = false;
+    activitySources()
+      .then((names) => {
+        if (!stale) {
+          setSources(names);
+          setSource((old) => (old && !names.includes(old.slice(1)) ? "" : old));
+        }
+      })
+      .catch((e) => setError(String(e)));
+    return () => {
+      stale = true;
+    };
+  }, [refresh]);
+  useEffect(() => {
+    if (menu) document.querySelector<HTMLElement>(".quick-tools")?.focus();
+    else input.current?.focus({ preventScroll: true });
+  }, [menu]);
+  function dismiss() {
+    setMenu(null);
+    setConfirm("");
+    setResult(null);
+    input.current?.focus();
+  }
+  useAppEvent<string[]>("history-deleted", (ids) => {
+    if (menu && ids.includes(menu.id)) dismiss();
+    setMarked((idsNow) => idsNow.filter((id) => !ids.includes(id)));
+    if (current && ids.includes(current.id)) setPreviewing(false);
+    setRefresh((v) => v + 1);
+  });
   useAppEvent("clipboard-updated", () => {
     if (previewing) deferredRefresh.current = true;
     else setRefresh((value) => value + 1);
@@ -96,7 +149,7 @@ export function QuickPanel() {
   useEffect(() => {
     if (composing) return;
     let stale = false;
-    const filter = JSON.stringify([tab, query]);
+    const filter = JSON.stringify([tab, query, source, page]);
     const preserve = previousFilter.current === filter;
     if (!preserve) {
       setLoading(true);
@@ -111,7 +164,9 @@ export function QuickPanel() {
           query: query.trim(),
           favoriteOnly: tab === "favorites",
           clipboardType: tab === "text" || tab === "image" ? tab : undefined,
-          limit: 80,
+          sourceApp: source ? source.slice(1) : undefined,
+          offset: page * 80,
+          limit: 81,
         })
           .then((rows) => {
             if (!stale) {
@@ -119,6 +174,12 @@ export function QuickPanel() {
                 deferredRefresh.current = true;
                 return;
               }
+              if (!rows.length && page) {
+                setPage(page - 1);
+                return;
+              }
+              setMore(rows.length > 80);
+              rows = rows.slice(0, 80);
               previousFilter.current = filter;
               const before = selection.current;
               const i = preserve
@@ -159,7 +220,7 @@ export function QuickPanel() {
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, tab, refresh, composing]);
+  }, [query, tab, refresh, composing, source, page]);
 
   useLayoutEffect(() => {
     if (previewing) previewRoot.current?.focus({ preventScroll: true });
@@ -222,6 +283,25 @@ export function QuickPanel() {
     }
   };
 
+  async function perform(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      dismiss();
+      setError(String(e));
+      list.current?.scrollTo?.(0, 0);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function toggleMark(id: string) {
+    setMarked((ids) =>
+      ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
+    );
+  }
   return (
     <main
       className="quick-panel"
@@ -231,6 +311,10 @@ export function QuickPanel() {
       }}
       onKeyDown={(event) => {
         const key = event.key;
+        if (menu) {
+          if (key === "Escape" && !busy) dismiss();
+          return;
+        }
         if (
           event.target instanceof HTMLSelectElement ||
           event.nativeEvent.isComposing ||
@@ -268,7 +352,7 @@ export function QuickPanel() {
         event.preventDefault();
       }}
     >
-      <div className="quick-browser" hidden={previewing}>
+      <div className="quick-browser" inert={!!menu} hidden={previewing}>
         <header>
           <Search size={19} />
           <input
@@ -279,10 +363,29 @@ export function QuickPanel() {
             value={query}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(0);
+            }}
             aria-controls="quick-list"
             aria-activedescendant={current ? "clip-" + index : undefined}
           />
+          <Select
+            className="icon-text-button"
+            aria-label="来源应用"
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value);
+              setPage(0);
+            }}
+          >
+            <option value="">全部来源</option>
+            {sources.map((name) => (
+              <option key={name} value={"@" + name}>
+                {name || "未知来源"}
+              </option>
+            ))}
+          </Select>
           <button aria-label="关闭快速面板" onClick={() => void close()}>
             <X size={17} />
           </button>
@@ -294,6 +397,7 @@ export function QuickPanel() {
               aria-pressed={tab === key}
               onClick={() => {
                 setTab(key);
+                setPage(0);
                 input.current?.focus();
               }}
             >
@@ -326,6 +430,11 @@ export function QuickPanel() {
               <div
                 key={item.id}
                 className="quick-row"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setIndex(i);
+                  setMenu(item);
+                }}
                 onMouseMove={() => {
                   if (index !== i) {
                     input.current?.focus({ preventScroll: true });
@@ -356,6 +465,8 @@ export function QuickPanel() {
                   </span>
                   <span>
                     <strong>
+                      {marked.includes(item.id) && "✓ "}
+                      {item.pinned && "置顶 · "}
                       {highlight(
                         item.matchPreview?.trim() || item.text || item.title,
                       )}
@@ -383,15 +494,60 @@ export function QuickPanel() {
                   >
                     <Copy size={15} />
                   </button>
+                  <button
+                    aria-label={"更多操作第 " + (i + 1) + " 条"}
+                    onClick={() => {
+                      setIndex(i);
+                      setMenu(item);
+                    }}
+                  >
+                    <Ellipsis size={16} />
+                  </button>
                 </div>
               </div>
             ))
           )}
         </section>
         <footer>
-          <span>↑ ↓ 选择</span>
-          <span>{query ? "点击预览" : "空格 预览"}</span>
-          <span>Esc 关闭</span>
+          {marked.length ? (
+            <>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void perform(async () => {
+                    await copyMergedText(marked);
+                    await close();
+                  })
+                }
+              >
+                合并复制 {marked.length} 条
+              </button>
+              <button onClick={() => setMarked([])}>清空选择</button>
+            </>
+          ) : (
+            <>
+              <span>↑ ↓ 选择</span>
+              <span>{query ? "点击预览" : "空格 预览"}</span>
+              <span>Esc 关闭</span>
+            </>
+          )}
+          {(page > 0 || more) && (
+            <>
+              <button
+                disabled={!page || loading}
+                onClick={() => setPage(page - 1)}
+              >
+                上一页
+              </button>
+              {page + 1}
+              <button
+                disabled={!more || loading}
+                onClick={() => setPage(page + 1)}
+              >
+                下一页
+              </button>
+            </>
+          )}
           <button
             className="quick-copy"
             disabled={!current || loading}
@@ -415,6 +571,172 @@ export function QuickPanel() {
             onCopy={(selection) => copy(current, selection)}
             error={error}
           />
+        </div>
+      )}
+      {menu && (
+        <div
+          className="quick-mask"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !busy) dismiss();
+          }}
+        >
+          <div
+            role="dialog"
+            tabIndex={-1}
+            aria-modal="true"
+            aria-label="记录操作"
+            className="quick-tools"
+          >
+            <b>
+              {menu.sourceAppName || "剪贴板"} ·{" "}
+              {timestamp.format(new Date(menu.createdAt))}
+            </b>
+            {busy ? (
+              <span>正在处理…</span>
+            ) : result !== null ? (
+              <>
+                <textarea
+                  autoFocus
+                  readOnly
+                  aria-label="处理结果"
+                  value={result}
+                />
+                <button
+                  onClick={() =>
+                    void perform(async () => {
+                      await copyClipboardSelection(result);
+                      await close();
+                    })
+                  }
+                >
+                  复制结果
+                </button>
+              </>
+            ) : confirm === "setup" ? (
+              <>
+                <span>尚未配置翻译服务。{setupHint}</span>
+                <button
+                  onClick={() => void perform(() => showWindow("translation"))}
+                >
+                  前往配置
+                </button>
+              </>
+            ) : confirm === "accessibility" ? (
+              <>
+                <span>
+                  已复制。自动粘贴需要辅助功能权限，也可以返回原应用按 ⌘V 粘贴。
+                </span>
+                <button
+                  onClick={() =>
+                    void perform(() => openScreenCaptureSettings(true))
+                  }
+                >
+                  打开辅助功能设置
+                </button>
+              </>
+            ) : confirm === "delete" ? (
+              <button
+                onClick={() =>
+                  void perform(async () => {
+                    await deleteActivity(menu.id);
+                    dismiss();
+                    setRefresh((v) => v + 1);
+                  })
+                }
+              >
+                确认删除这条记录
+              </button>
+            ) : confirm ? (
+              <>
+                <span>将完整文本发送至 {confirm}</span>
+                <button
+                  onClick={() =>
+                    void perform(async () =>
+                      setResult(await clipboardTranslate(menu.id, confirm)),
+                    )
+                  }
+                >
+                  确认翻译
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() =>
+                    void perform(async () => {
+                      await copyActivity(menu.id);
+                      if ((await pastePrevious()) === "needsAccessibility")
+                        setConfirm("accessibility");
+                    })
+                  }
+                >
+                  复制并粘贴到原应用
+                </button>
+                <button
+                  onClick={() =>
+                    void perform(async () => {
+                      await toggleActivityFavorite(menu.id);
+                      dismiss();
+                      setRefresh((v) => v + 1);
+                    })
+                  }
+                >
+                  {menu.favorite ? "取消收藏" : "收藏记录"}
+                </button>
+                <button
+                  onClick={() =>
+                    void perform(async () => {
+                      await toggleActivityPinned(menu.id);
+                      dismiss();
+                      setRefresh((v) => v + 1);
+                    })
+                  }
+                >
+                  {menu.pinned ? "取消置顶" : "置顶"}
+                </button>
+                {menu.text ? (
+                  <>
+                    <button
+                      onClick={() => {
+                        toggleMark(menu.id);
+                        dismiss();
+                      }}
+                    >
+                      {marked.includes(menu.id) ? "取消合并" : "加入合并复制"}
+                    </button>
+                    <button
+                      onClick={() =>
+                        void perform(async () => {
+                          const cfg = await getTranslationModelConfig();
+                          const missing = missingTranslationSetting(cfg);
+                          if (missing) {
+                            setSetupHint(setupHints[missing]);
+                            setConfirm("setup");
+                            return;
+                          }
+                          setConfirm(cfg.baseUrl);
+                        })
+                      }
+                    >
+                      翻译文本
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={() =>
+                      void perform(async () =>
+                        setResult(await clipboardOcr(menu.id)),
+                      )
+                    }
+                  >
+                    识别图片文字
+                  </button>
+                )}
+                <button onClick={() => setConfirm("delete")}>删除</button>
+              </>
+            )}
+            {!busy && <button onClick={dismiss}>返回</button>}
+          </div>
         </div>
       )}
     </main>

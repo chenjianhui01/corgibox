@@ -15,9 +15,14 @@ struct MonitorGate {
     generation: u64,
     baseline: Option<i64>,
     excluded_apps: Vec<String>,
+    monitor_text: bool,
+    monitor_images: bool,
 }
 
 impl MonitorGate {
+    fn dormant(&self) -> bool {
+        self.paused || (!self.monitor_text && !self.monitor_images)
+    }
     fn transition(&mut self, paused: bool, change_count: Option<i64>) {
         self.generation += 1;
         self.paused = paused;
@@ -43,15 +48,20 @@ impl ClipboardMonitorState {
         self.wake.notify_one();
     }
 
-    pub fn set_excluded_apps(&self, apps: Vec<String>) {
+    pub fn set_filters(&self, settings: &crate::settings::AppSettings) {
         let mut state = self.gate.lock().unwrap();
-        state.excluded_apps = apps;
+        state.excluded_apps = settings.clipboard_excluded_apps.clone();
+        state.monitor_text = settings.monitor_text;
+        state.monitor_images = settings.monitor_images;
         let paused = state.paused;
         state.transition(paused, clipboard_change_count());
+        self.wake.notify_one();
     }
 
     pub fn set_interval_ms(&self, interval_ms: u64) {
+        let _guard = self.gate.lock().unwrap();
         self.interval_ms.store(interval_ms, Ordering::Relaxed);
+        self.wake.notify_one();
     }
 
     // 已有 PNG 直接发布压缩数据，按系统剪贴板的本次变更跳过回读。
@@ -84,17 +94,17 @@ pub fn start_monitor(
     app: AppHandle,
     database: Database,
     log: LogStore,
-    interval_ms: u64,
-    paused: bool,
-    excluded_apps: Vec<String>,
+    settings: &crate::settings::AppSettings,
 ) -> ClipboardMonitorState {
-    let interval_ms = Arc::new(AtomicU64::new(interval_ms));
+    let interval_ms = Arc::new(AtomicU64::new(settings.clipboard_interval_ms));
     let state = ClipboardMonitorState {
         wake: Default::default(),
         gate: Arc::new(Mutex::new(MonitorGate {
-            paused,
+            paused: settings.clipboard_paused,
             baseline: clipboard_change_count(),
-            excluded_apps,
+            excluded_apps: settings.clipboard_excluded_apps.clone(),
+            monitor_text: settings.monitor_text,
+            monitor_images: settings.monitor_images,
             ..Default::default()
         })),
         interval_ms: interval_ms.clone(),
@@ -126,7 +136,10 @@ pub fn start_monitor(
             loop {
                 let generation = {
                     let state = monitor.gate.lock().unwrap();
-                    let mut state = monitor.wake.wait_while(state, |gate| gate.paused).unwrap();
+                    let mut state = monitor
+                        .wake
+                        .wait_while(state, |gate| gate.dormant())
+                        .unwrap();
                     if let Some(baseline) = state.baseline.take() {
                         last_change_count = Some(baseline);
                     }
@@ -158,7 +171,20 @@ pub fn start_monitor(
                         }
                     }
                 });
-                sleep_for_interval(&monitor.interval_ms);
+                let gate = monitor.gate.lock().unwrap();
+                let interval = monitor.interval_ms.load(Ordering::Relaxed);
+                let _wait = monitor
+                    .wake
+                    .wait_timeout_while(
+                        gate,
+                        Duration::from_millis(interval.clamp(500, 1000)),
+                        |state| {
+                            !state.dormant()
+                                && state.generation == generation
+                                && monitor.interval_ms.load(Ordering::Relaxed) == interval
+                        },
+                    )
+                    .unwrap();
             }
         })
         .ok();
@@ -187,7 +213,14 @@ impl ClipboardMonitorState {
         let Some(origin) = pasteboard_origin() else {
             return Ok(None);
         };
-        let excluded = self.gate.lock().unwrap().excluded_apps.clone();
+        let (excluded, text_enabled, image_enabled) = {
+            let state = self.gate.lock().unwrap();
+            (
+                state.excluded_apps.clone(),
+                state.monitor_text,
+                state.monitor_images,
+            )
+        };
         if !excluded.is_empty() && crate::source_app::excluded_source(&excluded, origin.as_deref())
         {
             return Ok(None);
@@ -204,30 +237,35 @@ impl ClipboardMonitorState {
             now.format("%Y%m%d-%H%M%S"),
             now.timestamp_millis() % 1000
         );
-        if let Ok(text) = clipboard.get_text() {
-            if !text.trim().is_empty() {
-                if !still_current() || should_ignore_text(&text) {
-                    return Ok(None);
+        if text_enabled {
+            if let Ok(text) = clipboard.get_text() {
+                if !text.trim().is_empty() {
+                    if !still_current() || should_ignore_text(&text) {
+                        return Ok(None);
+                    }
+                    let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+                    if consume_suppressed(&self.suppressed_hash, &hash) {
+                        return Ok(None);
+                    }
+                    let source = detect_source();
+                    if !still_current() || source.excluded(&excluded) {
+                        return Ok(None);
+                    }
+                    let item = database.record_clipboard_text(NewClipboardText {
+                        id,
+                        text,
+                        content_hash: hash,
+                        created_at: now.to_rfc3339(),
+                        source_app_name: source.name,
+                        source_app_bundle_id: source.bundle_id,
+                        source_app_icon_path: source.icon_path,
+                    })?;
+                    return Ok(Some(item));
                 }
-                let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
-                if consume_suppressed(&self.suppressed_hash, &hash) {
-                    return Ok(None);
-                }
-                let source = detect_source();
-                if !still_current() || source.excluded(&excluded) {
-                    return Ok(None);
-                }
-                let item = database.record_clipboard_text(NewClipboardText {
-                    id,
-                    text,
-                    content_hash: hash,
-                    created_at: now.to_rfc3339(),
-                    source_app_name: source.name,
-                    source_app_bundle_id: source.bundle_id,
-                    source_app_icon_path: source.icon_path,
-                })?;
-                return Ok(Some(item));
             }
+        }
+        if !image_enabled {
+            return Ok(None);
         }
         let Ok(image) = clipboard.get_image() else {
             return Ok(None);
@@ -299,11 +337,6 @@ fn pasteboard_origin() -> Option<Option<String>> {
     Some(None)
 }
 
-fn sleep_for_interval(interval_ms: &AtomicU64) {
-    let millis = interval_ms.load(Ordering::Relaxed).clamp(500, 1_000);
-    thread::sleep(Duration::from_millis(millis));
-}
-
 #[cfg(target_os = "macos")]
 fn clipboard_change_count() -> Option<i64> {
     use objc2_app_kit::NSPasteboard;
@@ -351,6 +384,15 @@ mod tests {
     use super::*;
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn sleep_when_nothing_is_enabled() {
+        let mut state = MonitorGate::default();
+        assert!(state.dormant());
+        state.monitor_images = true;
+        assert!(!state.dormant());
+        state.transition(true, None);
+        assert!(state.dormant());
+    }
     #[test]
     fn privacy_filters_apply_to_markers_and_exact_sources() {
         for marker in [

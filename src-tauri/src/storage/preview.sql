@@ -13,7 +13,7 @@ SELECT
         WHEN ?1 = '' THEN NULL
         -- 来源和标题也能命中。只从正文取片段，纯来源命中时返回 NULL。
         WHEN b.content_type = 'text' THEN
-            substr(b.text_content, max(1, nullif(instr(lower(b.text_content),
+            substr(b.text_content, max(1, nullif(instr(CASE WHEN ?4 THEN lower(b.text_content) ELSE b.text_content END,
                 coalesce((
                     SELECT term.value FROM json_each(?2) AS term
                     WHERE instr(lower(a.title), term.value) = 0
@@ -21,7 +21,7 @@ SELECT
                     LIMIT 1
                 ), lower(?1))
             ), 0) - 14), 121)
-        ELSE substr(a.search_text, max(1, instr(lower(a.search_text),lower(?1))-14), 120)
+        ELSE substr(a.search_text, max(1, instr(CASE WHEN ?4 THEN lower(a.search_text) ELSE a.search_text END,lower(?1))-14), 120)
     END
 FROM activities a
 LEFT JOIN capture_details c ON c.activity_id = a.id

@@ -1,5 +1,5 @@
 use crate::capture;
-use crate::logging::{LogLevel, LogPage, LogQuery, LogStore};
+use crate::logging::{LogEntry, LogLevel, LogPage, LogQuery, LogStore};
 use crate::storage::{
     ActivityPage, ActivityQuery, ActivityRecord, CaptureImage, ClipboardPreview, Database,
     HistoryCleanupPreview, HistoryCleanupResult, OrphanCleanupResult, StorageSummary,
@@ -42,25 +42,23 @@ pub fn request_screen_capture_permission() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn open_screen_capture_settings(accessibility: Option<bool>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let result = Command::new("open")
-        .arg(if accessibility.unwrap_or(false) {
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-        } else {
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-        })
-        .spawn();
-
-    #[cfg(not(target_os = "macos"))]
-    let result = Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "unsupported platform",
-    ));
-
-    result
-        .map(|_| ())
-        .map_err(|error| format!("无法打开系统权限设置：{error}"))
+pub async fn open_screen_capture_settings(accessibility: Option<bool>) -> Result<(), String> {
+    let url = if accessibility.unwrap_or(false) {
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    } else {
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    };
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        Command::new("/usr/bin/open").arg(url).status()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("请在 macOS 系统设置的「隐私与安全性」中手动授权".into())
+    }
 }
 
 #[tauri::command]
@@ -79,9 +77,14 @@ pub async fn list_activities(
 ) -> Result<Vec<ActivityRecord>, String> {
     let store = store.inner().clone();
     let database = database.inner().clone();
+    let ticket = database.reserve_history_query(false);
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
-        let result = database.list_activities(query);
+        let mut query = query;
+        query.retained_ids.clear();
+        let result = database
+            .read_history_page(ticket, query, false, |_| {})
+            .map(|p| p.items);
         let elapsed_ms = started.elapsed().as_millis();
         if elapsed_ms >= 50 {
             let count = result.as_ref().map(Vec::len).unwrap_or_default();
@@ -99,15 +102,19 @@ pub async fn list_activities(
 
 #[tauri::command]
 pub async fn list_activity_page(
+    partial: tauri::ipc::Channel<ActivityPage>,
     store: State<'_, LogStore>,
     database: State<'_, Database>,
     query: ActivityQuery,
 ) -> Result<ActivityPage, String> {
     let store = store.inner().clone();
     let database = database.inner().clone();
+    let ticket = database.reserve_history_query(true);
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
-        let result = database.activity_page(query);
+        let result = database.read_history_page(ticket, query, true, |page| {
+            let _ = partial.send(page.clone());
+        });
         let elapsed_ms = started.elapsed().as_millis();
         if elapsed_ms >= 50 {
             let (count, total) = result
@@ -137,13 +144,41 @@ pub fn toggle_activity_pinned(database: State<'_, Database>, id: String) -> Resu
 }
 
 #[tauri::command]
-pub fn delete_activity(database: State<'_, Database>, id: String) -> Result<(), String> {
-    database.delete_activity(&id)
+pub async fn delete_activity(
+    database: State<'_, Database>,
+    id: String,
+) -> Result<DeleteReport, String> {
+    delete_activities(database, vec![id]).await
+}
+
+#[derive(Serialize)]
+pub struct DeleteReport {
+    deleted: usize,
+    pending: usize,
 }
 
 #[tauri::command]
-pub fn delete_activities(database: State<'_, Database>, ids: Vec<String>) -> Result<usize, String> {
-    database.delete_activities(&ids)
+pub async fn delete_activities(
+    database: State<'_, Database>,
+    ids: Vec<String>,
+) -> Result<DeleteReport, String> {
+    let db = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(DeleteReport {
+            deleted: db.delete_activities(&ids)?,
+            pending: db.pending_deletions()?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn retry_pending_deletions(database: State<'_, Database>) -> Result<usize, String> {
+    let db = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.retry_pending_deletions())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -485,17 +520,44 @@ pub fn pin_capture_snapshot_from_file(
 #[tauri::command]
 pub async fn read_logs(
     store: State<'_, LogStore>,
+    id: String,
     limit: usize,
-    filters: Option<LogQuery>,
+    filters: LogQuery,
+    partial: tauri::ipc::Channel<Vec<LogEntry>>,
 ) -> Result<LogPage, String> {
     let store = store.inner().clone();
+    let session = store.start_query(id);
     tauri::async_runtime::spawn_blocking(move || {
         store
-            .query(limit, filters.unwrap_or_default())
-            .map_err(|e| e.to_string())
+            .query(&session, limit, filters, |entries| {
+                let _ = partial.send(entries);
+            })
+            .map_err(|error| error.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_log_page(
+    store: State<'_, LogStore>,
+    id: String,
+    page: usize,
+    limit: usize,
+) -> Result<Vec<LogEntry>, String> {
+    let store = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        store
+            .read_page(&id, page, limit)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn release_log_query(store: State<'_, LogStore>, id: String) {
+    store.release_query(&id);
 }
 
 #[tauri::command]
@@ -575,13 +637,43 @@ pub fn show_window(app: AppHandle, label: String) -> Result<(), String> {
         return Ok(());
     }
     let target_label = match label.as_str() {
-        "logs" | "settings" => "main",
+        "logs" | "settings" | "translation" => "main",
         other => other,
     };
     crate::windows::show_application_window(&app, target_label)?;
-    if matches!(label.as_str(), "logs" | "settings") {
-        app.emit("navigate", label)
+    if matches!(label.as_str(), "logs" | "settings" | "translation") {
+        app.emit_to("main", "navigate", label)
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn copy_merged_text(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut text = String::new();
+        let db = app.state::<Database>();
+        for id in ids {
+            let row = db.get_activity(&id)?;
+            if row.kind != "clipboard" {
+                return Err("仅支持剪贴板文本".into());
+            }
+            let value = row.text.ok_or("仅支持合并文本")?;
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&value);
+        }
+        copy_clipboard_selection(app.state(), text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn optimize_storage(database: State<'_, Database>) -> Result<(), String> {
+    let db = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || db.optimize_storage())
+        .await
+        .map_err(|e| e.to_string())?
 }

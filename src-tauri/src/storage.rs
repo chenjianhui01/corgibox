@@ -1,4 +1,6 @@
+mod deletion;
 mod history;
+type DeleteListener = Arc<dyn Fn(&[String]) + Send + Sync>;
 mod text_pages;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{Duration as ChronoDuration, Utc};
@@ -15,11 +17,15 @@ const PREVIEW_MAX_HEIGHT: u32 = 240;
 
 #[derive(Clone)]
 pub struct Database {
+    pub(crate) on_delete: Option<DeleteListener>,
     connection: Arc<Mutex<Connection>>,
     read_connection: Arc<Mutex<Connection>>,
     assets_dir: PathBuf,
     maintenance: Arc<Mutex<()>>,
     count_cache: Arc<Mutex<Option<history::CachedCount>>>,
+    history_reader: Arc<Mutex<Connection>>,
+    page_cursor: Arc<Mutex<Option<history::PageCursor>>>,
+    generations: Arc<[std::sync::atomic::AtomicU64; 2]>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -155,6 +161,8 @@ pub struct StorageSummary {
     pub clipboard_count: u64,
     pub ocr_count: u64,
     pub orphan_clipboard_count: u64,
+    pub backup_bytes: u64,
+    pub pending_deletions: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -248,6 +256,8 @@ pub struct TranslationModelConfig {
     pub base_url: String,
     pub model: String,
     pub target_language: String,
+    pub chinese_target: String,
+    pub foreign_target: String,
     pub glossary: String,
     pub api_key: String,
     pub updated_at: String,
@@ -259,6 +269,8 @@ impl Default for TranslationModelConfig {
             base_url: "https://api.deepseek.com/anthropic".to_string(),
             model: "deepseek-flash".to_string(),
             target_language: "auto".to_string(),
+            chinese_target: "en".into(),
+            foreign_target: "zh-Hans".into(),
             glossary: String::new(),
             api_key: String::new(),
             updated_at: String::new(),
@@ -280,10 +292,14 @@ impl Database {
         let connection = Arc::new(Mutex::new(connection));
         let initializer = Self {
             connection: connection.clone(),
+            history_reader: connection.clone(),
             read_connection: connection.clone(),
             assets_dir: app_data_dir.join("assets"),
             maintenance: Arc::new(Mutex::new(())),
             count_cache: Default::default(),
+            page_cursor: Default::default(),
+            generations: Default::default(),
+            on_delete: None,
         };
         initializer.initialize()?;
         #[cfg(unix)]
@@ -293,20 +309,27 @@ impl Database {
                 .map_err(|error| format!("无法限制数据库权限：{error}"))?;
         }
 
-        let read_connection = Connection::open_with_flags(
-            database_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|error| error.to_string())?;
+        let open_reader = || {
+            Connection::open_with_flags(
+                &database_path,
+                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(|error| error.to_string())
+        };
+        let read_connection = open_reader()?;
         read_connection
             .busy_timeout(Duration::from_secs(2))
             .map_err(|error| error.to_string())?;
         Ok(Self {
             connection,
             read_connection: Arc::new(Mutex::new(read_connection)),
+            history_reader: Arc::new(Mutex::new(open_reader()?)),
             assets_dir: app_data_dir.join("assets"),
             maintenance: initializer.maintenance,
             count_cache: Default::default(),
+            page_cursor: Default::default(),
+            generations: Default::default(),
+            on_delete: None,
         })
     }
 
@@ -319,10 +342,14 @@ impl Database {
         ));
         let db = Self {
             connection: connection.clone(),
+            history_reader: connection.clone(),
             read_connection: connection,
             assets_dir,
             maintenance: Arc::new(Mutex::new(())),
             count_cache: Default::default(),
+            page_cursor: Default::default(),
+            generations: Default::default(),
+            on_delete: None,
         };
         db.initialize()?;
         Ok(db)
@@ -336,6 +363,7 @@ impl Database {
                 PRAGMA foreign_keys = ON;
                 PRAGMA journal_mode = WAL;
                 PRAGMA busy_timeout = 2000;
+                CREATE TABLE IF NOT EXISTS pending_deletions(path TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS activities (
                     id TEXT PRIMARY KEY,
                     kind TEXT NOT NULL,
@@ -397,10 +425,10 @@ impl Database {
                     ON activities(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_activities_kind
                     ON activities(kind);
-                CREATE INDEX IF NOT EXISTS idx_activities_pinned_created
-                    ON activities(pinned DESC, created_at DESC);
-                CREATE INDEX IF NOT EXISTS idx_activities_kind_pinned_created
-                    ON activities(kind, pinned DESC, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_history_order ON activities(pinned,created_at);
+                CREATE INDEX IF NOT EXISTS idx_history_kind_order ON activities(kind,pinned,created_at);
+                DROP INDEX IF EXISTS idx_activities_pinned_created;
+                DROP INDEX IF EXISTS idx_activities_kind_pinned_created;
                 CREATE INDEX IF NOT EXISTS idx_ocr_documents_capture
                     ON ocr_documents(capture_id, created_at DESC);
                 CREATE TRIGGER IF NOT EXISTS activities_fts_insert
@@ -423,6 +451,18 @@ impl Database {
                 ",
             )
             .map_err(|error| error.to_string())?;
+        ensure_column(
+            &connection,
+            "translation_model_config",
+            "chinese_target",
+            "TEXT NOT NULL DEFAULT 'en'",
+        )?;
+        ensure_column(
+            &connection,
+            "translation_model_config",
+            "foreign_target",
+            "TEXT NOT NULL DEFAULT 'zh-Hans'",
+        )?;
         ensure_column(&connection, "activities", "source_app_name", "TEXT")?;
         ensure_column(&connection, "activities", "source_app_bundle_id", "TEXT")?;
         ensure_column(&connection, "activities", "source_app_icon_path", "TEXT")?;
@@ -456,7 +496,7 @@ impl Database {
         )?;
         connection
             .execute_batch(
-                "CREATE INDEX IF NOT EXISTS idx_activities_source ON activities(source_app_name);",
+                "CREATE INDEX IF NOT EXISTS idx_activities_source ON activities(source_app_name); CREATE INDEX IF NOT EXISTS idx_clipboard_files ON clipboard_details(path,preview_path) WHERE path IS NOT NULL OR preview_path IS NOT NULL;",
             )
             .map_err(|e| e.to_string())?;
         let schema_version = connection
@@ -984,7 +1024,7 @@ impl Database {
         let connection = self.read_connection.lock().unwrap();
         connection
             .query_row(
-                "SELECT base_url, model, target_language, glossary, api_key, updated_at
+                "SELECT base_url, model, target_language, glossary, api_key, updated_at, chinese_target, foreign_target
                  FROM translation_model_config
                  WHERE id = 1",
                 [],
@@ -993,6 +1033,8 @@ impl Database {
                         base_url: row.get(0)?,
                         model: row.get(1)?,
                         target_language: row.get(2)?,
+                        chinese_target: row.get(6)?,
+                        foreign_target: row.get(7)?,
                         glossary: row.get(3)?,
                         api_key: row.get(4)?,
                         updated_at: row.get(5)?,
@@ -1012,12 +1054,14 @@ impl Database {
         connection
             .execute(
                 "INSERT INTO translation_model_config
-                 (id, base_url, model, target_language, glossary, api_key, updated_at)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+                 (id, base_url, model, target_language, glossary, api_key, updated_at, chinese_target, foreign_target)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET
                     base_url = excluded.base_url,
                     model = excluded.model,
                     target_language = excluded.target_language,
+                    chinese_target = excluded.chinese_target,
+                    foreign_target = excluded.foreign_target,
                     glossary = excluded.glossary,
                     api_key = excluded.api_key,
                     updated_at = excluded.updated_at",
@@ -1027,7 +1071,9 @@ impl Database {
                     &config.target_language,
                     &config.glossary,
                     &config.api_key,
-                    &config.updated_at
+                    &config.updated_at,
+                    &config.chinese_target,
+                    &config.foreign_target
                 ],
             )
             .map_err(|error| error.to_string())?;
@@ -1145,6 +1191,7 @@ impl Database {
         Ok(next == 1)
     }
 
+    #[cfg(test)]
     pub fn delete_activity(&self, id: &str) -> Result<(), String> {
         let deleted = self.delete_activities(&[id.to_string()])?;
         if deleted == 0 {
@@ -1167,7 +1214,7 @@ impl Database {
             for id in ids {
                 {
                     let mut statement = transaction
-                        .prepare(
+                        .prepare_cached(
                             "SELECT path, annotated_path, preview_path, editor_base_path
                              FROM capture_details
                              WHERE activity_id = ?1",
@@ -1196,7 +1243,7 @@ impl Database {
                 }
                 {
                     let mut statement = transaction
-                        .prepare(
+                        .prepare_cached(
                             "SELECT path, preview_path
                              FROM clipboard_details
                              WHERE activity_id = ?1",
@@ -1219,18 +1266,30 @@ impl Database {
                     .execute("DELETE FROM activities WHERE id = ?1", params![id])
                     .map_err(|error| error.to_string())?;
             }
+            for path in &files {
+                transaction
+                    .execute(
+                        "INSERT OR IGNORE INTO pending_deletions(path) VALUES (?1)",
+                        [path],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
             transaction.commit().map_err(|error| error.to_string())?;
         }
-
-        for path in files {
-            remove_file_if_exists(Path::new(&path));
+        if deleted > 0 {
+            if let Some(listener) = &self.on_delete {
+                listener(ids);
+            }
+        }
+        if !files.is_empty() {
+            self.retry_pending_deletions()?;
         }
         Ok(deleted)
     }
 
     pub fn backfill_missing_previews(&self, limit: usize) -> Result<usize, String> {
         let records = {
-            let connection = self.connection.lock().unwrap();
+            let connection = self.read_connection.lock().unwrap();
             let mut statement = connection
                 .prepare(
                     "SELECT
@@ -1268,7 +1327,11 @@ impl Database {
         };
 
         let mut generated = 0;
-        for (id, kind, source_path) in records {
+        for (i, (id, kind, source_path)) in records.into_iter().enumerate() {
+            // 分批让出 CPU，避免大量旧图片在启动时连续解码。
+            if i > 0 && i % 8 == 0 {
+                std::thread::sleep(Duration::from_millis(180));
+            }
             let Ok(image) = image::open(&source_path) else {
                 continue;
             };
@@ -1287,15 +1350,10 @@ impl Database {
             let Ok(preview_path) = self.save_preview_image(&id, &image) else {
                 continue;
             };
-            let table = if kind == "capture" {
-                "capture_details"
-            } else {
-                "clipboard_details"
-            };
             let connection = self.connection.lock().unwrap();
             let updated = connection
                 .execute(
-                    &format!("UPDATE {table} SET preview_path = ?1 WHERE activity_id = ?2"),
+                    "UPDATE clipboard_details SET preview_path=?1 WHERE activity_id=?2 AND preview_path IS NULL",
                     params![preview_path, id],
                 )
                 .map_err(|error| error.to_string())?;
@@ -1323,45 +1381,44 @@ impl Database {
             app_data_dir.join("editor").join("snapshots"),
             app_data_dir.join("pins"),
         ] {
-            removed += remove_orphaned_files(&directory, &referenced, before);
+            removed += remove_orphaned_files(&directory, &referenced, before).0;
         }
         removed += remove_directory_contents(&app_data_dir.join("frozen"), before);
         Ok(removed)
     }
 
+    pub fn optimize_storage(&self) -> Result<(), String> {
+        let _guard = self.maintenance.lock().unwrap();
+        let db = self.connection.lock().unwrap();
+        // 只合并全文索引分段，不重排 activities 的 rowid。
+        db.execute_batch(
+            "INSERT INTO activities_fts(activities_fts) VALUES('optimize'); PRAGMA optimize;",
+        )
+        .map_err(|e| format!("整理索引失败：{e}"))?;
+        let busy: i64 = db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        if busy != 0 {
+            return Err("已整理索引，数据库仍在使用，稍后可重试回收日志空间".into());
+        }
+        Ok(())
+    }
     pub fn storage_summary(&self) -> Result<StorageSummary, String> {
         let app_data_dir = self
             .assets_dir
             .parent()
             .ok_or_else(|| "应用数据目录无效".to_string())?;
-        let total_bytes = directory_size(app_data_dir);
-        let database_bytes = ["history.db", "history.db-wal", "history.db-shm"]
-            .iter()
-            .map(|name| file_size(&app_data_dir.join(name)))
-            .sum();
-        let capture_bytes = directory_size(&app_data_dir.join("captures"));
-        let clipboard_bytes = directory_size(&self.assets_dir.join("clipboard"));
-        let annotation_bytes = directory_size(&self.assets_dir.join("annotations"));
-        let preview_bytes = directory_size(&self.assets_dir.join("previews"));
-        let log_bytes = directory_size(&app_data_dir.join("logs"));
-        let transient_bytes = [
-            app_data_dir.join("ocr").join("inputs"),
-            app_data_dir.join("editor").join("snapshots"),
-            app_data_dir.join("pins"),
-            app_data_dir.join("frozen"),
-            self.assets_dir.join("source-icons"),
-        ]
-        .iter()
-        .map(|path| directory_size(path))
-        .sum::<u64>();
-        let categorized = database_bytes
+        let [database_bytes, capture_bytes, clipboard_bytes, annotation_bytes, preview_bytes, log_bytes, transient_bytes, backup_bytes, other_bytes] =
+            storage_sizes(app_data_dir);
+        let total_bytes = database_bytes
             + capture_bytes
             + clipboard_bytes
             + annotation_bytes
             + preview_bytes
             + log_bytes
-            + transient_bytes;
-        let other_bytes = total_bytes.saturating_sub(categorized);
+            + transient_bytes
+            + backup_bytes
+            + other_bytes;
         let connection = self.read_connection.lock().unwrap();
         let (activity_count, capture_count, clipboard_count) = connection
             .query_row(
@@ -1386,6 +1443,7 @@ impl Database {
             })
             .map_err(|error| error.to_string())? as u64;
         Ok(StorageSummary {
+            backup_bytes,
             total_bytes,
             database_bytes,
             capture_bytes,
@@ -1399,6 +1457,9 @@ impl Database {
             capture_count,
             clipboard_count,
             ocr_count,
+            pending_deletions: connection
+                .query_row("SELECT COUNT(*) FROM pending_deletions", [], |r| r.get(0))
+                .map_err(|e| e.to_string())?,
             orphan_clipboard_count: Self::orphan_clipboard_count(&connection)?,
         })
     }
@@ -1533,7 +1594,8 @@ impl Database {
             .assets_dir
             .parent()
             .ok_or_else(|| "应用数据目录无效".to_string())?;
-        let before = directory_size(app_data_dir);
+        self.retry_pending_deletions()?;
+        let mut released_bytes = 0;
         let referenced = self.referenced_files()?;
         let mut removed_files = 0;
         // Runtime cleanup only touches stable history-owned files. Pins, frozen frames,
@@ -1544,13 +1606,19 @@ impl Database {
             self.assets_dir.join("annotations"),
             self.assets_dir.join("previews"),
         ] {
-            removed_files += remove_orphaned_files(&directory, &referenced, SystemTime::now());
+            let (n, bytes) = remove_orphaned_files(
+                &directory,
+                &referenced,
+                SystemTime::now() - Duration::from_secs(60),
+            );
+            removed_files += n;
+            released_bytes += bytes;
         }
         self.checkpoint_database()?;
-        let after = directory_size(app_data_dir);
+
         Ok(OrphanCleanupResult {
             removed_files,
-            released_bytes: before.saturating_sub(after),
+            released_bytes,
         })
     }
 
@@ -1671,6 +1739,9 @@ impl Database {
 
     fn referenced_files(&self) -> Result<HashSet<PathBuf>, String> {
         let connection = self.connection.lock().unwrap();
+        Self::references(&connection)
+    }
+    fn references(connection: &Connection) -> Result<HashSet<PathBuf>, String> {
         let mut referenced = HashSet::new();
         let mut statement = connection
             .prepare(
@@ -1678,7 +1749,7 @@ impl Database {
                  FROM capture_details
                  UNION ALL
                  SELECT path, NULL, preview_path, NULL
-                 FROM clipboard_details",
+                 FROM clipboard_details WHERE path IS NOT NULL OR preview_path IS NOT NULL",
             )
             .map_err(|error| error.to_string())?;
         let rows = statement
@@ -1813,12 +1884,6 @@ fn safe_file_stem(value: &str) -> String {
     }
 }
 
-fn remove_file_if_exists(path: &Path) {
-    if path.is_file() {
-        let _ = fs::remove_file(path);
-    }
-}
-
 fn file_size(path: &Path) -> u64 {
     fs::symlink_metadata(path)
         .map(|metadata| {
@@ -1831,23 +1896,62 @@ fn file_size(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-fn directory_size(path: &Path) -> u64 {
-    let Ok(metadata) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if metadata.file_type().is_file() {
-        return metadata.len();
+// 每个目录只遍历一次。备份独立统计，符号链接不计入应用占用。
+fn storage_sizes(root: &Path) -> [u64; 9] {
+    fn visit(root: &Path, dir: &Path, sizes: &mut [u64; 9]) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            let path = entry.path();
+            if meta.is_dir() {
+                visit(root, &path, sizes);
+                continue;
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            let Ok(rel) = path.strip_prefix(root) else {
+                continue;
+            };
+            let bucket = if matches!(
+                rel.to_str(),
+                Some("history.db" | "history.db-shm" | "history.db-wal")
+            ) {
+                0
+            } else if rel.starts_with("captures") {
+                1
+            } else if rel.starts_with("assets/clipboard") {
+                2
+            } else if rel.starts_with("assets/annotations") {
+                3
+            } else if rel.starts_with("assets/previews") {
+                4
+            } else if rel.starts_with("logs") {
+                5
+            } else if [
+                "ocr/inputs",
+                "editor/snapshots",
+                "pins",
+                "frozen",
+                "assets/source-icons",
+            ]
+            .iter()
+            .any(|p| rel.starts_with(p))
+            {
+                6
+            } else if rel.starts_with("backups") {
+                7
+            } else {
+                8
+            };
+            sizes[bucket] += meta.len();
+        }
     }
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return 0;
-    }
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .map(|entry| directory_size(&entry.path()))
-        .sum()
+    let mut sizes = [0; 9];
+    visit(root, root, &mut sizes);
+    sizes
 }
 
 fn modified_before(path: &Path, before: SystemTime) -> bool {
@@ -1861,25 +1965,36 @@ fn remove_orphaned_files(
     directory: &Path,
     referenced: &HashSet<PathBuf>,
     before: SystemTime,
-) -> usize {
+) -> (usize, u64) {
+    if directory.is_symlink() || directory.parent().is_some_and(Path::is_symlink) {
+        return (0, 0);
+    }
     let Ok(entries) = fs::read_dir(directory) else {
-        return 0;
+        return (0, 0);
     };
     let mut removed = 0;
+    let mut bytes = 0;
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file()
-            && modified_before(&path, before)
-            && !referenced.contains(&path)
+        if referenced.contains(&path) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file()
+            && meta.modified().is_ok_and(|t| t < before)
             && fs::remove_file(&path).is_ok()
         {
             removed += 1;
+            bytes += meta.len()
         }
     }
-    removed
+    (removed, bytes)
 }
 
 fn remove_directory_contents(directory: &Path, before: SystemTime) -> usize {
+    if directory.is_symlink() {
+        return 0;
+    }
     let Ok(entries) = fs::read_dir(directory) else {
         return 0;
     };
@@ -2118,6 +2233,108 @@ mod tests {
         assert_eq!(db.activity_sources().unwrap(), vec!["Notes", ""]);
         db.delete_activity("e").unwrap();
         assert_eq!(db.activity_sources().unwrap(), vec!["Notes"]);
+    }
+
+    #[test]
+    #[ignore = "手动运行，使用合成数据测量历史首屏和翻页耗时"]
+    fn benchmark_history_pages() {
+        use std::time::Instant;
+        for size in [10_000, 100_000, 500_000] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = Database::open(dir.path().into()).unwrap();
+            db.connection
+                .lock()
+                .unwrap()
+                .execute(
+                    "WITH RECURSIVE rows(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM rows WHERE i<?1)
+                INSERT INTO activities(id,kind,title,created_at,search_text)
+                SELECT printf('%08d',i),'clipboard','剪贴板文本',printf('%08d',i),
+                CASE WHEN i%100=0 THEN '会议纪要' ELSE '项目更新' END FROM rows",
+                    [size],
+                )
+                .unwrap();
+            for (word, off) in [("会议", 0), ("会议纪要", 0), ("", size * 9 / 10)] {
+                let mut query = ActivityQuery {
+                    query: Some(word.into()),
+                    limit: Some(20),
+                    offset: Some(off),
+                    ..Default::default()
+                };
+                let start = Instant::now();
+                let mut first = None;
+                let result = db
+                    .history_page(query.clone(), true, |_| first = Some(start.elapsed()))
+                    .unwrap();
+                let time = start.elapsed();
+                assert_eq!(
+                    result.total,
+                    if word.is_empty() { size } else { size / 100 }
+                );
+                query.offset = Some(off + 20);
+                let next = Instant::now();
+                let another = db.activity_page(query).unwrap();
+                eprintln!(
+                    "rows={size} word={word} offset={off} first={:?} full={time:?} next={:?}",
+                    first.unwrap_or(time),
+                    next.elapsed()
+                );
+                assert!(another.order.iter().all(|v| !result.order.contains(v)));
+            }
+        }
+    }
+
+    #[test]
+    fn stale_scheduled_queries_do_not_cancel_the_newest_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        let stale = db.reserve_history_query(true);
+        let current = db.reserve_history_query(true);
+        let quick = db.reserve_history_query(false);
+        assert!(db
+            .read_history_page(stale, Default::default(), true, |_| {})
+            .is_err());
+        assert!(db
+            .read_history_page(current, Default::default(), true, |_| {})
+            .is_ok());
+        assert!(db
+            .read_history_page(quick, Default::default(), false, |_| {})
+            .is_ok());
+    }
+    #[test]
+    fn adjacent_pages_preserve_ties_and_ignore_stale_cursors() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        for id in ["a", "b", "c", "d", "e"] {
+            db.record_clipboard_text(search_fixture(id, "会议报告", "2026-12-12"))
+                .unwrap();
+        }
+        db.toggle_pinned("b").unwrap();
+        let mut q = ActivityQuery {
+            query: Some("会议".into()),
+            limit: Some(2),
+            ..Default::default()
+        };
+        let mut early = false;
+        let page = db
+            .history_page(q.clone(), true, |p| {
+                early = true;
+                assert_eq!(p.order, ["b", "e"]);
+            })
+            .unwrap();
+        assert!(early);
+        assert_eq!(page.total, 5);
+        for (offset, ids) in [
+            (2, vec!["d", "c"]),
+            (4, vec!["a"]),
+            (2, vec!["d", "c"]),
+            (0, vec!["b", "e"]),
+        ] {
+            q.offset = Some(offset);
+            assert_eq!(db.activity_page(q.clone()).unwrap().order, ids);
+        }
+        db.delete_activity("b").unwrap();
+        q.offset = Some(2);
+        assert_eq!(db.activity_page(q).unwrap().order, ["c", "a"]);
     }
 
     #[test]
@@ -2656,6 +2873,20 @@ mod tests {
     }
 
     #[test]
+    fn storage_buckets_skip_links_and_maintenance_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let db = Database::open(root.into()).unwrap();
+        fs::create_dir_all(root.join("backups")).unwrap();
+        fs::write(root.join("backups/test"), b"abc").unwrap();
+        std::os::unix::fs::symlink(root.join("backups"), root.join("mirror")).unwrap();
+        let sizes = storage_sizes(root);
+        assert_eq!(sizes[7], 3);
+        assert_eq!(sizes[8], 0);
+        db.optimize_storage().unwrap();
+        assert_eq!(db.storage_summary().unwrap().backup_bytes, 3);
+    }
+    #[test]
     fn cleans_orphaned_and_temporary_files() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
@@ -2712,6 +2943,11 @@ mod tests {
         fs::create_dir_all(&captures_dir).unwrap();
         fs::create_dir_all(&pins_dir).unwrap();
         let orphan_capture = create_test_png_named(&captures_dir, "orphan.png");
+        fs::File::open(&orphan_capture)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(120))
+            .unwrap();
+        let writing = create_test_png_named(&captures_dir, "writing.png");
         let active_pin = create_test_png_named(&pins_dir, "active-pin.png");
 
         let result = db.cleanup_storage_orphans().unwrap();
@@ -2719,6 +2955,7 @@ mod tests {
         assert!(result.removed_files >= 1);
         assert!(!Path::new(&orphan_capture).exists());
         assert!(Path::new(&active_pin).exists());
+        assert!(Path::new(&writing).exists());
     }
 
     #[test]
@@ -3243,6 +3480,22 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_legacy_translation_preferences_without_resetting_existing_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = rusqlite::Connection::open(dir.path().join("history.db")).unwrap();
+        old.execute_batch("CREATE TABLE translation_model_config (id INTEGER PRIMARY KEY, base_url TEXT, model TEXT, target_language TEXT, glossary TEXT, api_key TEXT, updated_at TEXT);
+            INSERT INTO translation_model_config VALUES (1,'https://example.com','local','zh-Hans','key=词','v1:test','2026');").unwrap();
+        drop(old);
+        let db = Database::open(dir.path().to_path_buf()).unwrap();
+        let settings = db.get_translation_model_config().unwrap();
+        assert_eq!(settings.chinese_target, "en");
+        assert_eq!(settings.foreign_target, "zh-Hans");
+        assert_eq!(settings.target_language, "zh-Hans");
+        assert_eq!(settings.glossary, "key=词");
+        assert_eq!(settings.api_key, "v1:test");
+    }
+
+    #[test]
     fn stores_translation_model_config_in_database() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
@@ -3251,11 +3504,15 @@ mod tests {
                 base_url: "https://api.deepseek.com/anthropic".into(),
                 model: "deepseek-flash".into(),
                 target_language: "auto".into(),
+                chinese_target: "ko".into(),
+                foreign_target: "ja".into(),
                 glossary: "CorgiBox=柯基盒".into(),
                 api_key: "test-key".into(),
                 updated_at: "2026-11-16T09:00:00Z".into(),
             })
             .unwrap();
+        assert_eq!(saved.chinese_target, "ko");
+        assert_eq!(saved.foreign_target, "ja");
         assert_eq!(saved.model, "deepseek-flash");
         assert_eq!(saved.glossary, "CorgiBox=柯基盒");
         assert_eq!(

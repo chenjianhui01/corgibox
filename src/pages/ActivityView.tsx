@@ -1,11 +1,10 @@
+import { Pagination, usePageSize } from "../components/Pagination";
 import { useHistoryPage } from "../lib/useHistoryPage";
 import { Select, FailureNotice } from "../components/Controls";
 import { useSearchHighlight } from "../components/SearchHighlight";
 import {
   ArrowUpToLine,
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
   Clipboard,
   Copy,
   Crop,
@@ -293,6 +292,17 @@ export function ActivityView({
   favoritesOnly = false,
   onBrowseAll,
 }: ActivityViewProps) {
+  const [density, setDensity] = useState(
+    () => localStorage.getItem("grid-density") || "regular",
+  );
+  const [copied, setCopied] = useState("");
+  const pendingStep = useRef<"first" | "last" | null>(null);
+  useEffect(() => {
+    if (copied) {
+      const t = setTimeout(() => setCopied(""), 1450);
+      return () => clearTimeout(t);
+    }
+  }, [copied]);
   const [source, setSource] = useState("");
   const [contentType, setContentType] =
     useState<ActivityQuery["contentType"]>();
@@ -373,10 +383,7 @@ export function ActivityView({
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(() => {
-    const value = Number(localStorage.getItem("page-size"));
-    return [20, 50, 100].includes(value) ? value : 20;
-  });
+  const [pageSize, setPageSize] = usePageSize("page-size", 20);
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -417,6 +424,8 @@ export function ActivityView({
   const {
     activities,
     total,
+    counting,
+    loadedQuery,
     loading,
     loadError,
     loadActivities,
@@ -470,6 +479,12 @@ export function ActivityView({
     contentType,
   ]);
 
+  useAppEvent<string[]>("history-deleted", (ids) => {
+    if (previewItem && ids.includes(previewItem.id)) closeClipboardPreview();
+    setSelectedIds(
+      (prev) => new Set([...prev].filter((id) => !ids.includes(id))),
+    );
+  });
   useAppEvent<string>("capture-failed", (error) => {
     setBusyMode(null);
     setStatus("截图失败 · " + error);
@@ -561,6 +576,7 @@ export function ActivityView({
   const handleCopy = async (item: ActivityRecord) => {
     try {
       await copyActivity(item.id);
+      setCopied(item.id);
       setStatus("");
     } catch (error) {
       setStatus(`复制失败：${String(error)}`);
@@ -568,6 +584,7 @@ export function ActivityView({
   };
 
   const closeClipboardPreview = useCallback(() => {
+    pendingStep.current = null;
     previewRequestSequence.current += 1;
     setPreviewItem(null);
     setClipboardPreview(null);
@@ -621,6 +638,21 @@ export function ActivityView({
   };
 
   useEffect(() => {
+    if (pendingStep.current) {
+      if (loadError) {
+        pendingStep.current = null;
+        closeClipboardPreview();
+        return;
+      }
+      if (loadedQuery !== params) return;
+      const next =
+        activities[pendingStep.current === "first" ? 0 : activities.length - 1];
+      pendingStep.current = null;
+      if (next) {
+        void handleClipboardPreview(next);
+        return;
+      }
+    }
     if (
       previewItem &&
       !activities.some(
@@ -630,7 +662,14 @@ export function ActivityView({
     ) {
       closeClipboardPreview();
     }
-  }, [activities, closeClipboardPreview, previewItem]);
+  }, [
+    activities,
+    closeClipboardPreview,
+    previewItem,
+    params,
+    loadedQuery,
+    loadError,
+  ]);
 
   const handleOcr = async (item: ActivityRecord) => {
     setStatus("");
@@ -655,12 +694,26 @@ export function ActivityView({
     }
   };
 
+  const reportDelete = (
+    report: { deleted: number; pending: number },
+    count: number,
+  ) => {
+    if (!report) return;
+    setStatus(
+      "已删除 " +
+        report.deleted +
+        " 条记录" +
+        (report.deleted < count ? "，其余记录已不存在" : "") +
+        (report.pending
+          ? "，有 " + report.pending + " 个文件待清理，可在历史与存储中重试"
+          : ""),
+    );
+  };
   const handleDelete = async (item: ActivityRecord) => {
     try {
       if (!(await confirmAction("确认删除这条记录？", "删除记录"))) return;
-      await deleteActivity(item.id);
+      reportDelete(await deleteActivity(item.id), 1);
       void loadSources();
-      setStatus("");
       await loadActivities([item.id]);
     } catch (error) {
       setStatus(`删除失败：${String(error)}`);
@@ -717,11 +770,10 @@ export function ActivityView({
       ) {
         return;
       }
-      await deleteActivities([...selectedIds]);
+      reportDelete(await deleteActivities([...selectedIds]), selectedIds.size);
       void loadSources();
       setSelectedIds(new Set());
       setSelectionMode(false);
-      setStatus("");
       await loadActivities([...selectedIds]);
     } catch (error) {
       setStatus(`批量删除失败：${String(error)}`);
@@ -954,12 +1006,89 @@ export function ActivityView({
         </div>
       </div>
 
+      {hasActiveFilters && (
+        <div className="history-conditions" aria-label="当前筛选">
+          {!!query.trim() && (
+            <button
+              onClick={() => {
+                setQuery("");
+                setDebouncedQuery("");
+                setPage(1);
+              }}
+            >
+              搜索 · {query} ×
+            </button>
+          )}
+          {source && (
+            <button
+              onClick={() => {
+                setSource("");
+                setPage(1);
+              }}
+            >
+              来源 · {source.slice(1) || "未知来源"} ×
+            </button>
+          )}
+          {contentType && (
+            <button
+              onClick={() => {
+                setContentType(undefined);
+                setPage(1);
+              }}
+            >
+              类型 ·{" "}
+              {
+                {
+                  text: "文本",
+                  image: "图片",
+                  capture: "截图",
+                  ocr: "已识别文字",
+                  long: "长图",
+                }[contentType]
+              }{" "}
+              ×
+            </button>
+          )}
+          {timeRange !== "all" && (
+            <button onClick={() => selectTimeRange("all")}>
+              时间 ·{" "}
+              {timeRange === "custom"
+                ? customStart + " 至 " + customEnd
+                : timeRangeOptions.find((o) => o.value === timeRange)
+                    ?.label}{" "}
+              ×
+            </button>
+          )}
+        </div>
+      )}
       <section className="activity-section" aria-label="历史记录">
         <div className="section-heading">
           <span>
-            共 {total} 条{loading && " · 正在更新"}
+            {counting ? (
+              "正在统计总数…"
+            ) : (
+              <>
+                共 {total} 条{loading && " · 正在更新"}
+              </>
+            )}
           </span>
           <div className="section-heading-meta">
+            {copied && <small aria-live="polite">已复制</small>}
+            {grid && (
+              <Select
+                aria-label="网格密度"
+                className="icon-text-button"
+                value={density}
+                onChange={(e) => {
+                  setDensity(e.target.value);
+                  localStorage.setItem("grid-density", e.target.value);
+                }}
+              >
+                <option value="compact">紧凑</option>
+                <option value="regular">标准</option>
+                <option value="large">大卡片</option>
+              </Select>
+            )}
             {activities.length > 0 && (
               <button
                 type="button"
@@ -1045,7 +1174,11 @@ export function ActivityView({
           </div>
         ) : (
           <>
-            <div ref={list} className={"activity-list" + (grid ? " grid" : "")}>
+            <div
+              ref={list}
+              data-density={density}
+              className={"activity-list" + (grid ? " grid" : "")}
+            >
               {activities.map((item, i) => (
                 <Fragment key={item.id}>
                   {(i === 0 ||
@@ -1076,13 +1209,36 @@ export function ActivityView({
                       className="activity-main"
                       onKeyDown={(e) => {
                         if (e.nativeEvent.isComposing) return;
-                        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                          e.preventDefault();
-                          list.current
-                            ?.querySelectorAll<HTMLButtonElement>(
+                        if (
+                          [
+                            "ArrowDown",
+                            "ArrowUp",
+                            "ArrowRight",
+                            "ArrowLeft",
+                          ].includes(e.key)
+                        ) {
+                          const rows =
+                            list.current?.querySelectorAll<HTMLButtonElement>(
                               ".activity-main",
-                            )
-                            [i + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+                            );
+                          if (!rows) return;
+                          e.preventDefault();
+                          const down = e.key === "ArrowDown";
+                          if (grid && (down || e.key === "ArrowUp")) {
+                            const rect =
+                              e.currentTarget.getBoundingClientRect();
+                            const target = Array.from(rows).filter((node) => {
+                              const box = node.getBoundingClientRect();
+                              return (
+                                Math.abs(box.x - rect.x) < 4 &&
+                                (down ? box.y > rect.y : box.y < rect.y)
+                              );
+                            });
+                            target[down ? 0 : target.length - 1]?.focus();
+                          } else
+                            rows[
+                              i + (down || e.key === "ArrowRight" ? 1 : -1)
+                            ]?.focus();
                         } else if (e.key === " " && !selectionMode) {
                           e.preventDefault();
                           void handleClipboardPreview(item);
@@ -1217,49 +1373,23 @@ export function ActivityView({
                 </Fragment>
               ))}
             </div>
-            <nav className="activity-pagination" aria-label="历史记录分页">
-              <span>
-                第 {page} / {totalPages} 页
-              </span>
-              <div>
-                <label>
-                  每页
-                  <Select
-                    wrapperClass="page-size-select"
-                    className="icon-text-button"
-                    aria-label="每页记录数"
-                    value={pageSize}
-                    onChange={(event) => {
-                      localStorage.setItem("page-size", event.target.value);
-                      setPageSize(Number(event.target.value));
-                      setPage(1);
-                    }}
-                  >
-                    <option value={20}>20 条</option>
-                    <option value={50}>50 条</option>
-                    <option value={100}>100 条</option>
-                  </Select>
-                </label>
-                <button
-                  className="icon-text-button"
-                  disabled={page <= 1}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  <ChevronLeft size={15} />
-                  上一页
-                </button>
-                <button
-                  className="icon-text-button"
-                  disabled={page >= totalPages}
-                  onClick={() =>
-                    setPage((current) => Math.min(totalPages, current + 1))
-                  }
-                >
-                  下一页
-                  <ChevronRight size={15} />
-                </button>
-              </div>
-            </nav>
+            <Pagination
+              label="历史记录分页"
+              page={page}
+              size={pageSize}
+              total={total}
+              counting={counting}
+              busy={loading}
+              onPage={(next) => {
+                setPage(next);
+                list.current?.closest(".content")?.scrollTo?.(0, 0);
+              }}
+              onSize={(size) => {
+                setPageSize(size);
+                setPage(1);
+                list.current?.closest(".content")?.scrollTo?.(0, 0);
+              }}
+            />
           </>
         )}
       </section>
@@ -1267,7 +1397,13 @@ export function ActivityView({
       {status && !previewItem && (
         <Toast
           message={status}
-          tone="error"
+          tone={
+            status.startsWith("已删除")
+              ? status.includes("待清理")
+                ? "info"
+                : "success"
+              : "error"
+          }
           onClose={() => {
             setStatus("");
             setPermissionDenied(false);
@@ -1289,12 +1425,17 @@ export function ActivityView({
       {previewItem && (
         <ClipboardPreviewDialog
           key={previewItem.id}
-          index={previewIndex}
-          total={activities.length}
+          index={(page - 1) * pageSize + Math.max(0, previewIndex)}
+          total={Math.max(total, activities.length)}
           onRetry={() => void handleClipboardPreview(previewItem)}
           onStep={(delta) => {
+            if (pendingStep.current) return;
             const next = activities[previewIndex + delta];
             if (next) void handleClipboardPreview(next);
+            else if (page + delta >= 1 && page + delta <= totalPages) {
+              pendingStep.current = delta > 0 ? "first" : "last";
+              setPage(page + delta);
+            }
           }}
           item={previewItem}
           preview={clipboardPreview}

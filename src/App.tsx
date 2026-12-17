@@ -38,6 +38,7 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("sidebar") === "compact",
   );
+  const [translationVisit, setTranslationVisit] = useState(0);
   const [tab, setTab] = useState<SettingsTab>("general");
   const [paused, setPaused] = useState<boolean | null>(null);
   const [error, setError] = useState("");
@@ -56,7 +57,13 @@ export default function App() {
   }, [view, tab]);
   useAppEvent<boolean>("clipboard-paused", setPaused);
   useAppEvent<string>("navigate", (page) => {
-    if (page === "logs" || page === "about" || page === "settings") {
+    if (
+      page === "logs" ||
+      page === "about" ||
+      page === "settings" ||
+      page === "translation"
+    ) {
+      if (page === "translation") setTranslationVisit((n) => n + 1);
       setTab(page === "settings" ? "general" : page);
       setView("settings");
     } else if (sections.some(({ id }) => id === page)) setView(page as View);
@@ -191,7 +198,12 @@ export default function App() {
         )}
         {(visited || !current) && (
           <div hidden={!!current}>
-            <SettingsView tab={tab} onTabChange={setTab} active={!current} />
+            <SettingsView
+              translationVisit={translationVisit}
+              tab={tab}
+              onTabChange={setTab}
+              active={!current}
+            />
           </div>
         )}
       </section>

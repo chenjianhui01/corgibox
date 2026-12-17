@@ -1,0 +1,13 @@
+{
+  "zh-Hans": { "label": "简体中文", "native": "简体中文", "english": "Simplified Chinese", "vision": "zh-Hans" },
+  "zh-Hant": { "label": "繁体中文", "native": "繁體中文", "english": "Traditional Chinese", "vision": "zh-Hant" },
+  "en": { "label": "英语", "native": "English", "english": "English", "vision": "en-US" },
+  "ja": { "label": "日语", "native": "日本語", "english": "Japanese", "vision": "ja-JP" },
+  "ko": { "label": "韩语", "native": "한국어", "english": "Korean", "vision": "ko-KR" },
+  "fr": { "label": "法语", "native": "Français", "english": "French", "vision": "fr-FR" },
+  "de": { "label": "德语", "native": "Deutsch", "english": "German", "vision": "de-DE" },
+  "es": { "label": "西班牙语", "native": "Español", "english": "Spanish", "vision": "es-ES" },
+  "it": { "label": "意大利语", "native": "Italiano", "english": "Italian", "vision": "it-IT" },
+  "pt": { "label": "葡萄牙语", "native": "Português", "english": "Portuguese", "vision": "pt-BR" },
+  "ru": { "label": "俄语", "native": "Русский", "english": "Russian", "vision": "ru-RU" }
+}

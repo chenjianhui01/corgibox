@@ -1030,7 +1030,12 @@ async fn complete_prepared_capture(
         UnifiedCaptureAction::Copy | UnifiedCaptureAction::Pin
     ) {
         let copy_started = Instant::now();
-        let copied = capture::copy_capture_image_to_clipboard(&app, &store, &image);
+        let copied = (matches!(action, UnifiedCaptureAction::Copy)
+            || app
+                .state::<crate::settings::SettingsStore>()
+                .snapshot()
+                .capture_copy)
+            && capture::copy_capture_image_to_clipboard(&app, &store, &image);
         let _ = store.append(
             LogLevel::Info,
             "capture",
@@ -1094,7 +1099,11 @@ async fn complete_prepared_capture(
 
     insert_capture_history(&database, &record, &source_app)?;
     // 静默 OCR 只应复制识别到的文字，不能提前用截图覆盖剪贴板。
-    let copy_image = !matches!(action, UnifiedCaptureAction::SilentOcr);
+    let copy_image = !matches!(action, UnifiedCaptureAction::SilentOcr)
+        && app
+            .state::<crate::settings::SettingsStore>()
+            .snapshot()
+            .capture_copy;
     let finalized = capture::finalize_capture_record_with_image(
         app.clone(),
         store.clone(),
@@ -1702,6 +1711,13 @@ pub async fn get_unified_window_candidates(
             .cloned()
             .ok_or_else(|| "截图显示器已经失效".to_string())?
     };
+    if !app
+        .state::<crate::settings::SettingsStore>()
+        .snapshot()
+        .window_snap
+    {
+        return Ok(vec![]);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         crate::window_picker::unified_windows(
             display.position_x,

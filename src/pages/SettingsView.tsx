@@ -1,5 +1,27 @@
-import { Select } from "../components/Controls";
+import { LanguageOptions } from "../components/LanguageOptions";
+import type { LanguageCode, LanguageChoice } from "../lib/languages";
+import {
+  tabs,
+  type SettingsTab,
+  choices,
+  intervalOptions,
+  trayClickItems,
+  shortcutRows,
+  visibleShortcut,
+} from "../lib/settingsSearch";
+export type { SettingsTab } from "../lib/settingsSearch";
+import { SettingsSearch } from "../components/SettingsSearch";
+import { useSettingsNavigation } from "../lib/useSettingsNavigation";
+import {
+  CheckButton,
+  CheckResult,
+  ShortcutStatus,
+  SystemPermissions,
+  useRuntimeStatus,
+} from "../components/RuntimeStatus";
+import { Select, FailureNotice } from "../components/Controls";
 import { LogsView } from "./LogsView";
+import { TrayMenuSettings } from "./TrayMenuSettings";
 import { StorageSettings } from "./StorageSettings";
 import { useAppEvent } from "../lib/useAppEvent";
 
@@ -18,9 +40,11 @@ import {
   Save,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { missingTranslationSetting } from "../lib/translationSetup";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   appInfo,
+  isTauri,
   defaultAppSettings,
   defaultTranslationModelConfig,
   getAppSettings,
@@ -40,70 +64,6 @@ import type {
 } from "../types";
 
 type ShortcutKey = keyof ShortcutSettings;
-
-const shortcutRows: Array<{
-  key: ShortcutKey;
-  label: string;
-  detail: string;
-}> = [
-  {
-    key: "quickPanel",
-    label: "剪贴板快速面板",
-    detail: "快速搜索、预览和复制剪贴板历史",
-  },
-  {
-    key: "regionCapture",
-    label: "截图",
-    detail: "单击选中窗口，拖动自由框选",
-  },
-  {
-    key: "windowCapture",
-    label: "截图（旧快捷键）",
-    detail: "沿用旧版自定义快捷键，清空后移除此项",
-  },
-  {
-    key: "windowCaptureAlt",
-    label: "截图（旧备用键）",
-    detail: "可留空或设置为另一组组合键",
-  },
-  {
-    key: "fullscreenCapture",
-    label: "全屏截图",
-    detail: "截取当前主显示器",
-  },
-  {
-    key: "longCapture",
-    label: "长截图",
-    detail: "选择区域后向下滚动，拼接为一张长图",
-  },
-  {
-    key: "screenshotOcr",
-    label: "截图 OCR",
-    detail: "截图识别后打开结果窗口",
-  },
-  {
-    key: "silentScreenshotOcr",
-    label: "静默截图 OCR",
-    detail: "识别完成后直接复制文字",
-  },
-];
-
-const intervalOptions: Array<{
-  value: ClipboardIntervalMs;
-  label: string;
-  detail: string;
-}> = [
-  {
-    value: 1000,
-    label: "1 秒",
-    detail: "正常",
-  },
-  {
-    value: 500,
-    label: "0.5 秒",
-    detail: "频繁",
-  },
-];
 
 function formatShortcut(value: string) {
   if (!value) {
@@ -154,19 +114,15 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
-const tabs = [
-  ["general", "通用"],
-  ["clipboard", "剪贴板"],
-  ["shortcuts", "快捷键"],
-  ["translation", "翻译"],
-  ["storage", "历史与存储"],
-  ["logs", "日志与诊断"],
-  ["about", "关于"],
-] as const;
-export type SettingsTab = (typeof tabs)[number][0];
 const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
-  general: ["trayClick"],
-  clipboard: ["clipboardIntervalMs", "clipboardExcludedApps"],
+  general: ["trayClick", "trayHiddenItems"],
+  capture: ["capturePrewarm", "windowSnap", "captureCopy", "ocrCopy"],
+  clipboard: [
+    "monitorText",
+    "monitorImages",
+    "clipboardIntervalMs",
+    "clipboardExcludedApps",
+  ],
   shortcuts: ["shortcuts"],
   storage: [
     "historyAutoCleanupDays",
@@ -191,16 +147,23 @@ function mergeGroup(
 }
 
 export function SettingsView({
+  translationVisit = 0,
   tab: controlled,
   onTabChange,
   active = true,
 }: {
+  translationVisit?: number;
   tab?: SettingsTab;
   onTabChange?: (next: SettingsTab) => void;
   active?: boolean;
 } = {}) {
   const [localTab, setTab] = useState<SettingsTab>("general");
   const tab = controlled ?? localTab;
+  const { root, navigate } = useSettingsNavigation(
+    tab,
+    active,
+    onTabChange ?? setTab,
+  );
   const [storageSaved, setStorageSaved] = useState(0);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -210,11 +173,29 @@ export function SettingsView({
   const [persisted, setPersisted] = useState<AppSettings | null>(null);
   const [recording, setRecording] = useState<ShortcutKey | null>(null);
   const [saving, setSaving] = useState(false);
+  const [clearKey, setClearKey] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [translationConfig, setTranslationConfig] =
     useState<TranslationModelConfig | null>(null);
   const [persistedTranslationConfig, setPersistedTranslationConfig] =
     useState<TranslationModelConfig | null>(null);
+  const locatedVisit = useRef(0);
+  useEffect(() => {
+    if (
+      !translationVisit ||
+      locatedVisit.current === translationVisit ||
+      tab !== "translation" ||
+      !active ||
+      !translationConfig
+    )
+      return;
+    locatedVisit.current = translationVisit;
+    const id = missingTranslationSetting(translationConfig) ?? "apiKey";
+    navigate({ tab: "translation", id });
+    root.current
+      ?.querySelector<HTMLInputElement>('[data-setting="' + id + '"] input')
+      ?.focus({ preventScroll: true });
+  }, [translationVisit, tab, active, translationConfig, navigate, root]);
   const [translationBusy, setTranslationBusy] = useState(false);
   const [currentVersion, setCurrentVersion] = useState("");
   const [autostartEnabled, setAutostartEnabledState] = useState<boolean | null>(
@@ -227,13 +208,23 @@ export function SettingsView({
   } | null>(null);
   const translationDirty = useMemo(
     () =>
+      clearKey ||
       apiKey.trim().length > 0 ||
       (translationConfig !== null &&
         JSON.stringify(translationConfig) !==
           JSON.stringify(persistedTranslationConfig)),
-    [apiKey, persistedTranslationConfig, translationConfig],
+    [clearKey, apiKey, persistedTranslationConfig, translationConfig],
   );
 
+  const endpoint = (url: string) =>
+    url
+      .trim()
+      .replace(/\/+$/, "")
+      .replace(/\/v1\/messages$/, "");
+  const changedService =
+    !!persistedTranslationConfig?.apiKeyConfigured &&
+    endpoint(translationConfig?.baseUrl ?? "") !==
+      endpoint(persistedTranslationConfig.baseUrl);
   const changed = (group: SettingsTab) =>
     group === "translation"
       ? translationDirty
@@ -244,6 +235,12 @@ export function SettingsView({
             JSON.stringify(settings[key]) !== JSON.stringify(persisted[key]),
         );
   const dirty = changed(tab);
+  const showDiagnostics = active && isTauri();
+  const shortcuts = useRuntimeStatus(
+    showDiagnostics && tab === "shortcuts" && !!persisted && !saving,
+  );
+  const failedShortcuts =
+    shortcuts.value?.shortcuts.filter((item) => !item.registered) ?? [];
   useEffect(() => {
     setRecording(null);
     setStatus(null);
@@ -487,7 +484,12 @@ export function SettingsView({
     patch: Partial<
       Pick<
         TranslationModelConfig,
-        "baseUrl" | "model" | "targetLanguage" | "glossary"
+        | "baseUrl"
+        | "model"
+        | "targetLanguage"
+        | "chineseTarget"
+        | "foreignTarget"
+        | "glossary"
       >
     >,
   ) => {
@@ -505,11 +507,26 @@ export function SettingsView({
     setSaving(true);
     try {
       if (tab === "translation" && translationConfig) {
-        const { baseUrl, model, targetLanguage, glossary } = translationConfig;
+        const {
+          baseUrl,
+          model,
+          targetLanguage,
+          chineseTarget,
+          foreignTarget,
+          glossary,
+        } = translationConfig;
         const saved = await updateTranslationModelConfig(
-          { baseUrl, model, targetLanguage, glossary },
-          apiKey,
+          {
+            baseUrl,
+            model,
+            targetLanguage,
+            chineseTarget,
+            foreignTarget,
+            glossary,
+          },
+          clearKey ? null : apiKey,
         );
+        setClearKey(false);
         setPersistedTranslationConfig(saved);
         setTranslationConfig(saved);
         setApiKey("");
@@ -538,6 +555,7 @@ export function SettingsView({
         apiKeyConfigured: !!persistedTranslationConfig?.apiKeyConfigured,
       });
       setApiKey("");
+      setClearKey(false);
     } else {
       setSettings(
         (current) => current && mergeGroup(current, defaultAppSettings, tab),
@@ -570,11 +588,27 @@ export function SettingsView({
   const failure = tab === "translation" ? translationError : loadError;
   const ready = tab === "translation" ? !!translationConfig : !!settings;
   return (
-    <div className="page settings-page">
+    <div className="page settings-page" ref={root}>
       <header className="page-header">
         <div className="title-group">
           <h1>设置</h1>
         </div>
+        <SettingsSearch
+          active={active}
+          disabled={saving || !!recording}
+          shortcuts={settings?.shortcuts}
+          diagnostics={showDiagnostics}
+          canRetry={
+            showDiagnostics &&
+            failedShortcuts.length > 0 &&
+            !dirty &&
+            !shortcuts.busy
+          }
+          canClearKey={
+            !!persistedTranslationConfig?.apiKeyConfigured && !clearKey
+          }
+          onSelect={navigate}
+        />
       </header>
       <nav className="settings-tabs" aria-label="设置分类">
         {tabs.map(([id, label]) => (
@@ -604,6 +638,7 @@ export function SettingsView({
         <section
           className="settings-section"
           aria-labelledby="version-settings"
+          data-setting="version"
         >
           <div className="settings-section-heading">
             <span className="settings-section-icon">
@@ -639,12 +674,13 @@ export function SettingsView({
         )
       ) : (
         <>
-          <div className="settings-body" inert={saving}>
+          <div className="settings-body" data-tab={tab} inert={saving}>
             {tab === "general" && settings && (
               <>
                 <section
                   className="settings-section"
                   aria-labelledby="startup-settings"
+                  data-setting="startup"
                 >
                   <div className="settings-section-heading">
                     <span className="settings-section-icon">
@@ -690,6 +726,7 @@ export function SettingsView({
                     </button>
                   </div>
                 </section>
+                {showDiagnostics && <SystemPermissions />}
 
                 <section className="settings-section">
                   <div className="settings-section-heading">
@@ -698,25 +735,19 @@ export function SettingsView({
                     </span>
                     <div>
                       <h2>菜单栏</h2>
-                      <p>
-                        选择左键单击柯基盒图标时的操作。右键始终显示完整菜单。
-                      </p>
+                      <p>选择左键单击柯基盒图标时的操作。</p>
                     </div>
                   </div>
                   <div
                     className="tray-options"
+                    data-setting="tray-left"
                     role="radiogroup"
                     aria-label="菜单栏左键操作"
                   >
-                    {(
-                      [
-                        ["main", "打开主界面"],
-                        ["capture", "截图"],
-                        ["quickPanel", "剪贴板快速面板"],
-                      ] as const
-                    ).map(([key, label]) => (
+                    {trayClickItems.map(([key, label]) => (
                       <button
                         role="radio"
+                        data-setting={`left-${key}`}
                         aria-checked={settings.trayClick === key}
                         key={key}
                         onClick={() =>
@@ -727,8 +758,40 @@ export function SettingsView({
                       </button>
                     ))}
                   </div>
+                  <TrayMenuSettings
+                    hidden={settings.trayHiddenItems}
+                    onChange={(trayHiddenItems) => {
+                      setStatus(null);
+                      setSettings({ ...settings, trayHiddenItems });
+                    }}
+                  />
                 </section>
               </>
+            )}
+            {(tab === "capture" || tab === "clipboard") && settings && (
+              <section className="settings-section">
+                <h2>{tab === "capture" ? "截图与识别" : "记录内容"}</h2>
+                {choices[tab].map(([key, label, detail]) => (
+                  <label
+                    data-setting={key}
+                    className="setting-choice"
+                    key={key}
+                  >
+                    <span>
+                      {label}
+                      <small>{detail}</small>
+                    </span>
+                    <input
+                      aria-label={label}
+                      type="checkbox"
+                      checked={settings[key] ?? true}
+                      onChange={(e) =>
+                        setSettings({ ...settings, [key]: e.target.checked })
+                      }
+                    />
+                  </label>
+                ))}
+              </section>
             )}
             {tab === "clipboard" && settings && (
               <section
@@ -748,6 +811,7 @@ export function SettingsView({
                 </div>
                 <div
                   className="interval-options"
+                  data-setting="interval"
                   role="radiogroup"
                   aria-label="剪贴板监控间隔"
                 >
@@ -772,7 +836,7 @@ export function SettingsView({
                     );
                   })}
                 </div>
-                <div className="clipboard-pause-setting">
+                <div className="clipboard-pause-setting" data-setting="monitor">
                   <div>
                     <strong>
                       {settings.clipboardPaused
@@ -804,23 +868,10 @@ export function SettingsView({
                     {settings.clipboardPaused ? "恢复监听" : "暂停监听"}
                   </button>
                 </div>
-
-                <div className="clipboard-pause-setting">
-                  <div>
-                    <strong>剪贴板快速面板</strong>
-                    <span>
-                      悬停显示预览和复制按钮，单击记录直接复制。↑ ↓
-                      选择，空格预览，回车复制，Esc 返回或关闭。
-                    </span>
-                  </div>
-                  <button
-                    title="修改快速面板快捷键"
-                    onClick={() => (onTabChange ?? setTab)("shortcuts")}
-                  >
-                    {formatShortcut(settings.shortcuts.quickPanel)}
-                  </button>
-                </div>
-                <label className="clipboard-exclusions">
+                <label
+                  className="clipboard-exclusions"
+                  data-setting="exclusions"
+                >
                   <strong>来源应用黑名单</strong>
                   <span>
                     每行填写一个应用名称或 Bundle
@@ -858,23 +909,28 @@ export function SettingsView({
                   <div>
                     <h2 id="translation-settings">截图翻译</h2>
                     <p>
-                      截图只在本机使用 Apple Vision 识别，在线模型只会收到 OCR
-                      文字。模型配置和 API Key 保存在柯基盒自己的本地数据库。
+                      OCR
+                      在本机进行。翻译时会向所选服务发送原文、术语表和翻译指令，不发送截图。API
+                      Key 加密保存在本机。
                     </p>
                   </div>
                 </div>
                 <div className="translation-settings-grid">
-                  <label>
+                  <label data-setting="baseUrl">
                     <span>Base URL</span>
                     <input
                       type="url"
                       value={translationConfig.baseUrl}
-                      onChange={(event) =>
-                        updateTranslationConfig({ baseUrl: event.target.value })
-                      }
+                      onChange={(event) => {
+                        setApiKey("");
+                        setClearKey(false);
+                        updateTranslationConfig({
+                          baseUrl: event.target.value,
+                        });
+                      }}
                     />
                   </label>
-                  <label>
+                  <label data-setting="model">
                     <span>模型</span>
                     <input
                       type="text"
@@ -884,23 +940,54 @@ export function SettingsView({
                       }
                     />
                   </label>
-                  <label>
-                    <span>目标语言</span>
-                    <Select
-                      value={translationConfig.targetLanguage}
-                      onChange={(event) =>
-                        updateTranslationConfig({
-                          targetLanguage: event.target
-                            .value as TranslationModelConfig["targetLanguage"],
-                        })
-                      }
-                    >
-                      <option value="auto">自动中英互译</option>
-                      <option value="zh-Hans">简体中文</option>
-                      <option value="en">English</option>
-                    </Select>
-                  </label>
-                  <label className="translation-glossary">
+                  <div className="translation-languages">
+                    <label data-setting="language">
+                      <span>默认目标语言</span>
+                      <Select
+                        aria-label="默认目标语言"
+                        value={translationConfig.targetLanguage}
+                        onChange={(e) =>
+                          updateTranslationConfig({
+                            targetLanguage: e.target.value as LanguageChoice,
+                          })
+                        }
+                      >
+                        <option value="auto">智能翻译</option>
+                        <LanguageOptions native />
+                      </Select>
+                    </label>
+                    {(
+                      [
+                        ["chineseTarget", "中文原文译为"],
+                        ["foreignTarget", "外文原文译为"],
+                      ] as const
+                    ).map(([key, title]) => (
+                      <label data-setting={key} key={key}>
+                        <span>{title}</span>
+                        <Select
+                          aria-label={title}
+                          value={translationConfig[key]}
+                          disabled={translationConfig.targetLanguage !== "auto"}
+                          onChange={(e) =>
+                            updateTranslationConfig({
+                              [key]: e.target.value as LanguageCode,
+                            })
+                          }
+                        >
+                          <LanguageOptions native />
+                        </Select>
+                      </label>
+                    ))}
+                    <p>
+                      {translationConfig.targetLanguage === "auto"
+                        ? "智能翻译会根据原文选择目标语言。无法确定原文语言时使用外文规则。"
+                        : "已固定目标语言。选择“智能翻译”可分别设置中文和外文的翻译偏好。"}
+                    </p>
+                  </div>
+                  <label
+                    className="translation-glossary"
+                    data-setting="glossary"
+                  >
                     <span>术语表</span>
                     <textarea
                       rows={4}
@@ -915,7 +1002,7 @@ export function SettingsView({
                       }
                     />
                   </label>
-                  <label className="translation-api-key">
+                  <label className="translation-api-key" data-setting="apiKey">
                     <span>
                       <KeyRound size={14} />
                       API Key
@@ -929,7 +1016,10 @@ export function SettingsView({
                           ? "已保存，输入新值可覆盖"
                           : "尚未配置"
                       }
-                      onChange={(event) => setApiKey(event.target.value)}
+                      onChange={(event) => {
+                        setClearKey(false);
+                        setApiKey(event.target.value);
+                      }}
                       onKeyDown={(event) => {
                         if (event.key === "Enter") {
                           event.preventDefault();
@@ -939,7 +1029,38 @@ export function SettingsView({
                     />
                   </label>
                 </div>
+                <p className="service-endpoint">
+                  {/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(
+                    translationConfig.baseUrl,
+                  )
+                    ? "本地服务"
+                    : "在线服务"}{" "}
+                  ·{" "}
+                  {translationConfig.baseUrl
+                    .split(/[?#]/)[0]
+                    .replace(/\/\/.*@/, "//")}
+                  {changedService && !apiKey.trim() && (
+                    <strong>
+                      {" "}
+                      ·
+                      更换服务后不会沿用旧密钥，请重新填写。留空保存会清除原密钥。
+                    </strong>
+                  )}
+                </p>
                 <div className="translation-settings-actions">
+                  {persistedTranslationConfig?.apiKeyConfigured && (
+                    <button
+                      className="icon-text-button"
+                      disabled={saving}
+                      data-setting="clear-key"
+                      onClick={() => {
+                        setApiKey("");
+                        setClearKey(!clearKey);
+                      }}
+                    >
+                      {clearKey ? "撤销清除" : "清除密钥"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="icon-text-button"
@@ -950,15 +1071,20 @@ export function SettingsView({
                       saving
                     }
                     title={dirty ? "请先保存模型设置" : "发送一次测试翻译"}
+                    data-setting="connection"
                     onClick={() => void testTranslation()}
                   >
                     <Languages size={15} />
                     {translationBusy ? "请稍候…" : "测试连接"}
                   </button>
                   <span className="translation-key-status">
-                    {translationConfig.apiKeyConfigured
-                      ? "API Key 已配置"
-                      : "API Key 未配置"}
+                    {clearKey
+                      ? "保存后清除"
+                      : changedService && !apiKey
+                        ? "新服务未配置"
+                        : translationConfig.apiKeyConfigured
+                          ? "API Key 已配置"
+                          : "API Key 未配置"}
                   </span>
                 </div>
               </section>
@@ -968,25 +1094,85 @@ export function SettingsView({
                 className="settings-section"
                 aria-labelledby="shortcut-settings"
               >
-                <div className="settings-section-heading">
+                <div
+                  className="settings-section-heading"
+                  data-setting="shortcut-status"
+                >
                   <span className="settings-section-icon">
                     <Keyboard size={18} />
                   </span>
                   <div>
-                    <h2 id="shortcut-settings">全局快捷键</h2>
+                    <div className="setting-name">
+                      <h2 id="shortcut-settings">全局快捷键</h2>
+                      {showDiagnostics && (
+                        <CheckResult
+                          state={shortcuts}
+                          summary={
+                            failedShortcuts.length
+                              ? `${failedShortcuts.length} 项未注册`
+                              : `已注册 ${shortcuts.value?.shortcuts.length ?? 0} 项`
+                          }
+                        />
+                      )}
+                    </div>
                     <p>点击快捷键后直接按下新的组合键。按 Esc 取消录入。</p>
                   </div>
+                  {showDiagnostics && <CheckButton state={shortcuts} />}
                 </div>
+                {showDiagnostics && shortcuts.error && (
+                  <FailureNotice message={shortcuts.error} />
+                )}
+                {showDiagnostics && failedShortcuts.length > 0 && (
+                  <div className="shortcut-issues">
+                    <div>
+                      <strong>
+                        {failedShortcuts.length} 个已保存的快捷键未注册
+                      </strong>
+                      <small>
+                        {dirty
+                          ? "请先保存修改，再检查注册状态。"
+                          : "请检查组合键是否被其他应用占用，或录入新的组合键。"}
+                      </small>
+                      {failedShortcuts.map(
+                        (item) =>
+                          item.error && (
+                            <small key={item.accelerator}>{item.error}</small>
+                          ),
+                      )}
+                    </div>
+                    <button
+                      className="icon-text-button"
+                      disabled={dirty || shortcuts.busy || !!recording}
+                      data-setting="retry-shortcuts"
+                      onClick={() => void shortcuts.check("retry")}
+                    >
+                      重试未注册项
+                    </button>
+                  </div>
+                )}
                 <div className="shortcut-list">
                   {shortcutRows.map((row) => {
                     const value = settings.shortcuts[row.key];
-                    if (row.key.startsWith("windowCapture") && !value)
+                    if (!visibleShortcut(row.key, settings.shortcuts))
                       return null;
                     const isRecording = recording === row.key;
                     return (
-                      <div className="shortcut-row" key={row.key}>
+                      <div
+                        className="shortcut-row"
+                        data-setting={`key-${row.key}`}
+                        key={row.key}
+                      >
                         <div className="shortcut-copy">
-                          <strong>{row.label}</strong>
+                          <div className="setting-name">
+                            <strong>{row.label}</strong>
+                            {showDiagnostics && persisted && (
+                              <ShortcutStatus
+                                state={shortcuts}
+                                value={value}
+                                saved={persisted.shortcuts[row.key]}
+                              />
+                            )}
+                          </div>
                           <small>{row.detail}</small>
                         </div>
                         <div className="shortcut-control">

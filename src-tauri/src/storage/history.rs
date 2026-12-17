@@ -2,7 +2,7 @@ use super::*;
 use rusqlite::params_from_iter;
 use std::collections::HashMap;
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Clone)]
 struct Filter {
     sql: String,
     args: Vec<String>,
@@ -13,6 +13,16 @@ pub(super) struct CachedCount {
     version: i64,
     writes: u64,
     total: usize,
+}
+
+pub(super) struct PageCursor {
+    filter: Filter,
+    version: i64,
+    writes: u64,
+    offset: usize,
+    limit: usize,
+    first: String,
+    last: String,
 }
 
 impl Filter {
@@ -121,16 +131,37 @@ impl Database {
         Ok(names)
     }
 
+    #[cfg(test)]
     pub fn list_activities(&self, mut query: ActivityQuery) -> Result<Vec<ActivityRecord>, String> {
         query.retained_ids.clear();
-        self.history_page(query, false).map(|p| p.items)
+        self.history_page(query, false, |_| {}).map(|p| p.items)
     }
 
+    #[cfg(test)]
     pub fn activity_page(&self, query: ActivityQuery) -> Result<ActivityPage, String> {
-        self.history_page(query, true)
+        self.history_page(query, true, |_| {})
     }
 
-    fn history_page(&self, query: ActivityQuery, count: bool) -> Result<ActivityPage, String> {
+    // 在任务进入阻塞线程池前分配序号，旧任务即使较晚开始执行也不能取消新任务。
+    pub fn reserve_history_query(&self, count: bool) -> u64 {
+        self.generations[usize::from(count)].fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
+    #[cfg(test)]
+    pub fn history_page(
+        &self,
+        query: ActivityQuery,
+        count: bool,
+        partial: impl FnOnce(&ActivityPage),
+    ) -> Result<ActivityPage, String> {
+        self.read_history_page(self.reserve_history_query(count), query, count, partial)
+    }
+    pub fn read_history_page(
+        &self,
+        ticket: u64,
+        query: ActivityQuery,
+        count: bool,
+        partial: impl FnOnce(&ActivityPage),
+    ) -> Result<ActivityPage, String> {
         let mut words: Vec<_> = query
             .query
             .as_deref()
@@ -139,60 +170,101 @@ impl Database {
             .collect();
         words.sort_by_key(|word| std::cmp::Reverse(word.len()));
         let filter = Filter::new(&query, &words)?;
-        let mut connection = self.read_connection.lock().unwrap();
+        use std::sync::atomic::Ordering;
+        let stream = usize::from(count);
+        let generations = self.generations.clone();
+
+        let mut connection = self.history_reader.lock().unwrap();
+        if generations[stream].load(Ordering::Relaxed) != ticket {
+            return Err("查询已取消".into());
+        }
         let tx = connection.transaction().map_err(|e| e.to_string())?;
-        // 在同一读快照内定位当前页，跨页复用计数。data_version 检测其他连接提交的写入。
+        // handler 仅在本次事务中有效，避免旧查询干扰下一次读取。
+        struct Reset<'a>(&'a Connection);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.progress_handler(0, None::<fn() -> bool>);
+            }
+        }
+        tx.progress_handler(
+            3000,
+            Some(move || generations[stream].load(Ordering::Relaxed) != ticket),
+        );
+        let _reset = Reset(&tx);
+        let version = tx
+            .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())?;
+        let writes = tx.total_changes();
         let limit = query.limit.unwrap_or(100).clamp(1, 500);
         let offset = query.offset.unwrap_or_default().min(i64::MAX as usize);
-        let order: Vec<String> = {
-            let sql = format!(
-                "SELECT a.id FROM activities a {}
-                 ORDER BY a.pinned DESC, a.created_at DESC, a.rowid DESC LIMIT ? OFFSET ?",
-                filter.sql
-            );
+        let order = {
+            let mut sql = format!("SELECT a.id FROM activities a {}", filter.sql);
+            let mut args: Vec<rusqlite::types::Value> =
+                filter.args.iter().cloned().map(Into::into).collect();
+            let mut skip = offset;
+            let mut backwards = false;
+            if count {
+                let cursor = self.page_cursor.lock().unwrap();
+                if let Some(c) = cursor.as_ref().filter(|c| {
+                    c.version == version
+                        && c.writes == writes
+                        && c.limit == limit
+                        && c.filter == filter
+                        && c.offset.abs_diff(offset) == limit
+                }) {
+                    backwards = offset < c.offset;
+                    skip = 0;
+                    let join = if filter.sql.is_empty() {
+                        "WHERE"
+                    } else {
+                        "AND"
+                    };
+                    let cmp = if backwards { ">" } else { "<" };
+                    let anchor = if backwards { &c.first } else { &c.last };
+                    // 绑定游标的三个值，避免 SQLite 只使用 pinned 这一列定位。
+                    let key = tx
+                        .query_row(
+                            "SELECT pinned,created_at,rowid FROM activities WHERE id=?",
+                            [anchor],
+                            |r| Ok([r.get::<_, rusqlite::types::Value>(0)?, r.get(1)?, r.get(2)?]),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    sql.push_str(&format!(
+                        " {join} (a.pinned,a.created_at,a.rowid) {cmp} (?,?,?)"
+                    ));
+                    args.extend(key);
+                }
+            }
+            let dir = if backwards { "ASC" } else { "DESC" };
+            sql.push_str(&format!(
+                " ORDER BY a.pinned {dir},a.created_at {dir},a.rowid {dir} LIMIT ? OFFSET ?"
+            ));
             let mut stmt = tx.prepare_cached(&sql).map_err(|e| e.to_string())?;
-            let args = filter
-                .args
+            let params = args
                 .iter()
                 .map(|v| v as &dyn rusqlite::ToSql)
-                .chain([&limit as &dyn rusqlite::ToSql, &offset]);
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| r.get(0))
-                .map_err(|e| e.to_string())?;
-            rows.collect::<rusqlite::Result<_>>()
+                .chain([&limit as &dyn rusqlite::ToSql, &skip]);
+            let mut rows = stmt
+                .query_map(params_from_iter(params), |r| r.get::<_, String>(0))
                 .map_err(|e| e.to_string())?
-        };
-        let total = if !count || (order.len() < limit && (offset == 0 || !order.is_empty())) {
-            offset + order.len()
-        } else {
-            let version = tx
-                .query_row("PRAGMA data_version", [], |r| r.get(0))
+                .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(|e| e.to_string())?;
-            let writes = tx.total_changes();
-            let mut cache = self.count_cache.lock().unwrap();
-            if let Some(saved) = cache
-                .as_ref()
-                .filter(|c| c.version == version && c.writes == writes && c.filter == filter)
-            {
-                saved.total
-            } else {
-                let total = tx
-                    .query_row(
-                        &format!("SELECT COUNT(*) FROM activities a {}", filter.sql),
-                        params_from_iter(&filter.args),
-                        |r| r.get(0),
-                    )
-                    .map_err(|e| e.to_string())?;
-                *cache = Some(CachedCount {
-                    filter,
-                    version,
-                    writes,
-                    total,
-                });
-                total
+            if backwards {
+                rows.reverse();
             }
+            rows
         };
-
+        if count && !order.is_empty() {
+            *self.page_cursor.lock().unwrap() = Some(PageCursor {
+                filter: filter.clone(),
+                version,
+                writes,
+                offset,
+                limit,
+                first: order[0].clone(),
+                last: order.last().unwrap().clone(),
+            });
+        }
         // 增量刷新只读取新增或发生变化的摘要，保留服务端的完整顺序。
         let retained: HashSet<_> = query.retained_ids.iter().collect();
         let ids: Vec<_> = order.iter().filter(|id| !retained.contains(id)).collect();
@@ -213,7 +285,10 @@ impl Database {
                     params![
                         words.first().copied().unwrap_or(""),
                         terms,
-                        serde_json::json!(ids).to_string()
+                        serde_json::json!(ids).to_string(),
+                        words
+                            .iter()
+                            .any(|word| word.bytes().any(|b| b.is_ascii_alphabetic()))
                     ],
                     |row| {
                         let mut record = activity_from_row(row)?;
@@ -234,10 +309,43 @@ impl Database {
             }
         }
         let items = order.iter().filter_map(|id| changed.remove(id)).collect();
-        Ok(ActivityPage {
-            items,
-            total,
+        let mut page = ActivityPage {
+            total: offset + order.len(),
             order,
-        })
+            items,
+        };
+        let total =
+            if !count || (page.order.len() < limit && (offset == 0 || !page.order.is_empty())) {
+                offset + page.order.len()
+            } else {
+                let mut cache = self.count_cache.lock().unwrap();
+                if let Some(saved) = cache
+                    .as_ref()
+                    .filter(|c| c.version == version && c.writes == writes && c.filter == filter)
+                {
+                    saved.total
+                } else {
+                    if !page.items.is_empty() && !filter.sql.is_empty() {
+                        partial(&page);
+                    }
+                    let total = tx
+                        .query_row(
+                            &format!("SELECT COUNT(*) FROM activities a {}", filter.sql),
+                            params_from_iter(&filter.args),
+                            |r| r.get(0),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    *cache = Some(CachedCount {
+                        filter,
+                        version,
+                        writes,
+                        total,
+                    });
+                    total
+                }
+            };
+
+        page.total = total;
+        Ok(page)
     }
 }

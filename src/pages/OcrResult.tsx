@@ -1,11 +1,25 @@
+import { missingTranslationSetting, setupHints } from "../lib/translationSetup";
+import { LanguageOptions } from "../components/LanguageOptions";
+import {
+  languageCode,
+  languageLabel,
+  preferredTarget,
+  defaultLanguages,
+  type LanguageChoice,
+  type LanguagePreferences,
+} from "../lib/languages";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  ArrowLeftRight,
   ChevronDown,
   Check,
   Copy,
   Languages,
+  Settings2,
+  CircleAlert,
+  CircleCheck,
   Pin,
   RotateCcw,
   Square,
@@ -17,6 +31,8 @@ import {
   copyOcrText,
   copyTranslationText,
   getOcrResultSession,
+  getTranslationModelConfig,
+  showWindow,
   ocrRecognizeCapture,
   translateOcrDocument,
   updateOcrText,
@@ -31,11 +47,12 @@ import type {
   TranslationStyle,
 } from "../types";
 
-const modeLabels: Array<{ id: Exclude<OcrMode, "translate">; label: string }> = [
-  { id: "paragraph", label: "智能分段" },
-  { id: "raw", label: "原始行" },
-  { id: "code", label: "代码" },
-];
+const modeLabels: Array<{ id: Exclude<OcrMode, "translate">; label: string }> =
+  [
+    { id: "paragraph", label: "智能分段" },
+    { id: "raw", label: "原始行" },
+    { id: "code", label: "代码" },
+  ];
 
 function nextRequestId() {
   return `translation-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -50,23 +67,149 @@ export function OcrResult() {
   const [ocrBusy, setOcrBusy] = useState(false);
   const [translationBusy, setTranslationBusy] = useState(false);
   const [translationError, setTranslationError] = useState("");
-  const [translation, setTranslation] =
-    useState<OcrTranslationPayload | null>(null);
+  const [translation, setTranslation] = useState<OcrTranslationPayload | null>(
+    null,
+  );
   const [streamingText, setStreamingText] = useState("");
-  const [translationDirection, setTranslationDirection] =
-    useState<TranslationDirection>("auto");
+  const [source, setSource] = useState<LanguageChoice>("auto");
+  const [target, setTarget] = useState<LanguageChoice>("auto");
+  const [recognition, setRecognition] = useState<LanguageChoice>("auto");
+  const [preferences, setPreferences] =
+    useState<LanguagePreferences>(defaultLanguages);
+  const translationDirection: TranslationDirection =
+    source === "auto" && target === "auto" ? "auto" : { source, target };
+  const [missing, setMissing] =
+    useState<ReturnType<typeof missingTranslationSetting>>(null);
+  const [configured, setConfigured] = useState(false);
+  const settingsTrip = useRef(false);
+  const configVersion = useRef(0);
+  const onSettingsChanged = useRef(() => {});
   const [translationStyle, setTranslationStyle] =
     useState<TranslationStyle>("general");
   const [translationEventsReady, setTranslationEventsReady] = useState(false);
-  const [pinned, setPinned] = useState(false);
+  const [pinned, setPinned] = useState(true);
   const dirty = useRef(false);
+  const revision = useRef(0);
+  const active = useRef("");
+  const writes = useRef(Promise.resolve());
+  const [failed, setFailed] = useState(false);
+  const [waiting, setWaiting] = useState<OcrResultPayload | null>(null);
+  const invalidate = () => {
+    if (translationInFlight.current && translationRequestId.current)
+      void cancelTranslation(translationRequestId.current).catch(() => {});
+    translationRequestId.current = "";
+    translationInFlight.current = false;
+    setTranslationBusy(false);
+    setStreamingText("");
+    setTranslation(null);
+    setTranslationError("");
+  };
+  const edit = (value: string) => {
+    invalidate();
+    revision.current++;
+    dirty.current = true;
+    setFailed(false);
+    setText(value);
+    setStatus("正在编辑…");
+  };
   const retryInFlight = useRef(false);
   const translationInFlight = useRef(false);
   const translationRequestId = useRef("");
   const translationCancelled = useRef(false);
   const autoTranslateStarted = useRef("");
 
-  const applyPayload = (next: OcrResultPayload) => {
+  // 翻译前重新读取已保存的配置。新截图、保存通知和重试都可以使旧读取失效。
+  const readConfig = async () => {
+    const version = ++configVersion.current;
+    const config = await getTranslationModelConfig().catch((error) => {
+      if (version === configVersion.current && active.current) throw error;
+    });
+    if (!config) return;
+    if (version !== configVersion.current || !active.current) return;
+    const { targetLanguage, chineseTarget, foreignTarget } = config;
+    setPreferences({ targetLanguage, chineseTarget, foreignTarget });
+    const required = missingTranslationSetting(config);
+    setMissing(required);
+    return required;
+  };
+
+  const restoreWindow = async (focus: boolean) => {
+    if (!settingsTrip.current) return;
+    settingsTrip.current = false;
+    const win = getCurrentWindow();
+    try {
+      if (pinned) await win.setAlwaysOnTop(true);
+      if (focus && active.current) await win.setFocus();
+    } catch {
+      setStatus("请返回截图翻译窗口，检查置顶状态");
+    }
+  };
+  const openSettings = async () => {
+    if (settingsTrip.current) return;
+    settingsTrip.current = true;
+    try {
+      if (pinned) await getCurrentWindow().setAlwaysOnTop(false);
+      await showWindow("translation");
+    } catch (error) {
+      await restoreWindow(false);
+      setStatus("无法打开翻译设置 · " + String(error));
+    }
+  };
+
+  onSettingsChanged.current = () => {
+    if (!active.current || resultMode !== "translation") return;
+    const shouldRetry = !!missing || !!translationError || settingsTrip.current;
+    void readConfig()
+      .then((required) => {
+        if (required === undefined) return;
+        if (!translationInFlight.current && !translation && !ocrBusy) {
+          setTranslationError("");
+          setConfigured(!required && shouldRetry);
+          setStatus(
+            required
+              ? "翻译服务待配置"
+              : shouldRetry
+                ? "配置已保存，可重试翻译"
+                : "翻译设置已更新",
+          );
+        }
+        if (!required) void restoreWindow(true);
+      })
+      .catch(() => setStatus("读取设置失败，请重试翻译"));
+  };
+  useEffect(() => {
+    const onFocus = () => {
+      if (!settingsTrip.current) return;
+      if (missing) onSettingsChanged.current();
+      void restoreWindow(false);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [missing, pinned]);
+  useEffect(() => {
+    if (
+      payload &&
+      resultMode === "translation" &&
+      (!payload.autoTranslate || payload.translation)
+    ) {
+      void readConfig().catch(() => setStatus("读取翻译设置失败，请重试翻译"));
+    }
+  }, [payload]);
+
+  const applyPayload = (next: OcrResultPayload, retry = false) => {
+    invalidate();
+    revision.current++;
+    active.current = next.documentId;
+    configVersion.current++;
+    setMissing(null);
+    setConfigured(false);
+    if (!retry) {
+      settingsTrip.current = false;
+      setPinned(true);
+    }
+    autoTranslateStarted.current = "";
+    setWaiting(null);
+    setFailed(false);
     setPayload(next);
     setResultMode(next.resultMode);
     setText(next.text);
@@ -74,23 +217,36 @@ export function OcrResult() {
     setTranslation(next.translation);
     setStreamingText("");
     setTranslationError("");
-    setTranslationDirection("auto");
-    setTranslationStyle("general");
+    if (!retry) {
+      setSource("auto");
+      setTarget("auto");
+      setRecognition("auto");
+      setTranslationStyle("general");
+    }
     dirty.current = false;
     setOcrBusy(false);
     setStatus(
       next.copiedToClipboard
         ? "识别完成，原文已复制到剪贴板"
         : next.autoTranslate
-          ? "识别完成，正在翻译…"
+          ? "正在检查翻译设置…"
           : "识别完成",
     );
   };
 
+  const incoming = useRef<(value: OcrResultPayload) => void>(() => {});
+  incoming.current = (next) => {
+    if (!dirty.current) {
+      applyPayload(next);
+      return;
+    }
+    invalidate();
+    setWaiting(next);
+  };
   useEffect(() => {
     let disposed = false;
     void getOcrResultSession().then((next) => {
-      if (next && !disposed) {
+      if (next && !disposed && !active.current) {
         applyPayload(next);
       }
     });
@@ -100,7 +256,7 @@ export function OcrResult() {
         "ocr-result-prepare",
         (event) => {
           if (!disposed) {
-            applyPayload(event.payload);
+            incoming.current(event.payload);
           }
         },
       );
@@ -109,19 +265,24 @@ export function OcrResult() {
         (event) => {
           if (
             !disposed &&
+            event.payload.documentId === active.current &&
+            translationInFlight.current &&
+            !translationCancelled.current &&
             event.payload.requestId === translationRequestId.current
           ) {
-            setStreamingText(
-              (current) => current + event.payload.delta,
-            );
+            setStreamingText((current) => current + event.payload.delta);
           }
         },
       );
+      const configChanged = await listen("translation-config-changed", () => {
+        if (!disposed) onSettingsChanged.current();
+      });
       if (disposed) {
+        configChanged();
         prepare();
         delta();
       } else {
-        cleanup = [prepare, delta];
+        cleanup = [prepare, delta, configChanged];
         setTranslationEventsReady(true);
       }
     });
@@ -131,21 +292,48 @@ export function OcrResult() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!payload || !dirty.current) {
-      return;
+  // 所有保存操作串行执行，旧请求只能确认自己的修订。
+  const saveNow = async () => {
+    if (!payload || !dirty.current) return;
+    const rev = revision.current;
+    const task = writes.current.then(async () => {
+      if (rev !== revision.current || !dirty.current) return;
+      await updateOcrText(payload.documentId, text);
+      if (rev === revision.current) {
+        dirty.current = false;
+        setFailed(false);
+        setStatus("修改已保存");
+      }
+    });
+    writes.current = task.catch(() => {});
+    try {
+      await task;
+    } catch (e) {
+      if (rev === revision.current) {
+        setFailed(true);
+        setStatus("保存失败：" + String(e));
+      }
+      throw e;
     }
-    const timeout = window.setTimeout(() => {
-      void updateOcrText(payload.documentId, text)
-        .then(() => {
-          dirty.current = false;
-          setStatus("修改已保存");
-        })
-        .catch((error) => setStatus(`保存失败：${String(error)}`));
-    }, 450);
-    return () => window.clearTimeout(timeout);
-  }, [payload, text]);
-
+    if (rev !== revision.current) throw Error("原文已变化，请重试");
+  };
+  useEffect(() => {
+    if (!payload || !dirty.current) return;
+    const timer = setTimeout(
+      () => void saveNow().catch(() => {}),
+      waiting ? 0 : 450,
+    );
+    return () => clearTimeout(timer);
+  }, [text, payload, waiting]);
+  useEffect(() => {
+    if (waiting && !dirty.current) {
+      applyPayload(
+        waiting.documentId === active.current
+          ? { ...waiting, text, translation: null, copiedToClipboard: false }
+          : waiting,
+      );
+    }
+  }, [waiting, failed, status]);
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -162,14 +350,6 @@ export function OcrResult() {
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
   });
-
-  const saveNow = async () => {
-    if (!payload || !dirty.current) {
-      return;
-    }
-    await updateOcrText(payload.documentId, text);
-    dirty.current = false;
-  };
 
   const switchResultMode = async (mode: ResultMode) => {
     setResultMode(mode);
@@ -193,9 +373,7 @@ export function OcrResult() {
     if (!payload || translationInFlight.current) {
       return;
     }
-    if (resultMode === "ocr") {
-      await switchResultMode("translation");
-    }
+
     translationInFlight.current = true;
     translationCancelled.current = false;
     const requestId = nextRequestId();
@@ -204,9 +382,28 @@ export function OcrResult() {
     setTranslationError("");
     setStreamingText("");
     setTranslation(null);
-    setStatus("正在翻译…");
+    setConfigured(false);
+    setStatus("正在检查翻译设置…");
     try {
       await saveNow();
+      if (resultMode === "ocr" && translationRequestId.current === requestId)
+        await switchResultMode("translation");
+      if (
+        translationRequestId.current !== requestId ||
+        translationCancelled.current
+      )
+        return;
+      const required = await readConfig();
+      if (
+        translationRequestId.current !== requestId ||
+        translationCancelled.current
+      )
+        return;
+      if (required !== null) {
+        setStatus(required ? "翻译服务待配置" : "配置已变更，请重试翻译");
+        return;
+      }
+      setStatus("正在翻译…");
       const next = await translateOcrDocument(
         payload.documentId,
         direction,
@@ -227,8 +424,9 @@ export function OcrResult() {
         !translationCancelled.current
       ) {
         const message = String(error);
+        setStreamingText("");
         setTranslationError(message);
-        setStatus(`翻译失败：${message}`);
+        setStatus("翻译未完成");
       }
     } finally {
       if (translationRequestId.current === requestId) {
@@ -246,13 +444,17 @@ export function OcrResult() {
     const requestId = translationRequestId.current;
     try {
       await cancelTranslation(requestId);
-      setTranslationError("翻译已取消");
+      if (translationRequestId.current !== requestId) return;
+      setStreamingText("");
       setStatus("翻译已取消");
     } catch (error) {
-      setStatus(`停止翻译失败：${String(error)}`);
+      if (translationRequestId.current === requestId)
+        setStatus(`停止翻译失败：${String(error)}`);
     } finally {
-      setTranslationBusy(false);
-      translationInFlight.current = false;
+      if (translationRequestId.current === requestId) {
+        setTranslationBusy(false);
+        translationInFlight.current = false;
+      }
     }
   };
 
@@ -268,7 +470,7 @@ export function OcrResult() {
       return;
     }
     autoTranslateStarted.current = payload.documentId;
-    void handleTranslate("auto", "general");
+    void handleTranslate();
   }, [
     payload?.autoTranslate,
     payload?.documentId,
@@ -281,7 +483,7 @@ export function OcrResult() {
       return;
     }
     try {
-      await copyTranslationText(payload.documentId);
+      await copyTranslationText(payload.documentId, translation.translatedText);
       setStatus("译文已复制到剪贴板");
     } catch (error) {
       setStatus(`复制译文失败：${String(error)}`);
@@ -306,6 +508,7 @@ export function OcrResult() {
       return;
     }
     retryInFlight.current = true;
+    invalidate();
     setOcrBusy(true);
     setStatus("正在重新识别文字…");
     const keepTranslationMode = resultMode === "translation";
@@ -314,14 +517,24 @@ export function OcrResult() {
       const next = await ocrRecognizeCapture({
         captureId: payload.captureId,
         force: true,
-        options: { mode },
-      });
-      applyPayload({
-        ...next,
-        resultMode: keepTranslationMode ? "translation" : "ocr",
         autoTranslate: keepTranslationMode,
+        options: {
+          mode,
+          retryDocumentId: payload.documentId,
+          languages: recognition === "auto" ? undefined : [recognition],
+        },
       });
+      if (active.current !== payload.documentId) return;
+      applyPayload(
+        {
+          ...next,
+          resultMode: keepTranslationMode ? "translation" : "ocr",
+          autoTranslate: keepTranslationMode,
+        },
+        true,
+      );
     } catch (error) {
+      if (active.current !== payload.documentId) return;
       setOcrBusy(false);
       setStatus(`文字识别失败：${String(error)}`);
     } finally {
@@ -333,11 +546,32 @@ export function OcrResult() {
     try {
       await saveNow();
     } catch {
-      // Closing should not be blocked by a save failure.
+      return;
     }
+    if (waiting || active.current !== payload?.documentId) return;
+    invalidate();
     await getCurrentWindow().hide();
+    if (active.current === payload?.documentId && !dirty.current) {
+      active.current = "";
+      settingsTrip.current = false;
+      configVersion.current++;
+      setText("");
+      setPayload(null);
+      setStreamingText("");
+    }
   };
 
+  const closeRef = useRef(closeWindow);
+  closeRef.current = closeWindow;
+  useEffect(() => {
+    const stop = getCurrentWindow().onCloseRequested?.((event) => {
+      event.preventDefault();
+      void closeRef.current();
+    });
+    return () => {
+      void stop?.then((fn) => fn());
+    };
+  }, []);
   const togglePinned = async () => {
     const next = !pinned;
     try {
@@ -352,6 +586,18 @@ export function OcrResult() {
     return <main className="ocr-window ocr-window-loading">{status}</main>;
   }
 
+  const detected = languageCode(payload.language);
+  const actualSource = source === "auto" ? detected : source;
+  const defaultTarget =
+    (target === "auto" && languageCode(translation?.targetLanguage)) ||
+    preferredTarget(actualSource, preferences);
+  const actualTarget = target === "auto" ? defaultTarget : target;
+  function changePair(nextSource: LanguageChoice, nextTarget: LanguageChoice) {
+    invalidate();
+    setSource(nextSource);
+    setTarget(nextTarget);
+    setStatus("翻译方向已更新，点击翻译以应用");
+  }
   const confidence =
     payload.confidence === null
       ? "未知"
@@ -359,7 +605,7 @@ export function OcrResult() {
   const imageSource = convertFileSrc(payload.path);
   const translationText =
     translation?.translatedText ??
-    (streamingText || translationError || (translationBusy ? "" : "尚未翻译"));
+    (streamingText || (translationBusy ? "" : "尚未翻译"));
   const translationCharacters =
     translation?.translatedText.length ?? streamingText.length;
   const sourceEditor = (
@@ -369,32 +615,44 @@ export function OcrResult() {
         spellCheck={false}
         aria-label="OCR 识别文本"
         placeholder="没有识别到文字"
-        onChange={(event) => {
-          dirty.current = true;
-          setText(event.target.value);
-          setStatus("正在编辑…");
-        }}
+        readOnly={ocrBusy}
+        onChange={(event) => edit(event.target.value)}
       />
       <div className="ocr-count">
+        {text !== payload.originalText && (
+          <button
+            className="text-button"
+            onClick={() => edit(payload.originalText)}
+          >
+            恢复识别原文
+          </button>
+        )}
         {text.length} 字符 · {text.split(/\s+/).filter(Boolean).length} 词
       </div>
     </>
   );
-  const translationControls = translationBusy ? (
-    <div className="ocr-panel-tools">
-      <span className="ocr-translation-state">
-        <span className="editor-spinner" />
-        流式翻译中
-      </span>
-    </div>
-  ) : (
+  const translationControls = (
     <div className="ocr-panel-tools">
       <label className="ocr-select">
         <select
+          aria-label="目标语言"
+          disabled={ocrBusy}
+          value={target}
+          onChange={(e) => changePair(source, e.target.value as LanguageChoice)}
+        >
+          <option value="auto">默认 · {languageLabel(defaultTarget)}</option>
+          <LanguageOptions />
+        </select>
+        <ChevronDown size={13} aria-hidden />
+      </label>
+      <label className="ocr-select">
+        <select
           aria-label="翻译场景"
+          disabled={ocrBusy}
           value={translationStyle}
           onChange={(event) => {
             const style = event.target.value as TranslationStyle;
+            invalidate();
             setTranslationStyle(style);
             setStatus(
               style === "technical"
@@ -417,31 +675,59 @@ export function OcrResult() {
         </select>
         <ChevronDown size={13} aria-hidden="true" />
       </label>
-      <label className="ocr-select">
-        <select
-          aria-label="翻译方向"
-          value={translationDirection}
-          onChange={(event) => {
-            const direction = event.target.value as TranslationDirection;
-            setTranslationDirection(direction);
-            setStatus(
-              direction === "zh-en"
-                ? "已选择中文 → English"
-                : direction === "en-zh"
-                  ? "已选择 English → 中文"
-                  : "已选择自动中英互译",
-            );
-          }}
-        >
-          <option value="auto">自动</option>
-          <option value="zh-en">中文 → English</option>
-          <option value="en-zh">English → 中文</option>
-        </select>
-        <ChevronDown size={13} aria-hidden="true" />
-      </label>
     </div>
   );
-  const translationEditor = (
+  const needsSetup = !!missing && !translation && !translationBusy;
+  const showRetry = !!translationError || configured;
+  const showGuide =
+    !translationBusy && !translation && (needsSetup || showRetry);
+  const translationEditor = showGuide ? (
+    <div
+      className="ocr-translation-guide"
+      role={translationError ? "alert" : "status"}
+    >
+      <div>
+        <span className="ocr-guide-icon">
+          {missing ? (
+            <Settings2 size={21} />
+          ) : configured ? (
+            <CircleCheck size={21} />
+          ) : (
+            <CircleAlert size={21} />
+          )}
+        </span>
+        <strong>
+          {missing
+            ? "尚未配置翻译服务"
+            : configured
+              ? "翻译设置已更新"
+              : "翻译失败"}
+        </strong>
+        <p>
+          {missing ? (
+            <>
+              {setupHints[missing]}
+              <br />
+              保存后可继续翻译当前原文。
+            </>
+          ) : configured ? (
+            "已保留当前原文和翻译方向。点击「重试翻译」继续。"
+          ) : (
+            translationError
+          )}
+        </p>
+        {(!!missing || !configured) && (
+          <button
+            className={missing ? "ocr-primary-button" : "ocr-secondary-button"}
+            disabled={ocrBusy}
+            onClick={() => void openSettings()}
+          >
+            {missing ? "前往配置" : "打开翻译设置"}
+          </button>
+        )}
+      </div>
+    </div>
+  ) : (
     <>
       <textarea
         className="ocr-translation-text"
@@ -461,6 +747,34 @@ export function OcrResult() {
           <strong>{resultMode === "ocr" ? "OCR 结果" : "截图翻译"}</strong>
           <span>{status}</span>
         </div>
+        {failed && (
+          <div className="ocr-recovery" role="alert">
+            <button onClick={() => void saveNow().catch(() => {})}>
+              重试保存
+            </button>
+            <button
+              onClick={() =>
+                void import("../lib/tauri")
+                  .then((m) => m.copyClipboardSelection(text))
+                  .then(() => setStatus("已复制未保存的内容"))
+                  .catch((e) => setStatus(String(e)))
+              }
+            >
+              复制草稿
+            </button>
+            <button
+              onClick={() => {
+                revision.current++;
+                dirty.current = false;
+                setFailed(false);
+                if (waiting) applyPayload(waiting);
+                else void getCurrentWindow().hide();
+              }}
+            >
+              放弃修改
+            </button>
+          </div>
+        )}
         <div className="ocr-window-actions">
           <button
             className={pinned ? "active" : ""}
@@ -489,10 +803,28 @@ export function OcrResult() {
       >
         <aside className="ocr-preview">
           <img src={imageSource} alt="OCR 原始截图" />
+          <label className="ocr-recognition">
+            <span>识别语言</span>
+            <span className="ocr-select">
+              <select
+                aria-label="识别语言"
+                disabled={ocrBusy}
+                value={recognition}
+                onChange={(e) => {
+                  setRecognition(e.currentTarget.value as LanguageChoice);
+                  setStatus("点击重新识别文字以应用识别语言");
+                }}
+              >
+                <option value="auto">自动检测</option>
+                <LanguageOptions />
+              </select>
+              <ChevronDown size={13} aria-hidden />
+            </span>
+          </label>
           <dl>
             <div>
-              <dt>语言</dt>
-              <dd>{payload.language ?? "自动"}</dd>
+              <dt>识别结果</dt>
+              <dd>{languageLabel(payload.language)}</dd>
             </div>
             <div>
               <dt>引擎</dt>
@@ -508,7 +840,7 @@ export function OcrResult() {
             </div>
             <div>
               <dt>排版</dt>
-              <dd>{payload.mode === "code" ? "代码" : "段落"}</dd>
+              <dd>{modeLabels.find((m) => m.id === payload.mode)?.label}</dd>
             </div>
             {translation && (
               <>
@@ -518,7 +850,7 @@ export function OcrResult() {
                 </div>
                 <div>
                   <dt>目标语言</dt>
-                  <dd>{translation.targetLanguage}</dd>
+                  <dd>{languageLabel(translation.targetLanguage)}</dd>
                 </div>
                 <div>
                   <dt>翻译耗时</dt>
@@ -530,9 +862,7 @@ export function OcrResult() {
         </aside>
 
         <section
-          className={
-            resultMode === "ocr" ? "ocr-single-pane" : "ocr-bilingual"
-          }
+          className={resultMode === "ocr" ? "ocr-single-pane" : "ocr-bilingual"}
         >
           {resultMode === "ocr" ? (
             <article className="ocr-text-panel">
@@ -546,10 +876,54 @@ export function OcrResult() {
             <>
               <div className="ocr-panel-heading ocr-source-heading">
                 <strong>原文</strong>
-                <span>可编辑后重新翻译</span>
+                <div className="ocr-panel-tools">
+                  <label className="ocr-select">
+                    <select
+                      aria-label="原文语言"
+                      value={source}
+                      disabled={ocrBusy}
+                      onChange={(e) =>
+                        changePair(e.target.value as LanguageChoice, target)
+                      }
+                    >
+                      <option value="auto">
+                        自动 · {languageLabel(payload.language)}
+                      </option>
+                      <LanguageOptions />
+                    </select>
+                    <ChevronDown size={13} aria-hidden />
+                  </label>
+                  <button
+                    type="button"
+                    className="ocr-swap"
+                    aria-label="交换语言"
+                    title={
+                      actualSource ? "交换语言，保留原文" : "请先选择原文语言"
+                    }
+                    disabled={
+                      ocrBusy || !actualSource || actualSource === actualTarget
+                    }
+                    onClick={() =>
+                      actualSource && changePair(actualTarget, actualSource)
+                    }
+                  >
+                    <ArrowLeftRight size={15} />
+                  </button>
+                </div>
               </div>
               <div className="ocr-panel-heading ocr-translation-heading">
-                <strong>译文</strong>
+                {translationBusy ? (
+                  <span
+                    className="ocr-translation-state"
+                    role="status"
+                    aria-label="流式翻译中"
+                  >
+                    <span className="editor-spinner" />
+                    <span>流式翻译中</span>
+                  </span>
+                ) : (
+                  <strong>译文</strong>
+                )}
                 {translationControls}
               </div>
               <article className="ocr-text-panel ocr-source-body">
@@ -568,6 +942,7 @@ export function OcrResult() {
           {modeLabels.map((item) => (
             <button
               key={item.id}
+              disabled={ocrBusy}
               className={mode === item.id ? "active" : ""}
               type="button"
               onClick={() => {
@@ -592,6 +967,7 @@ export function OcrResult() {
           <button
             className="ocr-secondary-button"
             type="button"
+            disabled={ocrBusy}
             onClick={() => void handleCopySource()}
           >
             <Copy size={15} />
@@ -607,10 +983,15 @@ export function OcrResult() {
               <Languages size={16} />
               翻译当前文字
             </button>
-          ) : (
+          ) : needsSetup ? null : (
             <>
               <button
-                className={`ocr-secondary-button ${translationBusy ? "ocr-cancel-button" : ""}`}
+                disabled={ocrBusy}
+                className={
+                  showRetry
+                    ? "ocr-primary-button"
+                    : `ocr-secondary-button ${translationBusy ? "ocr-cancel-button" : ""}`
+                }
                 type="button"
                 onClick={() =>
                   translationBusy
@@ -625,20 +1006,24 @@ export function OcrResult() {
                 )}
                 {translationBusy
                   ? "停止翻译"
-                  : translation
-                    ? "重新翻译"
-                    : "翻译"}
+                  : showRetry
+                    ? "重试翻译"
+                    : translation
+                      ? "重新翻译"
+                      : "翻译"}
               </button>
-              <button
-                className="ocr-primary-button"
-                type="button"
-                disabled={translationBusy || translation === null}
-                onClick={() => void handleCopyTranslation()}
-              >
-                <Copy size={16} />
-                复制译文
-                <kbd>⌘↩</kbd>
-              </button>
+              {!showRetry && (
+                <button
+                  className="ocr-primary-button"
+                  type="button"
+                  disabled={translationBusy || translation === null}
+                  onClick={() => void handleCopyTranslation()}
+                >
+                  <Copy size={16} />
+                  复制译文
+                  <kbd>⌘↩</kbd>
+                </button>
+              )}
             </>
           )}
         </div>

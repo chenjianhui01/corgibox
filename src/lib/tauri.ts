@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { defaultLanguages } from "./languages";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { downloadDir, join } from "@tauri-apps/api/path";
 import { confirm, message, save } from "@tauri-apps/plugin-dialog";
 import type {
@@ -28,8 +29,16 @@ import type {
 } from "../types";
 
 export const defaultAppSettings: AppSettings = {
+  captureCopy: true,
+  ocrCopy: true,
+  capturePrewarm: true,
+  windowSnap: true,
+  monitorText: true,
+  monitorImages: true,
+
   clipboardIntervalMs: 1000,
   trayClick: "main",
+  trayHiddenItems: [],
   clipboardPaused: false,
   clipboardExcludedApps: [],
   historyAutoCleanupDays: 0,
@@ -51,7 +60,7 @@ export const defaultAppSettings: AppSettings = {
 export const defaultTranslationModelConfig: TranslationModelConfig = {
   baseUrl: "https://api.deepseek.com/anthropic",
   model: "deepseek-flash",
-  targetLanguage: "auto",
+  ...defaultLanguages,
   glossary: "",
   apiKeyConfigured: false,
 };
@@ -223,19 +232,25 @@ export async function getTranslationModelConfig(): Promise<TranslationModelConfi
 
 export async function updateTranslationModelConfig(
   config: Omit<TranslationModelConfig, "apiKeyConfigured">,
-  apiKey?: string,
+  apiKey?: string | null,
 ): Promise<TranslationModelConfig> {
   return invoke<TranslationModelConfig>("translation_update_config", {
     baseUrl: config.baseUrl,
     model: config.model,
     targetLanguage: config.targetLanguage,
+    chineseTarget: config.chineseTarget,
+    foreignTarget: config.foreignTarget,
     glossary: config.glossary,
     apiKey: apiKey?.trim() || null,
+    clearKey: apiKey === null,
   });
 }
 
-export async function copyTranslationText(documentId: string): Promise<void> {
-  await invoke("translation_copy_text", { documentId });
+export async function copyTranslationText(
+  documentId: string,
+  expectedText: string,
+): Promise<void> {
+  await invoke("translation_copy_text", { documentId, expectedText });
 }
 
 export async function getOcrResultSession(): Promise<OcrResultPayload | null> {
@@ -313,13 +328,18 @@ export async function listActivities(
   return invoke<ActivityRecord[]>("list_activities", { query });
 }
 
-export async function listActivityPage(
-  query: ActivityQuery = {},
-): Promise<ActivityPage> {
+export async function listActivityPage({
+  onPartial,
+  ...query
+}: ActivityQuery & {
+  onPartial?: (page: ActivityPage) => void;
+} = {}): Promise<ActivityPage> {
   if (!isTauri()) {
     return { items: [], total: 0 };
   }
-  return invoke<ActivityPage>("list_activity_page", { query });
+  const partial = new Channel<ActivityPage>();
+  partial.onmessage = (value) => onPartial?.(value);
+  return invoke<ActivityPage>("list_activity_page", { query, partial });
 }
 
 export async function toggleActivityFavorite(id: string): Promise<boolean> {
@@ -330,13 +350,13 @@ export async function toggleActivityPinned(id: string): Promise<boolean> {
   return invoke<boolean>("toggle_activity_pinned", { id });
 }
 
-export async function deleteActivity(id: string): Promise<void> {
-  await invoke("delete_activity", { id });
-}
-
-export async function deleteActivities(ids: string[]): Promise<number> {
-  return invoke<number>("delete_activities", { ids });
-}
+export type DeleteReport = { deleted: number; pending: number };
+export const deleteActivity = (id: string) =>
+  invoke<DeleteReport>("delete_activity", { id });
+export const deleteActivities = (ids: string[]) =>
+  invoke<DeleteReport>("delete_activities", { ids });
+export const retryPendingDeletions = () =>
+  invoke<number>("retry_pending_deletions");
 
 export async function copyActivity(id: string): Promise<void> {
   await invoke("copy_activity", { id });
@@ -459,7 +479,11 @@ export function overlayPointer(id: string) {
   return invoke<OverlayPointer | null>("overlay_pointer", { id });
 }
 
-export function sampleOverlayPixels(id: string, displayId: number, tile: UnifiedCaptureSelection) {
+export function sampleOverlayPixels(
+  id: string,
+  displayId: number,
+  tile: UnifiedCaptureSelection,
+) {
   return invoke<string>("sample_overlay_pixels", { id, displayId, ...tile });
 }
 
@@ -525,7 +549,11 @@ export async function prepareOverlayImage(
   displayId: number,
   selection: UnifiedCaptureSelection,
 ): Promise<OverlayImage> {
-  return invoke<OverlayImage>("prepare_overlay_image", { id, displayId, selection });
+  return invoke<OverlayImage>("prepare_overlay_image", {
+    id,
+    displayId,
+    selection,
+  });
 }
 
 export async function closeUnifiedCaptureOverlay(id: string): Promise<void> {
@@ -550,9 +578,13 @@ export function storeEditorSnapshot(
   });
 }
 
-export function saveCaptureAnnotations(id: string, annotations: AnnotationShape[]) {
+export function saveCaptureAnnotations(
+  id: string,
+  annotations: AnnotationShape[],
+) {
   return invoke<{ version: number; path: string | null }>(
-    "save_capture_annotations", { id, annotations },
+    "save_capture_annotations",
+    { id, annotations },
   );
 }
 
@@ -590,7 +622,9 @@ export function captureSaveFileName(date = new Date()): string {
     pad(date.getHours()),
     pad(date.getMinutes()),
     pad(date.getSeconds()),
-  ].join("").concat(".png");
+  ]
+    .join("")
+    .concat(".png");
 }
 
 export async function openCaptureEditor(id: string): Promise<void> {
@@ -613,10 +647,23 @@ export async function pinCaptureSnapshotFromFile(
   });
 }
 
-export interface LogCursor {file:string; end:number}
-export async function readLogs(filters:{module?:string;level?:string;query:string;cursor?:LogCursor}) {
-  return invoke<{entries:LogEntry[];modules:string[];next:LogCursor|null}>("read_logs",{limit:200,filters});
+export async function readLogs(
+  id: string,
+  limit: number,
+  filters: { module?: string; level?: string; query: string },
+  onFirstPage: (entries: LogEntry[]) => void,
+) {
+  const partial = new Channel<LogEntry[]>();
+  partial.onmessage = onFirstPage;
+  return invoke<{ entries: LogEntry[]; modules: string[]; total: number }>(
+    "read_logs",
+    { id, limit, filters, partial },
+  );
 }
+export const readLogPage = (id: string, page: number, limit: number) =>
+  invoke<LogEntry[]>("read_log_page", { id, page, limit });
+export const releaseLogQuery = (id: string) =>
+  invoke<void>("release_log_query", { id });
 
 export async function writeDiagnosticLog(
   module: string,
@@ -656,3 +703,14 @@ export async function showWindow(label: string): Promise<void> {
   }
   await invoke("show_window", { label });
 }
+
+export const copyMergedText = (ids: string[]) =>
+  invoke<void>("copy_merged_text", { ids });
+export const clipboardOcr = (id: string) =>
+  invoke<string>("clipboard_ocr", { id });
+export const clipboardTranslate = (id: string, endpoint: string) =>
+  invoke<string>("clipboard_translate", { id, endpoint });
+export const pastePrevious = () =>
+  invoke<"scheduled" | "needsAccessibility">("paste_previous");
+
+export const optimizeStorage = () => invoke<void>("optimize_storage");

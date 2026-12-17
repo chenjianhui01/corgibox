@@ -1,9 +1,11 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const LOG_ARCHIVES: usize = 2;
@@ -30,26 +32,40 @@ pub struct LogQuery {
     pub module: Option<String>,
     pub level: Option<LogLevel>,
     pub query: String,
-    pub cursor: Option<LogCursor>,
-}
-
-#[derive(Serialize, Deserialize, Clone)]
-pub struct LogCursor {
-    file: String,
-    end: u64,
 }
 
 #[derive(Serialize)]
 pub struct LogPage {
     pub entries: Vec<LogEntry>,
-    pub modules: std::collections::BTreeSet<String>,
-    pub next: Option<LogCursor>,
+    pub modules: BTreeSet<String>,
+    pub total: usize,
+}
+
+// 只保留匹配行的位置。文件句柄在轮转或重命名后仍然指向查询开始时的文件。
+#[derive(Debug)]
+struct LinePosition {
+    file: usize,
+    offset: u64,
+    length: usize,
+}
+
+#[derive(Debug)]
+struct LogIndex {
+    files: Vec<(fs::File, u64)>,
+    rows: Vec<LinePosition>,
+}
+
+#[derive(Debug)]
+pub struct LogSession {
+    id: String,
+    index: OnceLock<LogIndex>,
 }
 
 #[derive(Debug, Clone)]
 pub struct LogStore {
     path: PathBuf,
     write_lock: Arc<Mutex<()>>,
+    session: Arc<Mutex<Option<Arc<LogSession>>>>,
 }
 
 impl LogStore {
@@ -58,6 +74,7 @@ impl LogStore {
         Self {
             path: dir.join("corgibox.log"),
             write_lock: Arc::new(Mutex::new(())),
+            session: Default::default(),
         }
     }
 
@@ -85,98 +102,194 @@ impl LogStore {
         writeln!(file, "{}", serde_json::to_string(&entry)?)
     }
 
-    pub fn read_recent(&self, limit: usize) -> std::io::Result<Vec<LogEntry>> {
-        let mut entries = self.query(limit, LogQuery::default())?.entries;
-        entries.reverse();
-        Ok(entries)
+    fn open_files(&self) -> std::io::Result<Vec<(fs::File, u64)>> {
+        let _guard = self.write_lock.lock().unwrap();
+        let mut files = Vec::new();
+        for path in std::iter::once(self.path.clone())
+            .chain((1..=LOG_ARCHIVES).map(|i| rotated_log_path(&self.path, i)))
+        {
+            match fs::File::open(path) {
+                Ok(file) => {
+                    let bytes = file.metadata()?.len();
+                    files.push((file, bytes));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(files)
     }
 
-    pub fn query(&self, limit: usize, query: LogQuery) -> std::io::Result<LogPage> {
-        use std::os::unix::fs::MetadataExt;
-        let limit = limit.clamp(1, 500);
-        let mut page = LogPage {
-            entries: Vec::with_capacity(limit),
-            modules: Default::default(),
-            next: None,
-        };
-        let keyword = query.query.trim().to_lowercase();
-        // 只在打开文件时持锁，轮转后用文件标识和字节位置继续读取，不受新日志追加影响。
-        let files = {
-            let _guard = self.write_lock.lock().unwrap();
-            let mut files = Vec::new();
-            for path in std::iter::once(self.path.clone())
-                .chain((1..=LOG_ARCHIVES).map(|i| rotated_log_path(&self.path, i)))
-            {
-                match fs::File::open(&path) {
-                    Ok(file) => {
-                        let meta = file.metadata()?;
-                        files.push((file, meta.ino().to_string(), meta.len()));
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
-            }
-            files
-        };
-        let mut cursor = query.cursor;
+    // 从各文件首次打开时的长度向前逐块扫描，写入线程无需等待统计完成。
+    fn scan(
+        files: &mut [(fs::File, u64)],
+        active: impl Fn() -> bool,
+        mut visit: impl FnMut(LogEntry, LinePosition) -> bool,
+    ) -> std::io::Result<()> {
         let mut block = [0u8; 32768];
-        for (mut file, id, mut end) in files {
-            if let Some(ref start) = cursor {
-                if start.file != id {
-                    continue;
-                }
-                end = end.min(start.end);
-                cursor = None;
-            }
-            let mut line = Vec::new();
-            let mut line_end = end;
+        let mut line = Vec::new();
+        for (file_id, (file, size)) in files.iter_mut().enumerate() {
+            let mut end = *size;
             while end > 0 {
-                let size = end.min(block.len() as u64) as usize;
-                end -= size as u64;
+                if !active() {
+                    return Err(std::io::Error::other("查询已取消"));
+                }
+                let count = end.min(block.len() as u64) as usize;
+                end -= count as u64;
                 file.seek(SeekFrom::Start(end))?;
-                file.read_exact(&mut block[..size])?;
-                for i in (0..size).rev() {
+                file.read_exact(&mut block[..count])?;
+                for i in (0..count).rev() {
                     let pos = end + i as u64;
-                    if block[i] != b'\n' {
+                    let newline = block[i] == b'\n';
+                    if !newline {
                         line.push(block[i]);
                         if pos != 0 {
                             continue;
                         }
                     }
-                    let previous_end = line_end;
-                    line_end = pos;
                     if line.is_empty() {
                         continue;
                     }
                     line.reverse();
-                    let parsed = serde_json::from_slice::<LogEntry>(&line);
+                    let record = serde_json::from_slice::<LogEntry>(&line);
+                    let position = LinePosition {
+                        file: file_id,
+                        offset: pos + u64::from(newline),
+                        length: line.len(),
+                    };
                     line.clear();
-                    let Ok(entry) = parsed else { continue };
-                    page.modules.insert(entry.module.clone());
-                    if query.module.as_ref().is_some_and(|m| m != &entry.module)
-                        || query.level.as_ref().is_some_and(|l| l != &entry.level)
-                        || (!keyword.is_empty()
-                            && !format!("{} {}", entry.module, entry.message)
-                                .to_lowercase()
-                                .contains(&keyword))
-                    {
-                        continue;
+                    if let Ok(entry) = record {
+                        if !visit(entry, position) {
+                            return Ok(());
+                        }
                     }
-                    if page.entries.len() == limit {
-                        page.next = Some(LogCursor {
-                            file: id,
-                            end: previous_end,
-                        });
-                        return Ok(page);
-                    }
-                    page.entries.push(entry);
                 }
             }
         }
-        Ok(page)
+        Ok(())
+    }
+
+    pub fn read_recent(&self, limit: usize) -> std::io::Result<Vec<LogEntry>> {
+        let limit = limit.clamp(1, 500);
+        let mut entries = Vec::with_capacity(limit);
+        Self::scan(
+            &mut self.open_files()?,
+            || true,
+            |entry, _| {
+                entries.push(entry);
+                entries.len() < limit
+            },
+        )?;
+        entries.reverse();
+        Ok(entries)
+    }
+
+    pub fn start_query(&self, id: String) -> Arc<LogSession> {
+        let session = Arc::new(LogSession {
+            id,
+            index: OnceLock::new(),
+        });
+        *self.session.lock().unwrap() = Some(session.clone());
+        session
+    }
+
+    pub fn release_query(&self, id: &str) {
+        self.session.lock().unwrap().take_if(|s| s.id == id);
+    }
+
+    pub fn query(
+        &self,
+        session: &Arc<LogSession>,
+        limit: usize,
+        query: LogQuery,
+        partial: impl FnOnce(Vec<LogEntry>),
+    ) -> std::io::Result<LogPage> {
+        let limit = limit.clamp(1, 500);
+        let mut entries = Vec::with_capacity(limit);
+        let mut modules = BTreeSet::new();
+        let mut index = LogIndex {
+            files: self.open_files()?,
+            rows: Vec::new(),
+        };
+        let keyword = query.query.trim().to_lowercase();
+        let active = || {
+            self.session
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, session))
+        };
+        let mut send = Some(partial);
+        Self::scan(&mut index.files, active, |entry, pos| {
+            if !modules.contains(&entry.module) {
+                modules.insert(entry.module.clone());
+            }
+            if query.module.as_ref().is_some_and(|m| m != &entry.module)
+                || query.level.as_ref().is_some_and(|l| l != &entry.level)
+                || (!keyword.is_empty()
+                    && !format!("{} {}", entry.module, entry.message)
+                        .to_lowercase()
+                        .contains(&keyword))
+            {
+                return true;
+            }
+            index.rows.push(pos);
+            if entries.len() < limit {
+                entries.push(entry);
+                if entries.len() == limit {
+                    if let Some(send) = send.take() {
+                        send(entries.clone());
+                    }
+                }
+            }
+            true
+        })?;
+        let total = index.rows.len();
+        if !active() {
+            return Err(std::io::Error::other("查询已取消"));
+        }
+        session
+            .index
+            .set(index)
+            .map_err(|_| std::io::Error::other("日志索引已生成"))?;
+        Ok(LogPage {
+            entries,
+            modules,
+            total,
+        })
+    }
+
+    pub fn read_page(&self, id: &str, page: usize, limit: usize) -> std::io::Result<Vec<LogEntry>> {
+        let session = self
+            .session
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|s| s.id == id)
+            .ok_or_else(|| std::io::Error::other("日志已更新，请刷新"))?;
+        let index = session
+            .index
+            .get()
+            .ok_or_else(|| std::io::Error::other("正在统计日志"))?;
+        let limit = limit.clamp(1, 500);
+        let start = page.saturating_sub(1).saturating_mul(limit);
+        if page == 0 || start >= index.rows.len().max(1) {
+            return Err(std::io::Error::other("页码超出范围"));
+        }
+        let mut buffer = Vec::new();
+        let mut entries = Vec::with_capacity(limit);
+        for row in index.rows.iter().skip(start).take(limit) {
+            buffer.resize(row.length, 0);
+            index.files[row.file]
+                .0
+                .read_exact_at(&mut buffer, row.offset)?;
+            entries.push(serde_json::from_slice(&buffer)?);
+        }
+        Ok(entries)
     }
 
     pub fn clear(&self) -> std::io::Result<()> {
+        *self.session.lock().unwrap() = None;
         let _write_lock = self.write_lock.lock().unwrap();
         for path in std::iter::once(self.path.clone())
             .chain((1..=LOG_ARCHIVES).map(|index| rotated_log_path(&self.path, index)))
@@ -285,26 +398,116 @@ mod tests {
                 &format!("最新失败{}", "甲".repeat(15000)),
             )
             .unwrap();
-        let query = |cursor| LogQuery {
+        let query = LogQuery {
             module: Some("long_capture".into()),
             level: Some(LogLevel::Error),
             query: "失败".into(),
-            cursor,
         };
-        let page = store.query(2, query(None)).unwrap();
+        let session = store.start_query("test".into());
+        let page = store
+            .query(&session, 2, query, |first| assert_eq!(first.len(), 2))
+            .unwrap();
         assert_eq!(page.entries.len(), 2);
         assert!(page.entries[0].message.starts_with("最新失败"));
         assert_eq!(page.entries[1].message, "上次失败");
         assert!(page.modules.contains("settings"));
-        assert!(page.next.is_some());
+        assert_eq!(page.total, 3);
+        rotate_if_needed(store.path(), 1).unwrap();
         store
             .append(LogLevel::Error, "long_capture", "新增失败")
             .unwrap();
-        let older = store.query(2, query(page.next)).unwrap();
-        assert_eq!(older.entries.len(), 1);
-        assert_eq!(older.entries[0].message, "最早失败");
-        assert!(older.next.is_none());
+        let older = store.read_page("test", 2, 2).unwrap();
+        assert_eq!(older.len(), 1);
+        assert_eq!(older[0].message, "最早失败");
+        assert_eq!(store.read_page("test", 1, 2).unwrap(), page.entries);
+        assert_eq!(store.read_page("test", 3, 1).unwrap(), older);
+        assert!(store.read_page("test", 4, 1).is_err());
+        store.release_query("test");
+        assert!(store.read_page("test", 1, 2).is_err());
     }
+
+    #[test]
+    fn new_query_and_clear_invalidate_the_previous_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LogStore::new(dir.path().into());
+        for i in 0..101 {
+            store
+                .append(LogLevel::Info, "test", &i.to_string())
+                .unwrap();
+        }
+        let old = store.start_query("old".into());
+        let current = store.start_query("current".into());
+        store.release_query("old");
+        assert!(store
+            .query(&old, 50, LogQuery::default(), |_| panic!())
+            .is_err());
+        let result = store
+            .query(&current, 50, LogQuery::default(), |items| {
+                assert_eq!(items.len(), 50)
+            })
+            .unwrap();
+        assert_eq!(result.total, 101);
+        assert_eq!(store.read_page("current", 3, 50).unwrap()[0].message, "0");
+        assert_eq!(store.read_page("current", 2, 50).unwrap()[0].message, "50");
+        store.clear().unwrap();
+        assert!(store.read_page("current", 1, 50).is_err());
+        let empty = store.start_query("empty".into());
+        assert_eq!(
+            store
+                .query(&empty, 50, LogQuery::default(), |_| panic!())
+                .unwrap()
+                .total,
+            0
+        );
+    }
+    #[test]
+    fn indexed_pages_skip_invalid_lines_and_stay_stable_across_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LogStore::new(dir.path().into());
+        for i in 0..203 {
+            if matches!(i, 70 | 140) {
+                rotate_if_needed(store.path(), 1).unwrap();
+            }
+            store
+                .append(LogLevel::Info, "app", &format!("第{i}条"))
+                .unwrap();
+        }
+        writeln!(
+            OpenOptions::new().append(true).open(store.path()).unwrap(),
+            "broken"
+        )
+        .unwrap();
+        let snapshot = store.start_query("logs".into());
+        let result = store
+            .query(&snapshot, 20, LogQuery::default(), |items| {
+                assert_eq!(items[0].message, "第202条")
+            })
+            .unwrap();
+        assert_eq!(result.total, 203);
+        // 再次轮转后最旧的归档已从目录移除，当前快照仍可完整翻页。
+        rotate_if_needed(store.path(), 1).unwrap();
+        store.append(LogLevel::Info, "new", "新记录").unwrap();
+        for size in [20, 50, 100] {
+            let pages = (1..=result.total.div_ceil(size))
+                .flat_map(|page| store.read_page("logs", page, size).unwrap())
+                .map(|r| r.message)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                pages,
+                (0..203)
+                    .rev()
+                    .map(|i| format!("第{i}条"))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let latest = store.start_query("refresh".into());
+        let fresh = store
+            .query(&latest, 20, LogQuery::default(), |_| {})
+            .unwrap();
+        assert_eq!(fresh.entries[0].message, "新记录");
+        assert_eq!(fresh.total, 134);
+    }
+
     #[test]
     fn redacts_api_keys_and_bearer_tokens() {
         let input = "Authorization: Bearer secret-token\napi_key=sk-abcdefghijklmnop";

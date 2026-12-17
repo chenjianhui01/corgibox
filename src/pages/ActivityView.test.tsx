@@ -248,6 +248,29 @@ describe("活动记录", () => {
       expect.objectContaining({ retainedIds: [secondActivity.id] }),
     );
   });
+  it("主预览可跨页前进和后退", async () => {
+    const rows = Array.from({ length: 21 }, (_, i) => ({
+      ...clipboardActivity,
+      id: "row" + i,
+    }));
+    api.listActivityPage.mockImplementation(async ({ offset, limit }) => ({
+      items: rows.slice(offset, offset + limit),
+      total: 21,
+    }));
+    api.getClipboardPreview.mockImplementation(async (id) => ({
+      ...clipboardActivity,
+      contentType: "text",
+      id,
+      text: id,
+    }));
+    render(<ActivityView />);
+    fireEvent.click((await screen.findAllByLabelText("预览剪贴板内容"))[19]);
+    await screen.findByDisplayValue("row19");
+    fireEvent.click(screen.getByLabelText("下一条"));
+    await screen.findByDisplayValue("row20");
+    fireEvent.click(screen.getByLabelText("上一条"));
+    await screen.findByDisplayValue("row19");
+  });
   it("主预览支持选中复制和左右切换", async () => {
     api.listActivityPage.mockResolvedValue({
       items: [clipboardActivity, { ...clipboardActivity, id: "second" }],

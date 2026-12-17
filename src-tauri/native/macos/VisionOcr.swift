@@ -81,10 +81,15 @@ func recognizeWithLegacyApi(
     request.usesLanguageCorrection = languageCorrection
     request.minimumTextHeight = 0
     if #available(macOS 13.0, *) {
-        request.automaticallyDetectsLanguage = true
+        request.automaticallyDetectsLanguage = languages.count != 1
     }
     if !languages.isEmpty {
-        request.recognitionLanguages = languages
+        let supported = try request.supportedRecognitionLanguages()
+        let available = languages.filter { supported.contains($0) }
+        guard !available.isEmpty else {
+            throw VisionOcrError.recognitionFailed("当前系统或识别模式不支持所选语言，请使用自动识别。")
+        }
+        request.recognitionLanguages = available
     }
     let handler = VNImageRequestHandler(cgImage: image, options: [:])
     try handler.perform([request])
@@ -117,12 +122,16 @@ func recognizeWithModernApi(
     var request = RecognizeTextRequest()
     request.recognitionLevel = level
     request.usesLanguageCorrection = languageCorrection
-    request.automaticallyDetectsLanguage = true
+    request.automaticallyDetectsLanguage = languages.count != 1
     request.minimumTextHeightFraction = 0
     if !languages.isEmpty {
-        request.recognitionLanguages = languages.map {
-            Locale.Language(identifier: $0)
+        let supported = Set(request.supportedRecognitionLanguages.map(\.minimalIdentifier))
+        let available = languages.map { Locale.Language(identifier: $0) }
+            .filter { supported.contains($0.minimalIdentifier) }
+        guard !available.isEmpty else {
+            throw VisionOcrError.recognitionFailed("当前系统或识别模式不支持所选语言，请使用自动识别。")
         }
+        request.recognitionLanguages = available
     }
     let observations = try await request.perform(on: image)
     return observations.compactMap(lineFromModernObservation)
@@ -161,52 +170,44 @@ func normalizedLanguage(_ language: NLLanguage?) -> String? {
     if lower.hasPrefix("en") {
         return "en"
     }
-    return raw
-}
-
-func scriptFallbackLanguage(_ text: String) -> String? {
-    var hanCount = 0
-    var latinCount = 0
-    for scalar in text.unicodeScalars {
-        switch scalar.value {
-        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF:
-            hanCount += 1
-        case 0x41...0x5A, 0x61...0x7A:
-            latinCount += 1
-        default:
-            break
-        }
-    }
-    if hanCount == 0 && latinCount > 0 {
-        return "en"
-    }
-    if hanCount > 0 {
-        return "zh-Hans"
-    }
-    return nil
+    return raw.split(separator: "-").first.map(String.init)
 }
 
 func detectLanguage(_ lines: [OcrLine]) -> String? {
-    let text = lines
-        .map(\.text)
-        .joined(separator: "\n")
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else {
-        return nil
-    }
+    let text = lines.map(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
 
+    var kana = 0, hangul = 0, han = 0, latin = 0
+    for scalar in text.unicodeScalars {
+        switch scalar.value {
+        case 0x3041...0x3096, 0x30A1...0x30FA, 0xFF66...0xFF9D: kana += 1
+        case 0xAC00...0xD7A3, 0x1100...0x11FF, 0x3131...0x318E: hangul += 1
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF: han += 1
+        case 0x41...0x5A, 0x61...0x7A: latin += 1
+        default: break
+        }
+    }
+    // 短按钮、英文产品名混排时优先使用明确的文字特征，长段落仍看主要语言。
+    if kana > hangul && kana * 6 >= han + latin { return "ja" }
+    if hangul > kana && hangul * 4 >= han + latin { return "ko" }
+    if kana + hangul == 0 && han == 0 && latin > 0 && latin <= 3 &&
+        text.unicodeScalars.allSatisfy({ $0.isASCII }) { return "en" }
     let recognizer = NLLanguageRecognizer()
     recognizer.processString(text)
-    if let detected = normalizedLanguage(recognizer.dominantLanguage) {
-        return detected
-    }
-    return scriptFallbackLanguage(text)
+    let detected = normalizedLanguage(recognizer.dominantLanguage)
+    // 仅有两三个汉字时无法可靠区分日文和中文，避免误走中文译英文。
+    if han > 0 && han <= 3 && latin + kana + hangul == 0 && detected != "ja" { return nil }
+    if let detected, detected != "und" { return detected }
+    if kana > hangul { return "ja" }
+    if hangul > kana { return "ko" }
+    if han > 0 { return "zh-Hans" }
+    return latin > 0 ? "en" : nil
 }
 
 func recognize(request: OcrRequest) throws -> OcrResponse {
     let startedAt = Date()
     let image = try loadImage(path: request.imagePath)
-    let languages = request.languages ?? ["zh-Hans", "zh-Hant", "en-US"]
+    let languages = request.languages ?? []
     let fast = request.level == "fast"
     let languageCorrection = request.languageCorrection ?? true
 
@@ -239,12 +240,12 @@ func recognize(request: OcrRequest) throws -> OcrResponse {
     var usedLevel = primaryLevel
     do {
         lines = try recognize(primaryLevel)
-        if !fast && lines.isEmpty {
+        if !fast && languages.count != 1 && lines.isEmpty {
             usedLevel = "fast"
             lines = try recognize("fast")
         }
     } catch {
-        if fast {
+        if fast || languages.count == 1 {
             throw VisionOcrError.recognitionFailed(error.localizedDescription)
         }
         usedLevel = "fast"
@@ -254,7 +255,7 @@ func recognize(request: OcrRequest) throws -> OcrResponse {
     return OcrResponse(
         id: request.id,
         lines: lines,
-        language: detectLanguage(lines),
+        language: languages.count == 1 ? normalizedLanguage(NLLanguage(rawValue: languages[0])) : detectLanguage(lines),
         engine: "Apple Vision",
         level: usedLevel,
         durationMs: Int(Date().timeIntervalSince(startedAt) * 1000),
@@ -301,6 +302,10 @@ func runLanguageSelfTest() -> Bool {
         line("这是一段中文截图文本，用于验证自动翻译方向。"),
     ])
     return english == "en" && chinese?.hasPrefix("zh") == true
+        && detectLanguage([line("ここで Apple ID を設定します")]) == "ja"
+        && detectLanguage([line("Mac을 재시동하세요")]) == "ko"
+        && detectLanguage([line("設定")]) != "zh-Hant"
+        && detectLanguage([line("OK")]) == "en"
 }
 
 if CommandLine.arguments.contains("--language-self-test") {

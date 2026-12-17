@@ -30,6 +30,7 @@ struct VisionWorker {
 #[serde(default)]
 pub struct OcrOptions {
     pub languages: Option<Vec<String>>,
+    pub retry_document_id: Option<String>,
     pub level: Option<String>,
     pub language_correction: Option<bool>,
     pub mode: Option<String>,
@@ -91,11 +92,7 @@ impl OcrService {
             Utc::now().timestamp_millis(),
             REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
         );
-        let languages = options
-            .languages
-            .clone()
-            .filter(|items| !items.is_empty())
-            .unwrap_or_else(default_languages);
+        let languages = crate::languages::vision_languages(options.languages.as_deref())?;
         let code_mode = options.mode.as_deref() == Some("code");
         let level = options.level.as_deref().unwrap_or("accurate").to_string();
         let language_correction = options.language_correction.unwrap_or(!code_mode);
@@ -281,12 +278,16 @@ fn find_helper() -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
-fn default_languages() -> Vec<String> {
-    vec![
-        "zh-Hans".to_string(),
-        "zh-Hant".to_string(),
-        "en-US".to_string(),
-    ]
+fn options_key(options: &OcrOptions) -> Result<String, String> {
+    let mode = options.mode.as_deref().unwrap_or("raw");
+    Ok(serde_json::json!([
+        "vision-multilingual-v1",
+        mode,
+        options.level.as_deref().unwrap_or("accurate"),
+        options.language_correction.unwrap_or(mode != "code"),
+        crate::languages::vision_languages(options.languages.as_deref())?
+    ])
+    .to_string())
 }
 
 fn sorted_lines(lines: &[OcrLine]) -> Vec<OcrLine> {
@@ -414,6 +415,10 @@ fn should_break(previous: &OcrLine, current: &OcrLine) -> bool {
 }
 
 fn needs_space(left: char, right: char) -> bool {
+    // 韩语分词使用空格，合并自然换行时保留词边界。
+    if matches!(left, '가'..='힣') && matches!(right, '가'..='힣') {
+        return true;
+    }
     !left.is_whitespace()
         && !right.is_whitespace()
         && !is_cjk(left)
@@ -518,15 +523,9 @@ async fn recognize_capture(
 ) -> Result<OcrResultPayload, String> {
     let capture = database.rendered_image(&capture_id)?;
     let options = options.unwrap_or_default();
-    let mode = options.mode.as_deref().unwrap_or("raw");
-    let options_key = serde_json::json!([
-        mode,
-        options.level.as_deref().unwrap_or("accurate"),
-        options.language_correction.unwrap_or(mode != "code"),
-        options.languages.as_ref().filter(|l| !l.is_empty())
-    ])
-    .to_string();
-    if !force.unwrap_or(false) {
+    let options_key = options_key(&options)?;
+    let retry = options.retry_document_id.clone();
+    if retry.is_none() && !force.unwrap_or(false) {
         if let Some(document) =
             database.latest_ocr_document_for_capture(&capture_id, capture.version, &options_key)?
         {
@@ -549,6 +548,18 @@ async fn recognize_capture(
             .await
             .map_err(|error| format!("OCR 任务异常：{error}"))??;
 
+    if let Some(id) = &retry {
+        if !app
+            .state::<OcrResultSession>()
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|v| &v.document_id == id && v.capture_id == capture_id)
+        {
+            return Err("当前截图已切换".into());
+        }
+    }
     let document_id = format!(
         "ocr-doc-{}-{}",
         Utc::now().format("%Y%m%d-%H%M%S"),
@@ -570,7 +581,12 @@ async fn recognize_capture(
         created_at: Utc::now().to_rfc3339(),
     })?;
     let _ = app.emit("ocr-updated", &capture_id);
-    let copied = !silent.unwrap_or(false) && copy_text(&result.text).is_ok();
+    let copied = !silent.unwrap_or(false)
+        && app
+            .state::<crate::settings::SettingsStore>()
+            .snapshot()
+            .ocr_copy
+        && copy_text(&result.text).is_ok();
     let payload = build_payload(
         &document,
         &input_path.display().to_string(),
@@ -579,7 +595,18 @@ async fn recognize_capture(
         copied,
         auto_translate.unwrap_or(false),
     );
-    let payload = present_ocr_result(&app, payload, silent.unwrap_or(false))?;
+    // 窗口内重识别通过命令返回更新，避免再次发送 prepare 事件重置用户选择。
+    let payload = if let Some(id) = retry {
+        let session = app.state::<OcrResultSession>();
+        let mut guard = session.0.lock().unwrap();
+        if !guard.as_ref().is_some_and(|v| v.document_id == id) {
+            return Err("当前截图已切换".into());
+        }
+        *guard = Some(payload.clone());
+        payload
+    } else {
+        present_ocr_result(&app, payload, silent.unwrap_or(false))?
+    };
     let _ = store.append(
         LogLevel::Info,
         "ocr",
@@ -659,6 +686,20 @@ pub fn ocr_update_text(
     text: String,
 ) -> Result<(), String> {
     let document = database.update_ocr_text(&document_id, &text)?;
+    app.state::<crate::translation::TranslationTaskState>()
+        .cancel_capture(&document.capture_id);
+    if let Some(current) = app
+        .state::<OcrResultSession>()
+        .0
+        .lock()
+        .unwrap()
+        .as_mut()
+        .filter(|v| v.document_id == document_id)
+    {
+        current.text = text;
+        current.translation = None;
+        current.auto_translate = false;
+    }
     let _ = app.emit("ocr-updated", document.capture_id);
     Ok(())
 }
@@ -723,6 +764,24 @@ mod tests {
     }
 
     #[test]
+    fn multilingual_cache_distinguishes_manual_recognition() {
+        let mut options = super::OcrOptions::default();
+        let auto = super::options_key(&options).unwrap();
+        assert!(auto.contains("ja-JP") && auto.contains("ko-KR"));
+        options.languages = Some(vec!["ja".into()]);
+        let ja = super::options_key(&options).unwrap();
+        assert_ne!(auto, ja);
+        options.languages = Some(vec!["ja-JP".into()]);
+        assert_eq!(ja, super::options_key(&options).unwrap());
+        options.languages = Some(vec!["ko".into()]);
+        assert_ne!(ja, super::options_key(&options).unwrap());
+        options.languages = Some(vec!["invalid".into()]);
+        assert!(super::options_key(&options).is_err());
+        assert!(needs_space('을', '변'));
+        assert!(!needs_space('を', '変'));
+    }
+
+    #[test]
     fn merges_wrapped_english_lines_with_spaces() {
         let text = smart_paragraph(&[
             line("This is a wrapped", 0.1, 0.1, 0.5, 0.04),
@@ -777,4 +836,25 @@ mod tests {
             line("It contains ordinary prose.", 0.1, 0.15, 0.5, 0.04),
         ]));
     }
+}
+
+#[tauri::command]
+pub async fn clipboard_ocr(app: AppHandle, id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Database>();
+        let path = db
+            .get_clipboard_preview(&id, 0)?
+            .image_path
+            .ok_or("仅支持剪贴板图片")?;
+        let result = app
+            .state::<OcrService>()
+            .recognize(Path::new(&path), &OcrOptions::default())?;
+        db.get_clipboard_preview(&id, 0)?;
+        if result.text.trim().is_empty() {
+            return Err("未识别到文字".into());
+        }
+        Ok(result.text)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

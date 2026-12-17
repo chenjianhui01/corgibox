@@ -161,7 +161,14 @@ fn is_function_key(key: Code) -> bool {
 #[serde(default)]
 pub struct AppSettings {
     pub tray_click: TrayClick,
+    pub tray_hidden_items: Vec<String>,
     pub clipboard_interval_ms: u64,
+    pub capture_prewarm: bool,
+    pub capture_copy: bool,
+    pub ocr_copy: bool,
+    pub window_snap: bool,
+    pub monitor_text: bool,
+    pub monitor_images: bool,
     pub clipboard_paused: bool,
     pub clipboard_excluded_apps: Vec<String>,
     pub history_auto_cleanup_days: u64,
@@ -184,7 +191,14 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             tray_click: TrayClick::Main,
+            tray_hidden_items: Vec::new(),
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
+            capture_prewarm: true,
+            capture_copy: true,
+            ocr_copy: true,
+            window_snap: true,
+            monitor_text: true,
+            monitor_images: true,
             clipboard_paused: false,
             clipboard_excluded_apps: Vec::new(),
             history_auto_cleanup_days: 0,
@@ -215,7 +229,14 @@ impl AppSettings {
         }
         Ok(Self {
             tray_click: self.tray_click,
+            tray_hidden_items: self.tray_hidden_items.clone(),
             clipboard_interval_ms: self.clipboard_interval_ms,
+            capture_prewarm: self.capture_prewarm,
+            capture_copy: self.capture_copy,
+            ocr_copy: self.ocr_copy,
+            window_snap: self.window_snap,
+            monitor_text: self.monitor_text,
+            monitor_images: self.monitor_images,
             clipboard_paused: self.clipboard_paused,
             clipboard_excluded_apps: {
                 let mut seen = std::collections::HashSet::new();
@@ -265,6 +286,28 @@ impl SettingsStore {
 
     pub fn snapshot(&self) -> AppSettings {
         self.settings.lock().unwrap().clone()
+    }
+
+    fn apply(
+        &self,
+        app: &AppHandle,
+        previous: &AppSettings,
+        next: AppSettings,
+    ) -> Result<(), String> {
+        let menu_changed = previous.tray_hidden_items != next.tray_hidden_items
+            || previous.shortcuts != next.shortcuts
+            || previous.clipboard_paused != next.clipboard_paused;
+        if menu_changed {
+            crate::menu::refresh(app, &next)?;
+        }
+        if let Err(error) = self.commit(next) {
+            if menu_changed {
+                crate::menu::refresh(app, previous)
+                    .map_err(|restore| format!("{error}，恢复菜单失败：{restore}"))?;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn commit(&self, settings: AppSettings) -> Result<(), String> {
@@ -352,7 +395,7 @@ pub struct RuntimeDiagnostics {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
-    fn AXIsProcessTrusted() -> u8;
+    pub(crate) fn AXIsProcessTrusted() -> u8;
 }
 
 #[tauri::command]
@@ -483,12 +526,12 @@ pub fn get_app_settings(store: State<'_, SettingsStore>) -> AppSettings {
 pub async fn toggle_clipboard_monitor(app: AppHandle) -> Result<bool, String> {
     let store = app.state::<SettingsStore>();
     let _change = store.changes.lock().await;
-    let mut settings = store.snapshot();
-    let paused = !settings.clipboard_paused;
+    let previous = store.snapshot();
+    let paused = !previous.clipboard_paused;
+    let mut settings = previous.clone();
     settings.clipboard_paused = paused;
-    store.commit(settings)?;
+    store.apply(&app, &previous, settings)?;
     app.state::<ClipboardMonitorState>().set_paused(paused);
-    crate::menu::refresh(app.clone());
     let _ = app.emit("clipboard-paused", paused);
     Ok(paused)
 }
@@ -527,7 +570,7 @@ pub async fn update_app_settings(
         .await
         .map_err(|error| format!("快捷键更新任务异常：{error}"))??;
     }
-    if let Err(error) = store.commit(normalized.clone()) {
+    if let Err(error) = store.apply(&app, &previous, normalized.clone()) {
         if shortcuts_changed {
             let _ = replace_shortcuts(&app, &previous, &normalized);
         }
@@ -535,10 +578,12 @@ pub async fn update_app_settings(
     }
 
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
-    if normalized.clipboard_excluded_apps != previous.clipboard_excluded_apps {
-        clipboard.set_excluded_apps(normalized.clipboard_excluded_apps.clone());
+    if normalized.clipboard_excluded_apps != previous.clipboard_excluded_apps
+        || normalized.monitor_text != previous.monitor_text
+        || normalized.monitor_images != previous.monitor_images
+    {
+        clipboard.set_filters(&normalized);
     }
-    crate::menu::refresh(app.clone());
     if normalized.history_auto_cleanup_days != previous.history_auto_cleanup_days
         || normalized.history_preserve_favorites != previous.history_preserve_favorites
         || normalized.history_preserve_pinned != previous.history_preserve_pinned
@@ -819,6 +864,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path().to_path_buf());
         let next = AppSettings {
+            tray_hidden_items: vec!["long".into(), "pause".into()],
             clipboard_interval_ms: 500,
             clipboard_paused: true,
             shortcuts: ShortcutSettings {
@@ -847,6 +893,7 @@ mod tests {
         assert_eq!(loaded.shortcuts.region_capture, "Control+Alt+Space");
         assert_eq!(loaded.shortcuts.quick_panel, "");
         assert_eq!(loaded.tray_click, TrayClick::Main);
+        assert!(loaded.tray_hidden_items.is_empty());
     }
 
     #[test]
@@ -875,6 +922,13 @@ mod tests {
         let loaded = store.snapshot();
         assert_eq!(loaded.clipboard_interval_ms, 500);
         assert!(!loaded.clipboard_paused);
+        assert!(
+            loaded.capture_copy
+                && loaded.ocr_copy
+                && loaded.window_snap
+                && loaded.monitor_text
+                && loaded.monitor_images
+        );
         assert_eq!(loaded.shortcuts.region_capture, "F1");
         assert!(loaded.shortcuts.window_capture.is_empty());
         assert!(loaded.shortcuts.window_capture_alt.is_empty());

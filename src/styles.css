@@ -1727,10 +1727,11 @@ select:focus-visible {
   flex-wrap: wrap;
 }
 
-.storage-cleanup-options > label:first-child {
-  display: flex;
+.storage-cleanup-options > label:not(.storage-checkbox) {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 10px;
 }
@@ -1902,6 +1903,20 @@ select:focus-visible {
   pointer-events: none;
 }
 
+.translation-languages {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 8px 12px;
+}
+.translation-languages p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.translation-languages label:has(select:disabled) { opacity: 0.6; }
 .translation-glossary,
 .translation-api-key {
   grid-column: 1 / -1;
@@ -3087,6 +3102,49 @@ html.ocr-window-root #root {
   border-left: 1px solid var(--border);
 }
 
+.ocr-translation-guide {
+  display: flex;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.ocr-translation-guide > div {
+  margin: auto;
+  max-width: 278px;
+}
+
+.ocr-guide-icon {
+  display: grid;
+  place-items: center;
+  margin: 0 auto 12px;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.ocr-translation-guide strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.ocr-translation-guide p {
+  margin: 7px 0 15px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+
+.ocr-translation-guide button {
+  font-size: 12px;
+  padding-inline: 16px;
+}
+
 .ocr-source-heading {
   grid-column: 1;
   grid-row: 1;
@@ -3142,11 +3200,11 @@ html.ocr-window-root #root {
   align-items: center;
 }
 
-.ocr-panel-tools .ocr-select select {
+.ocr-select select {
   min-width: 96px;
   min-height: 30px;
-  max-width: 112px;
-  padding: 0 27px 0 9px;
+  max-width: 145px;
+  padding: 0 26px 0 9px;
   border: 1px solid var(--border);
   border-radius: 7px;
   outline: 0;
@@ -3154,24 +3212,45 @@ html.ocr-window-root #root {
   -webkit-appearance: none;
   background: var(--surface);
   color: var(--text);
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
 }
 
-.ocr-panel-tools .ocr-select select:hover {
+.ocr-select select:hover {
   border-color: var(--border-strong);
 }
 
-.ocr-panel-tools .ocr-select select:focus {
+.ocr-select select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
-.ocr-panel-tools .ocr-select select:disabled {
+.ocr-select select:disabled {
   cursor: default;
   opacity: 0.55;
 }
 
+.ocr-recognition {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ocr-recognition .ocr-select select { width: 112px; }
+.ocr-swap {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border: 0;
+  border-radius: 7px;
+}
+.ocr-swap:hover:enabled { outline: 1px solid var(--accent); }
+.ocr-swap:disabled { opacity: .45; cursor: default; }
 .ocr-select svg {
   position: absolute;
   right: 8px;
@@ -3412,3 +3491,22 @@ html.ocr-window-root #root {
     display: none;
   }
 }
+
+@media (min-width: 621px) and (max-width: 935px) {
+  .ocr-workspace.translation-mode { grid-template-columns: 175px minmax(0, 1fr); }
+  .ocr-preview { padding: 10px; }
+  .ocr-recognition .ocr-select select { width: 102px; }
+  .ocr-panel-heading { padding: 6px 8px; gap: 5px; }
+  .ocr-panel-tools { gap: 5px; }
+  .ocr-translation-state > span:last-child { display: none; }
+  .ocr-panel-tools .ocr-select select { min-width: 74px; padding-left: 6px; padding-right: 22px; font-size: 11px; }
+  .ocr-footer { gap: 5px; padding-inline: 9px; }
+  .ocr-actions { gap: 5px; }
+  .ocr-primary-button, .ocr-secondary-button { padding-inline: 7px; }
+  .ocr-primary-button kbd { display: none; }
+}
+.ocr-recovery {display:flex;gap:8px;flex-shrink:0;}
+.ocr-recovery button {font-size:12px;color:var(--accent-strong);padding:4px;}
+.ocr-count .text-button {font-size:12px;margin-right:10px;}
+
+.service-endpoint{overflow-wrap:anywhere;font-size:12px;color:var(--muted)}.service-endpoint strong{color:var(--danger)}

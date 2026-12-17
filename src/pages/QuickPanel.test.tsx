@@ -13,8 +13,19 @@ vi.mock("../lib/useAppEvent", () => ({
   useAppEvent: (name: string, handler: () => void) => events.set(name, handler),
 }));
 const api = vi.hoisted(() => ({
+  activitySources: vi.fn().mockResolvedValue(["Safari"]),
+  copyMergedText: vi.fn(),
+  getTranslationModelConfig: vi.fn().mockResolvedValue({
+    baseUrl: "https://example.org",
+    model: "demo",
+    apiKeyConfigured: true,
+  }),
+  showWindow: vi.fn(),
+  clipboardTranslate: vi.fn().mockResolvedValue("翻译结果"),
   listActivities: vi.fn(),
   copyActivity: vi.fn(),
+  pastePrevious: vi.fn(),
+  openScreenCaptureSettings: vi.fn(),
   copyClipboardSelection: vi.fn(),
   getClipboardPreview: vi.fn(),
   close: vi.fn(),
@@ -438,5 +449,75 @@ describe("剪贴板快速面板", () => {
     expect(screen.getByLabelText("搜索剪贴板")).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(api.close).toHaveBeenCalledOnce();
+  });
+  it("未配置密钥时从翻译操作进入设置，不显示发送确认、不发送文本", async () => {
+    api.getTranslationModelConfig.mockResolvedValueOnce({
+      model: "demo",
+      baseUrl: "https://example.org",
+      apiKeyConfigured: false,
+    });
+    render(<QuickPanel />);
+    fireEvent.contextMenu(await screen.findByText("二号"));
+    fireEvent.click(screen.getByText("翻译文本"));
+    const setup = await screen.findByText("前往配置");
+    await act(async () => {
+      fireEvent.click(setup);
+    });
+    expect(api.showWindow).toHaveBeenCalledWith("translation");
+    expect(screen.queryByText("确认翻译")).toBeNull();
+    expect(api.clipboardTranslate).not.toHaveBeenCalled();
+  });
+  it("翻译前确认地址，合并复制按选取顺序", async () => {
+    render(<QuickPanel />);
+    fireEvent.contextMenu(await screen.findByText("二号"));
+    fireEvent.click(screen.getByText("翻译文本"));
+    await screen.findByText(/example.org/);
+    expect(api.clipboardTranslate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("确认翻译"));
+    await screen.findByDisplayValue("翻译结果");
+    fireEvent.click(screen.getByText("返回"));
+    for (const text of ["二号", "一号"]) {
+      fireEvent.contextMenu(screen.getByText(text));
+      fireEvent.click(screen.getByText("加入合并复制"));
+    }
+    fireEvent.click(screen.getByText("合并复制 2 条"));
+    await waitFor(() => expect(api.close).toHaveBeenCalledOnce());
+    expect(api.copyMergedText).toHaveBeenCalledWith(["2", "1"]);
+  });
+  it("第 81 条用下一页读取，切换来源重置页码", async () => {
+    const rows = Array.from({ length: 81 }, (_, i) => ({
+      id: String(i),
+      text: "内容" + i,
+      createdAt: "2026-12-12",
+    }));
+    api.listActivities
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce(rows.slice(80));
+    render(<QuickPanel />);
+    fireEvent.click(await screen.findByText("下一页"));
+    await screen.findByText("内容80");
+    expect(api.listActivities).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: 80 }),
+    );
+    fireEvent.change(screen.getByLabelText("来源应用"), {
+      target: { value: "@Safari" },
+    });
+    await screen.findByText("一号");
+    expect(api.listActivities).toHaveBeenLastCalledWith(
+      expect.objectContaining({ offset: 0, sourceApp: "Safari" }),
+    );
+  });
+  it("自动粘贴缺少权限时保留复制结果，点击后才跳转辅助功能", async () => {
+    api.pastePrevious.mockResolvedValue("needsAccessibility");
+    render(<QuickPanel />);
+    fireEvent.contextMenu(await screen.findByText("一号"));
+    fireEvent.click(screen.getByText("复制并粘贴到原应用"));
+    const open = await screen.findByText("打开辅助功能设置");
+    expect(api.copyActivity).toHaveBeenCalledWith("1");
+    expect(api.openScreenCaptureSettings).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(open);
+    });
+    expect(api.openScreenCaptureSettings).toHaveBeenCalledWith(true);
   });
 });

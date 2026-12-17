@@ -1,84 +1,99 @@
-use crate::settings::{execute_shortcut, SettingsStore, ShortcutAction, TrayClick};
+use crate::settings::{execute_shortcut, AppSettings, SettingsStore, ShortcutAction, TrayClick};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, Wry,
 };
 
-fn build_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let settings = app.state::<SettingsStore>().snapshot();
-    let keys = settings.shortcuts;
-    let menu = Menu::new(app)?;
-    let add = |id: &str, name: &str, key: &str| -> tauri::Result<()> {
-        // 全局快捷键已注册，仅展示键位，避免菜单重复触发同一操作。
-        let hint = key
-            .replace("Control+", "⌃")
-            .replace("Alt+", "⌥")
-            .replace("Shift+", "⇧")
-            .replace("Command+", "⌘")
-            .replace("Space", "空格");
-        let title = if hint.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{name}    {hint}")
-        };
-        menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)
+// 菜单项按原顺序分组，过滤后只在非空分组之间插入分隔线。
+type Entry<'a> = (&'static str, &'static str, &'a str);
+
+fn visible_groups(settings: &AppSettings) -> Vec<Vec<Entry<'_>>> {
+    let keys = &settings.shortcuts;
+    let pause = if settings.clipboard_paused {
+        "恢复剪贴板监听"
+    } else {
+        "暂停剪贴板监听"
     };
-    let separator = || menu.append(&PredefinedMenuItem::separator(app)?);
-    add("show", "打开柯基盒", "")?;
-    separator()?;
-    add("capture", "截图", &keys.region_capture)?;
-    add("full", "全屏截图", &keys.fullscreen_capture)?;
-    add("long", "长截图", &keys.long_capture)?;
-    add("ocr", "截图 OCR", &keys.screenshot_ocr)?;
-    add("silent", "静默截图 OCR", &keys.silent_screenshot_ocr)?;
-    add("screenshots", "查看截图记录", "")?;
-    let pins = Submenu::new(app, "桌面贴图", true)?;
-    for (id, label) in [
-        ("pins-show", "显示全部贴图"),
-        ("pins-hide", "隐藏全部贴图"),
-        ("pins-close", "关闭全部贴图"),
-    ] {
-        pins.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
+    let mut groups: Vec<Vec<Entry<'_>>> = vec![
+        vec![("show", "打开柯基盒", "")],
+        vec![
+            ("capture", "截图", &keys.region_capture),
+            ("full", "全屏截图", &keys.fullscreen_capture),
+            ("long", "长截图", &keys.long_capture),
+            ("ocr", "截图 OCR", &keys.screenshot_ocr),
+            ("silent", "静默截图 OCR", &keys.silent_screenshot_ocr),
+            ("screenshots", "查看截图记录", ""),
+            ("pins", "桌面贴图", ""),
+        ],
+        vec![
+            ("quick", "剪贴板快速面板", &keys.quick_panel),
+            ("pause", pause, ""),
+        ],
+        vec![
+            ("settings", "设置…", ""),
+            ("logs", "日志与诊断", ""),
+            ("about", "关于柯基盒", ""),
+            ("quit", "退出柯基盒", ""),
+        ],
+    ];
+    for group in &mut groups {
+        group.retain(|(id, _, _)| {
+            matches!(*id, "settings" | "quit")
+                || !settings.tray_hidden_items.iter().any(|hidden| hidden == id)
+        });
     }
-    menu.append(&pins)?;
-    separator()?;
-    add("quick", "剪贴板快速面板", &keys.quick_panel)?;
-    add(
-        "pause",
-        if settings.clipboard_paused {
-            "恢复剪贴板监听"
-        } else {
-            "暂停剪贴板监听"
-        },
-        "",
-    )?;
-    separator()?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "settings",
-        "设置…",
-        true,
-        Some("Command+,"),
-    )?)?;
-    add("logs", "日志与诊断", "")?;
-    add("about", "关于柯基盒", "")?;
-    menu.append(&MenuItem::with_id(
-        app,
-        "quit",
-        "退出柯基盒",
-        true,
-        Some("Command+Q"),
-    )?)?;
+    groups.retain(|group| !group.is_empty());
+    groups
+}
+
+fn build_menu(app: &AppHandle, settings: &AppSettings) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    for (index, group) in visible_groups(settings).into_iter().enumerate() {
+        if index > 0 {
+            menu.append(&PredefinedMenuItem::separator(app)?)?;
+        }
+        for (id, name, key) in group {
+            if id == "pins" {
+                let pins = Submenu::new(app, name, true)?;
+                for (action, label) in [
+                    ("pins-show", "显示全部贴图"),
+                    ("pins-hide", "隐藏全部贴图"),
+                    ("pins-close", "关闭全部贴图"),
+                ] {
+                    pins.append(&MenuItem::with_id(app, action, label, true, None::<&str>)?)?;
+                }
+                menu.append(&pins)?;
+                continue;
+            }
+            let accelerator = match id {
+                "settings" => Some("Command+,"),
+                "quit" => Some("Command+Q"),
+                _ => None,
+            };
+            // 已注册的全局快捷键仅展示键位，避免重复触发。
+            let title = if key.is_empty() {
+                name.to_owned()
+            } else {
+                let hint = key
+                    .replace("Control+", "⌃")
+                    .replace("Alt+", "⌥")
+                    .replace("Shift+", "⇧")
+                    .replace("Command+", "⌘")
+                    .replace("Space", "空格");
+                format!("{name}    {hint}")
+            };
+            menu.append(&MenuItem::with_id(app, id, title, true, accelerator)?)?;
+        }
+    }
     Ok(menu)
 }
 
-pub fn refresh(app: AppHandle) {
-    if let Some(tray) = app.tray_by_id("main-tray") {
-        if let Ok(menu) = build_menu(&app) {
-            let _ = tray.set_menu(Some(menu));
-        }
-    }
+pub fn refresh(app: &AppHandle, settings: &AppSettings) -> Result<(), String> {
+    let tray = app.tray_by_id("main-tray").ok_or("菜单栏图标不可用")?;
+    let menu = build_menu(app, settings).map_err(|e| format!("无法创建菜单：{e}"))?;
+    tray.set_menu(Some(menu))
+        .map_err(|e| format!("无法更新菜单：{e}"))
 }
 
 fn dispatch(app: &AppHandle, id: &str) {
@@ -122,7 +137,7 @@ fn dispatch(app: &AppHandle, id: &str) {
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id("main-tray")
-        .menu(&build_menu(app)?)
+        .menu(&build_menu(app, &app.state::<SettingsStore>().snapshot())?)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -149,4 +164,72 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         ))?)
         .build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(settings: &AppSettings) -> Vec<Vec<&'static str>> {
+        visible_groups(settings)
+            .into_iter()
+            .map(|group| group.into_iter().map(|entry| entry.0).collect())
+            .collect()
+    }
+
+    #[test]
+    fn default_order_and_hidden_groups() {
+        let mut settings = AppSettings::default();
+        assert_eq!(
+            ids(&settings),
+            vec![
+                vec!["show"],
+                vec![
+                    "capture",
+                    "full",
+                    "long",
+                    "ocr",
+                    "silent",
+                    "screenshots",
+                    "pins"
+                ],
+                vec!["quick", "pause"],
+                vec!["settings", "logs", "about", "quit"],
+            ]
+        );
+        settings.tray_hidden_items = ["show", "full", "pins", "quick", "pause", "about"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(
+            ids(&settings),
+            vec![
+                vec!["capture", "long", "ocr", "silent", "screenshots"],
+                vec!["settings", "logs", "quit"],
+            ]
+        );
+        settings.tray_hidden_items = ids(&AppSettings::default())
+            .into_iter()
+            .flatten()
+            .map(String::from)
+            .collect();
+        assert_eq!(ids(&settings), vec![vec!["settings", "quit"]]);
+    }
+
+    #[test]
+    fn pause_title_and_shortcut_hints_follow_current_settings() {
+        let mut settings = AppSettings::default();
+        assert_eq!(visible_groups(&settings)[2][1].1, "暂停剪贴板监听");
+        settings.clipboard_paused = true;
+        settings.shortcuts.quick_panel = "F9".into();
+        let groups = visible_groups(&settings);
+        assert_eq!(
+            groups[2],
+            vec![
+                ("quick", "剪贴板快速面板", "F9"),
+                ("pause", "恢复剪贴板监听", "")
+            ]
+        );
+        settings.tray_hidden_items = vec!["pause".into()];
+        assert_eq!(ids(&settings)[2], ["quick"]);
+    }
 }
