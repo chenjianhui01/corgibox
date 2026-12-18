@@ -467,6 +467,10 @@ export async function markUnifiedCaptureOverlayPainted(
   await invoke("notify_unified_capture_overlay_painted", { id, displayId });
 }
 
+export async function releaseUnifiedCaptureOverlay(id: string, displayId: number) {
+  await invoke("release_unified_capture_overlay", { id, displayId });
+}
+
 export async function claimUnifiedCaptureOverlay(
   id: string,
   displayId: number,
@@ -636,16 +640,30 @@ export async function pinCapture(id: string): Promise<void> {
   await invoke("pin_capture", { id });
 }
 
-export async function pinCaptureSnapshotFromFile(
-  sourcePath: string,
-  width: number,
-  height: number,
-): Promise<void> {
-  await invoke("pin_capture_snapshot_from_file", {
-    sourcePath,
-    width,
-    height,
-  });
+export function readPinViewport() {
+  return invoke<{ x: number; y: number; width: number; height: number; scale: number }>(
+    "pin_viewport", { frame: null, content: null, fit: false },
+  );
+}
+
+type PinContent = { left: number; top: number; width: number; height: number };
+
+export function setPinFrame(bounds: (PinContent & {
+  x: number; y: number; w: number; h: number; fillsWindow: boolean;
+}) | null, layoutOnly = false) {
+  const frame = !layoutOnly && bounds
+    ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } : null;
+  const content = bounds && !bounds.fillsWindow
+    ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null;
+  return invoke<void>("pin_viewport", { frame, content, fit: !content });
+}
+
+export function setPinNotice(message: string) {
+  return invoke<void>("pin_notice", { message });
+}
+
+export function loadPinImage(id: string, reload: boolean) {
+  return invoke<{path: string; width: number; height: number}>("load_pin_image", { id, reload });
 }
 
 export async function readLogs(

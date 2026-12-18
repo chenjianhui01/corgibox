@@ -8,6 +8,8 @@ mod long_export;
 mod menu;
 mod native_selection;
 mod ocr;
+#[cfg(target_os = "macos")]
+mod pin;
 mod settings;
 mod source_app;
 mod storage;
@@ -286,7 +288,12 @@ pub fn run() {
             commands::get_editor_session,
             windows::get_capture_toast,
             commands::pin_capture,
-            commands::pin_capture_snapshot_from_file,
+            #[cfg(target_os = "macos")]
+            pin::load_pin_image,
+            #[cfg(target_os = "macos")]
+            pin::pin_viewport,
+            #[cfg(target_os = "macos")]
+            pin::pin_notice,
             commands::clear_logs,
             commands::open_logs_folder,
             commands::export_diagnostics,
@@ -300,6 +307,7 @@ pub fn run() {
             unified_capture_overlay::copy_overlay_color,
             unified_capture_overlay::get_unified_window_candidates,
             unified_capture_overlay::claim_unified_capture_overlay,
+            unified_capture_overlay::release_unified_capture_overlay,
             unified_capture_overlay::complete_unified_capture_selection,
             unified_capture_overlay::start_unified_long_capture,
             unified_capture_overlay::complete_unified_annotated_capture,

@@ -47,7 +47,7 @@ export const shortcutRows: Array<{
   {
     key: "longCapture",
     label: "长截图",
-    detail: "选择区域后向下滚动，拼接为一张长图",
+    detail: "选择区域后向上或向下滚动，自动识别并锁定拼接方向",
   },
   {
     key: "screenshotOcr",

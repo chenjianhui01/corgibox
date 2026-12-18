@@ -447,10 +447,19 @@ kbd {
   padding: 9px 0;
 }
 
+html.quick-panel-root,
+.quick-panel-root body,
+.quick-panel-root #root {
+  background: transparent;
+}
+
 .quick-panel {
-  height: 100vh;
+  position: relative;
+  height: 100%;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border-strong);
+  border-radius: 18px;
   font-size: 13px;
   -webkit-user-select: none;
   user-select: none;
@@ -1085,7 +1094,7 @@ kbd {
 }
 
 .quick-mask {
-  position: fixed;
+  position: absolute;
   inset: 0;
   display: grid;
   place-items: center;

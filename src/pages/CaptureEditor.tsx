@@ -35,7 +35,7 @@ import {
   getEditorSession,
   getCaptureImage,
   ocrRecognizeCapture,
-  pinCaptureSnapshotFromFile,
+  pinCapture,
   saveCaptureAnnotations,
   saveCaptureCopyFromFile,
   storeEditorSnapshot,
@@ -428,11 +428,7 @@ export function CaptureEditor() {
       return;
     }
     try {
-      await pinCaptureSnapshotFromFile(
-        sourcePath,
-        capture.width,
-        capture.height,
-      );
+      await pinCapture(capture.id);
       setStatus("当前截图已固定到桌面");
       await hideEditor();
     } catch (error) {

@@ -46,6 +46,7 @@ interface AnnotationCanvasProps {
   onHistoryChange?: (undoDepth: number, redoDepth: number) => void;
   onLoadError?: (message: string) => void;
   onMoveRequest?: () => void;
+  onBlankDoubleClick?: () => void;
   onReady?: () => void;
   onSelectionChange?: (selected: boolean) => void;
   onShapesChange?: (shapes: AnnotationShape[]) => void;
@@ -544,6 +545,7 @@ export const AnnotationCanvas = forwardRef<
     source,
     tool,
     active = true,
+    onBlankDoubleClick,
     color,
     lineWidth,
     fontSize,
@@ -599,12 +601,14 @@ export const AnnotationCanvas = forwardRef<
   useEffect(() => {
     activeRef.current = active;
     if (!active) {
+      if (moveState.current) shapesRef.current = moveState.current.originalShapes;
       draft.current = null;
       moveState.current = null;
       selectedIndexRef.current = null;
       setSelectedIndex(null);
       setTextDraft(null);
       callbacksRef.current.onSelectionChange?.(false);
+      if (baseCanvas.current) redraw();
     }
   }, [active]);
 
@@ -1293,6 +1297,11 @@ export const AnnotationCanvas = forwardRef<
     const completed = draft.current;
     draft.current = null;
     if (completed.tool === "highlight") updateDrawing(completed, event);
+    // 双击会先收到两次按下和松开，不把原地点击记为标注。
+    if (onBlankDoubleClick && completed.points.every((p) => pointDistance(p, completed.points[0]) < 1)) {
+      redraw();
+      return;
+    }
     if (
       completed.tool === "line" ||
       completed.tool === "ellipse" ||
@@ -1326,10 +1335,14 @@ export const AnnotationCanvas = forwardRef<
   };
 
   const handleDoubleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!active || tool !== "select") {
+    if (event.button !== 0 || textDraft || draft.current || moveState.current) return;
+    const point = pointFromEvent(event);
+    if (onBlankDoubleClick && (!active || (tool !== "number" && tool !== "text")) &&
+        topmostShapeIndex(shapesRef.current, point) === null) {
+      onBlankDoubleClick();
       return;
     }
-    const point = pointFromEvent(event);
+    if (!active || tool !== "select") return;
     for (let index = shapesRef.current.length - 1; index >= 0; index -= 1) {
       const shape = shapesRef.current[index];
       if (shape.tool !== "text" || !hitTestShape(shape, point)) {

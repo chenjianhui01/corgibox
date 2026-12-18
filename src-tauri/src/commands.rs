@@ -469,43 +469,8 @@ pub fn get_editor_session(
 #[tauri::command]
 pub fn pin_capture(app: AppHandle, id: String) -> Result<(), String> {
     let database = app.state::<Database>();
-    let activity = database.get_activity(&id)?;
-    let path = activity.path.ok_or_else(|| "截图文件不存在".to_string())?;
-    crate::windows::show_pinned_capture(
-        &app,
-        &id,
-        &path,
-        activity.width.unwrap_or(520),
-        activity.height.unwrap_or(360),
-    )
-}
-
-#[tauri::command]
-pub fn pin_capture_snapshot_from_file(
-    app: AppHandle,
-    source_path: String,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
-    let store = app.state::<LogStore>().inner().clone();
-    let pins_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?
-        .join("pins");
-    fs::create_dir_all(&pins_dir).map_err(|error| error.to_string())?;
-    let id = format!("pin-{}", chrono::Utc::now().timestamp_millis());
-    let path = pins_dir.join(format!("{id}.png"));
-    fs::hard_link(&source_path, &path)
-        .or_else(|_| fs::copy(&source_path, &path).map(|_| ()))
-        .map_err(|error| error.to_string())?;
-    if let Err(error) =
-        crate::windows::show_pinned_capture(&app, &id, &path.display().to_string(), width, height)
-    {
-        let _ = store.append(LogLevel::Error, "capture", &error);
-        return Err(error);
-    }
-    Ok(())
+    let image = database.rendered_image(&id)?;
+    crate::windows::show_pinned_capture(&app, &id, image.width, image.height)
 }
 
 #[tauri::command]

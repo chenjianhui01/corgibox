@@ -11,8 +11,7 @@ const EDITOR_TOOLBAR_WRAP_WIDTH: f64 = 880.0;
 const EDITOR_MAX_WIDTH: f64 = 960.0;
 const EDITOR_MAX_HEIGHT: f64 = 700.0;
 const EDITOR_MIN_WIDTH: f64 = 360.0;
-const PIN_MIN_WIDTH: f64 = 180.0;
-const PIN_MIN_HEIGHT: f64 = 120.0;
+const PIN_MIN_ZOOM: f64 = 0.1;
 const PIN_MAX_SCREEN_RATIO: f64 = 0.8;
 
 #[derive(Debug, Clone, Serialize)]
@@ -299,7 +298,6 @@ pub fn show_ocr_result(
 pub fn show_pinned_capture(
     app: &AppHandle,
     id: &str,
-    path: &str,
     width: u32,
     height: u32,
 ) -> Result<(), String> {
@@ -309,13 +307,7 @@ pub fn show_pinned_capture(
         return window.set_focus().map_err(|error| error.to_string());
     }
 
-    let url = format!(
-        "index.html?window=pin&id={}&path={}&width={}&height={}",
-        urlencoding(id),
-        urlencoding(path),
-        width,
-        height
-    );
+    let url = format!("index.html?window=pin&id={}", urlencoding(id));
     let monitor = app
         .cursor_position()
         .ok()
@@ -338,11 +330,11 @@ pub fn show_pinned_capture(
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
         .title("柯基盒贴图")
         .inner_size(pin_width, pin_height)
-        .min_inner_size(PIN_MIN_WIDTH, PIN_MIN_HEIGHT)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
-        .resizable(true)
+        // 边缘拖动与滚轮共用等比缩放，避免系统自由拉伸时留下透明边。
+        .resizable(false)
         .skip_taskbar(true)
         .accept_first_mouse(true)
         .build()
@@ -365,14 +357,14 @@ fn pinned_window_size(
     let max_height = monitor_height.max(1) as f64 / scale_factor * PIN_MAX_SCREEN_RATIO;
     let fit_scale = (max_width / logical_width)
         .min(max_height / logical_height)
-        .min(1.0);
+        .clamp(PIN_MIN_ZOOM, 1.0);
     (
-        (logical_width * fit_scale).max(PIN_MIN_WIDTH),
-        (logical_height * fit_scale).max(PIN_MIN_HEIGHT),
+        (logical_width * fit_scale).min(max_width).max(1.0),
+        (logical_height * fit_scale).min(max_height).max(1.0),
     )
 }
 
-fn sanitize_label(value: &str) -> String {
+pub(crate) fn sanitize_label(value: &str) -> String {
     value
         .chars()
         .map(|character| {
@@ -474,6 +466,15 @@ mod tests {
     }
 
     #[test]
+    fn pin_follows_small_images_and_clips_only_the_long_axis() {
+        assert_eq!(pinned_window_size(72, 52, 2560, 1440, 2.0), (36.0, 26.0));
+        assert_eq!(
+            pinned_window_size(1200, 32000, 2560, 1440, 2.0),
+            (60.0, 576.0)
+        );
+    }
+
+    #[test]
     fn fits_large_capture_inside_eighty_percent_of_monitor() {
         let (width, height) = pinned_window_size(6000, 4000, 2560, 1440, 1.0);
         assert!((width - 1728.0).abs() < 0.01);
@@ -523,6 +524,8 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
     .min_inner_size(580., 390.)
     .visible(false)
     .decorations(false)
+    .transparent(true)
+    .shadow(true)
     .always_on_top(true)
     .resizable(true)
     .skip_taskbar(true)

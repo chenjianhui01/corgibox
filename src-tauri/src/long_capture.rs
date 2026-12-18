@@ -13,6 +13,8 @@ use tauri::{AppHandle, Emitter, Manager};
 #[serde(rename_all = "camelCase")]
 struct LongCaptureResponse {
     id: String,
+    #[serde(default)]
+    cancelled: bool,
     parts: Option<Vec<ScrollPart>>,
     error: Option<String>,
 }
@@ -59,32 +61,28 @@ pub fn start_background_from_region(
             run_capture_from_region(&task_app, region, source_app)
         })
         .await;
+        if let Some(state) = app.try_state::<NativeSelectionState>() {
+            state.finish();
+        }
+        if restore_main_window && !matches!(result, Ok(Ok(Some(_)))) {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
+        }
         match result {
-            Ok(Ok(record)) => {
+            Ok(Ok(Some(record))) => {
                 let _ = app.emit("capture-completed", record);
             }
+            Ok(Ok(None)) => {} // 用户取消，不触发失败提示或写入历史。
             Ok(Err(error)) => {
                 let _ = store.append(LogLevel::Warn, "long_capture", &error);
-                if restore_main_window {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                    }
-                }
                 let _ = app.emit("capture-failed", error);
             }
             Err(error) => {
                 let message = format!("长截图任务异常：{error}");
                 let _ = store.append(LogLevel::Error, "long_capture", &message);
-                if restore_main_window {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                    }
-                }
                 let _ = app.emit("capture-failed", message);
             }
-        }
-        if let Some(state) = app.try_state::<NativeSelectionState>() {
-            state.finish();
         }
     });
 }
@@ -93,7 +91,7 @@ fn run_capture_from_region(
     app: &AppHandle,
     region: LongCaptureRegion,
     source_app: crate::source_app::SourceApp,
-) -> Result<CaptureRecord, String> {
+) -> Result<Option<CaptureRecord>, String> {
     let helper = find_helper().ok_or_else(|| "找不到长截图引擎".to_string())?;
     let timestamp = Utc::now();
     let id = format!(
@@ -119,6 +117,7 @@ fn run_capture_from_region(
     };
     let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
     let output = Command::new(helper)
+        .env("CORGIBOX_PARENT_PID", std::process::id().to_string())
         .arg("--scroll-region")
         .arg(payload)
         .output()
@@ -136,18 +135,9 @@ fn run_capture_from_region(
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    let response: LongCaptureResponse = serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("长截图响应无效：{error}"))?;
-    if response.id != id {
-        return Err("长截图响应 ID 不匹配".to_string());
-    }
-    if let Some(error) = response.error {
-        return Err(error);
-    }
-    let parts = response
-        .parts
-        .filter(|v| (1..=8).contains(&v.len()))
-        .ok_or_else(|| "长截图没有返回有效分段".to_string())?;
+    let Some(parts) = parse_scroll_response(&output.stdout, &id)? else {
+        return Ok(None);
+    };
     let mut captures = Vec::with_capacity(parts.len());
     for (index, part) in parts.iter().enumerate() {
         let expected = if index == 0 {
@@ -211,7 +201,7 @@ fn run_capture_from_region(
         database.set_capture_copied_to_clipboard(&first.id, true)?;
     }
     crate::windows::show_capture_editor(app, &first.id, &first.path, first.width, first.height)?;
-    Ok(CaptureRecord {
+    Ok(Some(CaptureRecord {
         id: first.id.clone(),
         path: first.path.clone(),
         mode: first.mode.clone(),
@@ -220,5 +210,46 @@ fn run_capture_from_region(
         height: first.height,
         copied_to_clipboard: Some(copied),
         preview_data_url: String::new(),
-    })
+    }))
+}
+
+fn parse_scroll_response(data: &[u8], id: &str) -> Result<Option<Vec<ScrollPart>>, String> {
+    let response: LongCaptureResponse =
+        serde_json::from_slice(data).map_err(|error| format!("长截图响应无效：{error}"))?;
+    if response.id != id {
+        return Err("长截图响应 ID 不匹配".to_string());
+    }
+    if response.cancelled {
+        return Ok(None);
+    }
+    if let Some(error) = response.error {
+        return Err(error);
+    }
+    let parts = response
+        .parts
+        .filter(|v| (1..=8).contains(&v.len()))
+        .ok_or_else(|| "长截图没有返回有效分段".to_string())?;
+    Ok(Some(parts))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_scroll_response;
+
+    #[test]
+    fn cancel_is_not_a_capture_or_failure() {
+        let response = br#"{"id":"test","cancelled":true}"#;
+        assert!(parse_scroll_response(response, "test").unwrap().is_none());
+        assert!(parse_scroll_response(response, "stale").is_err());
+        assert!(parse_scroll_response(br#"{"id":"test","parts":[]}"#, "test").is_err());
+        assert!(parse_scroll_response(br#"{"id":"test","error":"screen"}"#, "test").is_err());
+        let success = br#"{"id":"test","parts":[{"path":"img.png","width":320,"height":450}]}"#;
+        assert_eq!(
+            parse_scroll_response(success, "test")
+                .unwrap()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 }

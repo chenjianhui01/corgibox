@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import CoreImage
 import Darwin
@@ -30,6 +31,7 @@ struct CaptureResponse: Encodable {
     let error: String?
     let overlayHeld: Bool?
     var parts: [ScrollPart]? = nil
+    var cancelled: Bool? = nil
 }
 
 struct FreezePreviewRequest: Decodable {
@@ -2068,12 +2070,7 @@ struct ScreenCaptureSelectionCLI {
                     ScrollRegionRequest.self,
                     from: Data(CommandLine.arguments[2].utf8)
                 )
-                let response = await captureScrollRegion(
-                    request,
-                    application: application,
-                    startedAt: startedAt
-                )
-                emit(response)
+                ScrollRegionRunner(request: request, startedAt: startedAt).run(application)
             } catch {
                 emitError(id: "unknown", message: error.localizedDescription)
             }
@@ -2180,151 +2177,114 @@ struct ScreenCaptureSelectionCLI {
     }
 }
 
+// 独立长截图进程只处理一次请求。先启动 AppKit 事件循环，准备首帧时也能取消。
 @MainActor
-func captureScrollRegion(
-    _ request: ScrollRegionRequest,
-    application: NSApplication,
-    startedAt: TimeInterval
-) async -> CaptureResponse {
-    let screens = NSScreen.screens
-    var infos: [DisplayScreenInfo] = []
-    for screen in screens {
-        guard let displayId = screenNumber(screen) else { continue }
-        infos.append(
-            DisplayScreenInfo(
-                displayId: displayId,
-                logicalSize: screen.frame.size,
-                scale: screen.backingScaleFactor
-            )
-        )
+private final class ScrollRegionRunner {
+    private let request: ScrollRegionRequest
+    private let startedAt: TimeInterval
+    private var controller: ScrollCaptureController?
+    private var hotKey: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var localKeys: Any?
+
+    init(request: ScrollRegionRequest, startedAt: TimeInterval) {
+        self.request = request
+        self.startedAt = startedAt
     }
-    guard let screen = screens.first(where: { screenNumber($0) == request.displayId }) else {
-        return CaptureResponse(
-            id: request.id,
-            selectionPath: nil,
-            width: nil,
-            height: nil,
-            selectionX: nil,
-            selectionY: nil,
-            selectionWidth: nil,
-            selectionHeight: nil,
-            screenVisibleTop: nil,
-            screenVisibleBottom: nil,
-            action: "long",
-            error: "长截图显示器已断开",
-            overlayHeld: false
-        )
-    }
-    do {
-        let session = try await ScreenCaptureSession(screens: infos, excludingCurrentApplication: true)
-        let selection = NSRect(
-            x: request.selectionX,
-            y: request.selectionY,
-            width: request.selectionWidth,
-            height: request.selectionHeight
-        )
-        let regionImage = try await session.captureRegion(displayId: request.displayId, selection: selection)
-        let initialCapture = DisplayCapture(displayId: request.displayId, image: regionImage, logicalSize: selection.size)
-        let captureRequest = CaptureRequest(
-            id: request.id,
-            outputPath: request.outputPath,
-            mode: "scroll",
-            startedAtMs: nil
-        )
-        var response = CaptureResponse(
-            id: request.id,
-            selectionPath: nil,
-            width: nil,
-            height: nil,
-            selectionX: nil,
-            selectionY: nil,
-            selectionWidth: nil,
-            selectionHeight: nil,
-            screenVisibleTop: nil,
-            screenVisibleBottom: nil,
-            action: "long",
-            error: nil,
-            overlayHeld: false
-        )
-        let controller = ScrollCaptureController(
-            request: captureRequest,
-            session: session,
-            displayId: request.displayId,
-            selection: selection,
-            screenFrame: screen.frame,
-            initialCapture: initialCapture,
-            regionOnly: true
-        ) { result in
-            switch result {
-            case .success(let output):
-                response = CaptureResponse(
-                    id: request.id,
-                    selectionPath: output.path,
-                    width: output.width,
-                    height: output.height,
-                    selectionX: nil,
-                    selectionY: nil,
-                    selectionWidth: nil,
-                    selectionHeight: nil,
-                    screenVisibleTop: nil,
-                    screenVisibleBottom: nil,
-                    action: "long",
-                    error: nil,
-                    overlayHeld: false,
-                    parts: output.parts
-                )
-            case .failure(let error):
-                response = CaptureResponse(
-                    id: request.id,
-                    selectionPath: nil,
-                    width: nil,
-                    height: nil,
-                    selectionX: nil,
-                    selectionY: nil,
-                    selectionWidth: nil,
-                    selectionHeight: nil,
-                    screenVisibleTop: nil,
-                    screenVisibleBottom: nil,
-                    action: "long",
-                    error: error.localizedDescription,
-                    overlayHeld: false
-                )
-            }
-            // 独立 --scroll-region 进程在 AppKit 嵌套运行循环内完成，直接返回结果。
-            traceTiming("scroll-region finished", since: startedAt)
-            ScreenCaptureSelectionCLI.emit(response)
-            exit(0)
+
+    func run(_ application: NSApplication) {
+        // 主程序正常退出或崩溃时，即使主线程正在等待系统抓帧也不能留下浮窗。
+        let parent = ProcessInfo.processInfo.environment["CORGIBOX_PARENT_PID"]
+            .flatMap(Int32.init) ?? getppid()
+        guard parent > 1, getppid() == parent else { return }
+        let watch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit,
+                                                      queue: .global(qos: .userInitiated))
+        watch.setEventHandler { _exit(0) }
+        watch.resume()
+        defer { watch.cancel() }
+        guard getppid() == parent else { return }
+
+        installEscape()
+        defer { removeEscape() }
+        Task { @MainActor in
+            do { try await self.start() }
+            catch { self.complete(.failure(error)) }
         }
-        trace(
-            String(
-                format: "scroll-region start display=%u selection=%.1f,%.1f %.1fx%.1f",
-                request.displayId,
-                request.selectionX,
-                request.selectionY,
-                request.selectionWidth,
-                request.selectionHeight
-            )
+        withExtendedLifetime(self) { application.run() }
+    }
+
+    private func installEscape() {
+        // 滚动时焦点在目标应用。仅临时注册 Esc，不依赖辅助功能或输入监控权限。
+        let target = GetApplicationEventTarget()
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                 eventKind: UInt32(kEventHotKeyPressed))
+        let installed = InstallEventHandler(target, { _, _, context in
+            guard let context else { return OSStatus(eventNotHandledErr) }
+            MainActor.assumeIsolated {
+                Unmanaged<ScrollRegionRunner>.fromOpaque(context).takeUnretainedValue().cancel()
+            }
+            return noErr
+        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        let key = EventHotKeyID(signature: 0x43424F58, id: 1)
+        if installed != noErr || RegisterEventHotKey(UInt32(kVK_Escape), 0, key, target, 0, &hotKey) != noErr {
+            trace("scroll-region Esc unavailable; use cancel button")
+        }
+        localKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == kVK_Escape,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+            else { return event }
+            self?.cancel()
+            return nil
+        }
+    }
+
+    private func removeEscape() {
+        if let hotKey { UnregisterEventHotKey(hotKey); self.hotKey = nil }
+        if let handler { RemoveEventHandler(handler); self.handler = nil }
+        if let localKeys { NSEvent.removeMonitor(localKeys); self.localKeys = nil }
+    }
+
+    private func cancel() {
+        if let controller { controller.cancel() }
+        else { complete(.failure(ScrollCaptureError.cancelled)) }
+    }
+
+    private func start() async throws {
+        guard let screen = NSScreen.screens.first(where: { screenNumber($0) == request.displayId })
+        else { throw CaptureFailure.screen("长截图显示器已断开") }
+        let info = DisplayScreenInfo(displayId: request.displayId, logicalSize: screen.frame.size,
+                                     scale: screen.backingScaleFactor)
+        let session = try await ScreenCaptureSession(screens: [info], excludingCurrentApplication: true)
+        let selection = NSRect(x: request.selectionX, y: request.selectionY,
+                               width: request.selectionWidth, height: request.selectionHeight)
+        let image = try await session.captureRegion(displayId: request.displayId, selection: selection)
+        let capture = DisplayCapture(displayId: request.displayId, image: image, logicalSize: selection.size)
+        controller = ScrollCaptureController(
+            request: CaptureRequest(id: request.id, outputPath: request.outputPath, mode: "scroll", startedAtMs: nil),
+            session: session, displayId: request.displayId, selection: selection,
+            screenFrame: screen.frame, initialCapture: capture, regionOnly: true
+        ) { [weak self] result in self?.complete(result) }
+        controller?.onClose = { [weak self] in self?.removeEscape() }
+        traceTiming("scroll-region start", since: startedAt)
+        controller?.start()
+    }
+
+    private func complete(_ result: Result<ScrollCaptureOutput, Error>) {
+        removeEscape()
+        let output = try? result.get()
+        var error: String?
+        var cancelled = false
+        if case .failure(ScrollCaptureError.cancelled) = result { cancelled = true }
+        else if case .failure(let failure) = result { error = failure.localizedDescription }
+        let response = CaptureResponse(
+            id: request.id, selectionPath: output?.path, width: output?.width, height: output?.height,
+            selectionX: nil, selectionY: nil, selectionWidth: nil, selectionHeight: nil,
+            screenVisibleTop: nil, screenVisibleBottom: nil, action: "long",
+            error: error, overlayHeld: false, parts: output?.parts, cancelled: cancelled
         )
-        controller.start()
-        application.run()
         traceTiming("scroll-region finished", since: startedAt)
-        return response
-    } catch {
-        return CaptureResponse(
-            id: request.id,
-            selectionPath: nil,
-            width: nil,
-            height: nil,
-            selectionX: nil,
-            selectionY: nil,
-            selectionWidth: nil,
-            selectionHeight: nil,
-            screenVisibleTop: nil,
-            screenVisibleBottom: nil,
-            action: "long",
-            error: error.localizedDescription,
-            overlayHeld: false
-        )
+        ScreenCaptureSelectionCLI.emit(response)
+        exit(0)
     }
 }
 

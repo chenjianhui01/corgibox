@@ -1160,14 +1160,10 @@ fn dispatch_action(
             crate::ocr::start_background_capture_ocr(app.clone(), record.id.clone(), false);
             Ok(())
         }
-        UnifiedCaptureAction::Pin => crate::windows::show_pinned_capture(
-            app,
-            &record.id,
-            &record.path,
-            record.width,
-            record.height,
-        )
-        .map_err(|error| format!("贴图失败：{error}；截图已保留在历史记录")),
+        UnifiedCaptureAction::Pin => {
+            crate::windows::show_pinned_capture(app, &record.id, record.width, record.height)
+                .map_err(|error| format!("贴图失败：{error}；截图已保留在历史记录"))
+        }
         UnifiedCaptureAction::Save => save_capture_file(app, record),
         UnifiedCaptureAction::SilentOcr => {
             crate::ocr::start_background_capture_ocr_silent(app.clone(), record.id.clone());
@@ -1702,6 +1698,27 @@ pub async fn get_unified_window_candidates(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn release_unified_capture_overlay(
+    app: AppHandle,
+    id: String,
+    display_id: u32,
+) -> Result<(), String> {
+    let state = app.state::<UnifiedCaptureOverlayState>();
+    let mut guard = lock_session(&state);
+    let session = guard
+        .as_mut()
+        .filter(|s| s.id == id && !s.processing && s.selected_display_id == Some(display_id))
+        .ok_or("当前选区已失效")?;
+    app.emit(
+        "capture-overlay-v2-selected",
+        serde_json::json!({ "id": id, "displayId": null }),
+    )
+    .map_err(|error| error.to_string())?;
+    session.selected_display_id = None;
+    Ok(())
 }
 
 #[tauri::command]

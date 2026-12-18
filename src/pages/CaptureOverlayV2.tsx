@@ -27,6 +27,7 @@ import {
 } from "../components/AnnotationCanvas";
 import {
   claimUnifiedCaptureOverlay,
+  releaseUnifiedCaptureOverlay,
   closeUnifiedCaptureOverlay,
   completeUnifiedAnnotatedCapture,
   completeUnifiedCaptureSelection,
@@ -342,11 +343,11 @@ function OverlaySession({
   useEffect(() => {
     let dispose: (() => void) | undefined;
     let cancelled = false;
-    void listen<UnifiedCaptureFrameReadyEvent>(
+    void listen<{ id: string; displayId: number | null }>(
       "capture-overlay-v2-selected",
       (event) => {
         if (cancelled || event.payload.id !== initial.id) return;
-        const locked = event.payload.displayId !== displayId;
+        const locked = event.payload.displayId !== null && event.payload.displayId !== displayId;
         setSelectionLocked(locked);
         if (locked) {
           drag.current = null;
@@ -468,6 +469,42 @@ function OverlaySession({
           setSelection(null);
         }
       });
+  };
+  const cancelLayer = async () => {
+    if (activeAction && !pending.current) return;
+    pending.current = null;
+    setActiveAction(null);
+    setActionError("");
+    if (editing) {
+      setEditing(false);
+      return;
+    }
+    if (selectionLocked || claiming.current) return;
+    if (intent !== "region" || (!selection && !drag.current)) {
+      await closeUnifiedCaptureOverlay(payload.id);
+      return;
+    }
+    drag.current = null;
+    snapTarget.current = null;
+    setDragging(false);
+    if (claimed) {
+      claiming.current = true;
+      try {
+        await releaseUnifiedCaptureOverlay(payload.id, displayId);
+      } finally {
+        claiming.current = false;
+      }
+    }
+    setClaimed(false);
+    setHasEditor(false);
+    setEditorImage(null);
+    setAnnotationReady(false);
+    setHasAnnotations(false);
+    setHasSelectedAnnotation(false);
+    setEditorTool("rect");
+    setUndoDepth(0);
+    setRedoDepth(0);
+    setSelection(null);
   };
   const completeSelection = (action: UnifiedCaptureAction) => {
     if (
@@ -642,6 +679,10 @@ function OverlaySession({
   return (
     <main
       className={`capture-overlay-v2${interactive ? " is-ready" : ""}${selectionLocked ? " is-locked" : ""}`}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        void cancelLayer().catch(() => setActionError("取消失败，请按 Esc 退出截图"));
+      }}
       onPointerDown={(event) => {
         if (
           !interactive ||
@@ -804,10 +845,11 @@ function OverlaySession({
           <div
             className={`capture-overlay-v2-selection${adjustable ? " adjustable" : ""}`}
             onDoubleClick={(event) => {
-              if (adjustable && event.target === event.currentTarget)
+              if ((adjustable || intent === "fullscreen") && !hasEditor && event.target === event.currentTarget)
                 completeSelection("copy");
             }}
             style={{
+              pointerEvents: !hasEditor && intent === "fullscreen" ? "auto" : undefined,
               left: selection.x,
               top: selection.y,
               width: selection.width,
@@ -844,7 +886,7 @@ function OverlaySession({
                 top: selection.y,
                 width: selection.width,
                 height: selection.height,
-                pointerEvents: editing && annotationReady ? "auto" : "none",
+                pointerEvents: annotationReady ? "auto" : "none",
               }}
             >
               <AnnotationCanvas
@@ -852,6 +894,7 @@ function OverlaySession({
                 source={annotationSource}
                 tool={editorTool}
                 active={editing}
+                onBlankDoubleClick={() => completeSelection("copy")}
                 color={annotationStyle.color}
                 lineWidth={annotationStyle.lineWidth}
                 fontSize={annotationStyle.fontSize}

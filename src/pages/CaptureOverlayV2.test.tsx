@@ -10,6 +10,7 @@ import { CaptureOverlayV2 } from "./CaptureOverlayV2";
 
 const captureApi = vi.hoisted(() => ({
   claimUnifiedCaptureOverlay: vi.fn(),
+  releaseUnifiedCaptureOverlay: vi.fn(),
   overlayPointer: vi.fn(),
   sampleOverlayPixels: vi.fn(),
   copyOverlayColor: vi.fn(),
@@ -51,6 +52,7 @@ describe("统一截图覆盖层", () => {
     captureApi.overlayPointer.mockReset().mockResolvedValue(null);
     captureApi.sampleOverlayPixels.mockReset();
     captureApi.copyOverlayColor.mockReset().mockResolvedValue(undefined);
+    captureApi.releaseUnifiedCaptureOverlay.mockReset().mockResolvedValue(undefined);
     captureApi.claimUnifiedCaptureOverlay.mockReset();
     captureApi.claimUnifiedCaptureOverlay.mockResolvedValue(true);
     captureApi.closeUnifiedCaptureOverlay.mockReset();
@@ -372,6 +374,58 @@ describe("统一截图覆盖层", () => {
     );
     fireEvent.load(root.querySelector(".is-final")!);
   }
+
+  async function openMarkup() {
+    const root = await selectOnPreview();
+    loadOriginal(root);
+    fireEvent.click(screen.getByRole("button", {name:"编辑截图"}));
+    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-editor-canvas")).toHaveClass("is-ready"));
+    const canvas = root.querySelector("canvas")!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 100, 200, 100));
+    return {root, canvas};
+  }
+
+  it("右键逐级退回，释放选区后可重新框选，空白时退出", async () => {
+    const {root,canvas} = await openMarkup();
+    expect(fireEvent.contextMenu(canvas)).toBe(false);
+    expect(screen.getByRole("button",{name:"编辑截图"})).toBeEnabled();
+    expect(captureApi.releaseUnifiedCaptureOverlay).not.toHaveBeenCalled();
+    fireEvent.contextMenu(root);
+    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull());
+    expect(captureApi.releaseUnifiedCaptureOverlay).toHaveBeenCalledWith("freeze-1",1);
+    expect(captureApi.closeUnifiedCaptureOverlay).not.toHaveBeenCalled();
+    fireEvent.pointerDown(root,{clientX:130,clientY:220});
+    fireEvent.pointerUp(root,{clientX:410,clientY:420});
+    await screen.findByRole("button",{name:"编辑截图"});
+    expect(captureApi.claimUnifiedCaptureOverlay).toHaveBeenCalledTimes(2);
+    fireEvent.contextMenu(root);
+    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull());
+    fireEvent.contextMenu(root);
+    expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledOnce();
+  });
+
+  it("双击标注不复制，双击空白复制当前遮挡结果", async () => {
+    const {canvas} = await openMarkup();
+    fireEvent.click(screen.getByRole("button",{name:"实色遮挡"}));
+    fireEvent.pointerDown(canvas,{button:0,clientX:75,clientY:125});
+    fireEvent.pointerMove(canvas,{clientX:125,clientY:150});
+    fireEvent.pointerUp(canvas,{clientX:125,clientY:150});
+    fireEvent.doubleClick(canvas,{clientX:95,clientY:130});
+    expect(captureApi.completeUnifiedAnnotatedCapture).not.toHaveBeenCalled();
+    fireEvent.doubleClick(canvas,{clientX:180,clientY:165});
+    await waitFor(() => expect(captureApi.completeUnifiedAnnotatedCapture).toHaveBeenCalledOnce());
+    expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
+    expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledOnce();
+  });
+
+  it("右键取消等待原图的复制，不会在原图就绪后误复制", async () => {
+    const root = await selectOnPreview();
+    fireEvent.doubleClick(root.querySelector(".capture-overlay-v2-selection")!);
+    fireEvent.contextMenu(root);
+    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull());
+    loadOriginal(root);
+    expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
+  });
 
   it.each(["Enter", "⌘C", "双击"])(
     "%s 在预览阶段只排队一次，原图就绪后复制",
