@@ -30,7 +30,7 @@ export interface AnnotationCanvasSource {
 
 export interface AnnotationCanvasHandle {
   deleteSelected(): void;
-  exportPng(): Promise<Uint8Array>;
+  exportPng(write?: (part: Uint8Array) => Promise<void>): Promise<Uint8Array>;
   getShapes(): AnnotationShape[];
   redo(): void;
   undo(): void;
@@ -1016,7 +1016,7 @@ export const AnnotationCanvas = forwardRef<
     ref,
     () => ({
       deleteSelected,
-      async exportPng() {
+      async exportPng(write) {
         if (draft.current || moveState.current)
           throw new Error("请先完成当前标注");
         const base = baseCanvas.current;
@@ -1025,7 +1025,8 @@ export const AnnotationCanvas = forwardRef<
           strip.width = base.naturalWidth;
           const committed = shapesRef.current;
           try {
-            return await exportStrips(
+            if (!write) throw new Error("缺少长图输出目标");
+            await exportStrips(
               base.naturalWidth,
               base.naturalHeight,
               (top, rows) => {
@@ -1044,7 +1045,9 @@ export const AnnotationCanvas = forwardRef<
                 for (const shape of committed) paintShape(ctx, shape);
                 return ctx.getImageData(0, 0, strip.width, rows).data;
               },
+              write,
             );
+            return new Uint8Array();
           } finally {
             strip.width = strip.height = 0;
           }

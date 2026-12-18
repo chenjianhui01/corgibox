@@ -40,6 +40,32 @@ pub fn excluded_source(rules: &[String], origin: Option<&str>) -> bool {
     false
 }
 
+// 优先采用粘贴板声明的来源，未声明时才使用轮询瞬间的前台应用。
+pub fn clipboard_source(icon_dir: &Path, origin: Option<&str>) -> SourceApp {
+    let Some(id) = origin.map(str::trim).filter(|id| {
+        id.contains('.')
+            && id.len() <= 255
+            && id
+                .bytes()
+                .all(|v| v.is_ascii_alphanumeric() || b".-_".contains(&v))
+    }) else {
+        return current_source_app(icon_dir);
+    };
+    objc2::rc::autoreleasepool(|_| {
+        let apps = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &objc2_foundation::NSString::from_str(id),
+        );
+        if let Some(app) = apps.firstObject() {
+            return source_app_from_application(&app, icon_dir);
+        }
+        SourceApp {
+            name: Some(id.into()),
+            bundle_id: Some(id.into()),
+            icon_path: None,
+        }
+    })
+}
+
 #[cfg(target_os = "macos")]
 pub fn current_source_app(icon_dir: &Path) -> SourceApp {
     use objc2_app_kit::NSWorkspace;

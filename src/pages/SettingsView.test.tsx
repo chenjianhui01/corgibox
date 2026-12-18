@@ -344,6 +344,24 @@ describe("设置页", () => {
     );
   });
 
+  it("开启自动清理先预览，取消不会保存或删除", async () => {
+    api.confirmAction.mockResolvedValueOnce(false);
+    render(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));
+    fireEvent.change(await screen.findByLabelText("自动清理历史策略"), {
+      target: { value: "30" },
+    });
+    fireEvent.click(screen.getByText("保存设置"));
+    await waitFor(() =>
+      expect(api.confirmAction).toHaveBeenCalledWith(
+        expect.stringContaining("预计删除 8 条"),
+        "确认自动清理策略",
+      ),
+    );
+    expect(api.updateAppSettings).not.toHaveBeenCalled();
+    expect(api.cleanupHistoryBefore).not.toHaveBeenCalled();
+  });
+
   it("显示最近一次自动清理结果", async () => {
     render(<SettingsView />);
     fireEvent.click(screen.getByRole("button", { name: "历史与存储" }));

@@ -133,6 +133,11 @@ export const choices = {
   ],
   clipboard: [
     ["monitorText", "记录剪贴板文本", "关闭后不再读取新的文本内容。"],
+    [
+      "recordOcrCopies",
+      "记录截图 OCR 复制的文字",
+      "默认关闭。开启后，复制的识别结果也会按剪贴板监听和过滤规则记录。",
+    ],
     ["monitorImages", "记录剪贴板图片", "关闭后跳过图片读取和保存。"],
   ],
 } as const;
@@ -166,6 +171,7 @@ const aliases: Record<string, string> = {
   ocrCopy: "OCR自动复制 识别后复制 文字识别",
   monitorText: "文本监听 文字 复制文本",
   monitorImages: "图片监听 复制图片 图像",
+  recordOcrCopies: "OCR剪贴板 重复记录 识别文字入库",
   screenRecording: "录屏 屏幕捕捉 截图权限",
   accessibility: "自动滚动 辅助权限 粘贴到原应用",
   silentScreenshotOcr: "静默OCR 静默识别",
@@ -465,6 +471,30 @@ export const entries: readonly Entry[] = [
     id: "version",
     label: "应用版本",
     aliases: "当前版本 版本号",
+  },
+  {
+    tab: "about",
+    id: "check-update",
+    label: "检查更新",
+    aliases: "手动检查更新 版本更新 新版本 升级 官网下载",
+  },
+  {
+    tab: "about",
+    id: "auto-update",
+    label: "自动检查更新",
+    aliases: "自动更新 自动升级 更新提醒",
+  },
+  {
+    tab: "about",
+    id: "website",
+    label: "官方网站",
+    aliases: "官网 主页 安装指南 官网下载",
+  },
+  {
+    tab: "about",
+    id: "feedback",
+    label: "问题反馈",
+    aliases: "反馈邮件 邮箱 联系作者 联系我们 写邮件反馈 hicorgihome@163.com",
   },
 ];
 

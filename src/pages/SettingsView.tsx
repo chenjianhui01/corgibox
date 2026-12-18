@@ -20,14 +20,14 @@ import {
   useRuntimeStatus,
 } from "../components/RuntimeStatus";
 import { Select, FailureNotice } from "../components/Controls";
+import { AboutSettings } from "./AboutSettings";
 import { LogsView } from "./LogsView";
 import { TrayMenuSettings } from "./TrayMenuSettings";
-import { StorageSettings } from "./StorageSettings";
+import { StorageSettings, formatBytes } from "./StorageSettings";
 import { useAppEvent } from "../lib/useAppEvent";
 
 import {
   Settings2,
-  BadgeCheck,
   Check,
   Clipboard,
   KeyRound,
@@ -44,6 +44,8 @@ import { missingTranslationSetting } from "../lib/translationSetup";
 import { useEffect, useMemo, useState, useRef } from "react";
 import {
   appInfo,
+  confirmAction,
+  previewHistoryCleanup,
   isTauri,
   defaultAppSettings,
   defaultTranslationModelConfig,
@@ -120,6 +122,7 @@ const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
   clipboard: [
     "monitorText",
     "monitorImages",
+    "recordOcrCopies",
     "clipboardIntervalMs",
     "clipboardExcludedApps",
   ],
@@ -531,6 +534,33 @@ export function SettingsView({
         setTranslationConfig(saved);
         setApiKey("");
       } else if (persisted && settings) {
+        if (
+          tab === "storage" &&
+          settings.historyAutoCleanupDays > 0 &&
+          (settings.historyAutoCleanupDays !==
+            persisted.historyAutoCleanupDays ||
+            settings.historyPreserveFavorites !==
+              persisted.historyPreserveFavorites ||
+            settings.historyPreservePinned !== persisted.historyPreservePinned)
+        ) {
+          const days = settings.historyAutoCleanupDays;
+          const preview = await previewHistoryCleanup(
+            days,
+            settings.historyPreserveFavorites,
+            settings.historyPreservePinned,
+          );
+          const rules = [
+            settings.historyPreserveFavorites ? "保留收藏" : "不保护收藏",
+            settings.historyPreservePinned ? "保留置顶" : "不保护置顶",
+          ].join("，");
+          if (
+            !(await confirmAction(
+              `清理早于 ${days} 天的全部历史，${rules}。按当前数据预计删除 ${preview.activityCount} 条，释放 ${formatBytes(preview.estimatedBytes)}。保存时不会删除记录，下一次启动时将按当时的记录执行，之后每 24 小时执行一次。删除后无法撤销。`,
+              "确认自动清理策略",
+            ))
+          )
+            return;
+        }
         const saved = await updateAppSettings(
           mergeGroup(persisted, settings, tab),
         );
@@ -635,29 +665,7 @@ export function SettingsView({
       {tab === "logs" ? (
         active && <LogsView />
       ) : tab === "about" ? (
-        <section
-          className="settings-section"
-          aria-labelledby="version-settings"
-          data-setting="version"
-        >
-          <div className="settings-section-heading">
-            <span className="settings-section-icon">
-              <BadgeCheck size={18} />
-            </span>
-            <div>
-              <h2 id="version-settings">应用版本</h2>
-              <p>当前运行的 CorgiBox 构建版本。</p>
-            </div>
-          </div>
-          <div className="version-summary">
-            <div className="version-current">
-              <span>当前版本</span>
-              <strong>
-                {currentVersion ? `v${currentVersion}` : "正在读取…"}
-              </strong>
-            </div>
-          </div>
-        </section>
+        <AboutSettings currentVersion={currentVersion} />
       ) : !ready ? (
         failure ? (
           <div role="alert" className="settings-status is-error">
@@ -784,7 +792,7 @@ export function SettingsView({
                     <input
                       aria-label={label}
                       type="checkbox"
-                      checked={settings[key] ?? true}
+                      checked={settings[key] ?? key !== "recordOcrCopies"}
                       onChange={(e) =>
                         setSettings({ ...settings, [key]: e.target.checked })
                       }

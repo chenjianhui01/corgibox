@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   Copy,
   Download,
@@ -354,16 +354,28 @@ export function CaptureEditor() {
         if (copy) await copyCaptureFile(saved.path);
         return saved.path;
       }
-      const bytes = await canvas.exportPng();
-      if (current !== canvas.getShapes()) throw new Error("标注已变化，请重试");
-      const path = await storeEditorSnapshot(
-        capture.id,
-        bytes,
-        saved.version,
-        copy,
-      );
-      saved.path = path;
-      return path;
+      let token: string | undefined;
+      try {
+        const bytes = await canvas.exportPng(async (part) => {
+          token ??= await invoke<string>("begin_long_export", {
+            id: capture.id,
+            version: saved.version,
+          });
+          await invoke("append_long_export", part, {
+            headers: { "x-export-id": token },
+          });
+        });
+        if (current !== canvas.getShapes())
+          throw new Error("标注已变化，请重试");
+        const path = token
+          ? await invoke<string>("finish_long_export", { token, copy })
+          : await storeEditorSnapshot(capture.id, bytes, saved.version, copy);
+        token = undefined;
+        saved.path = path;
+        return path;
+      } finally {
+        if (token) await invoke("abort_long_export", { token }).catch(() => {});
+      }
     } catch (error) {
       setStatus("生成当前图片失败：" + String(error));
       return null;
@@ -494,7 +506,8 @@ export function CaptureEditor() {
     <main className="editor-page" onPointerDown={handleBackgroundPointerDown}>
       <section className="editor-stage">
         <span className="editor-status">
-          {part && "长截图 " + part[1] + "/" + part[2] + " · 所有分段已保存到历史 · "}
+          {part &&
+            "长截图 " + part[1] + "/" + part[2] + " · 所有分段已保存到历史 · "}
           {status}
         </span>
         <div className="editor-scroll-area">

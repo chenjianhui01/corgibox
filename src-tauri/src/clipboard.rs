@@ -35,8 +35,7 @@ pub struct ClipboardMonitorState {
     wake: Arc<Condvar>,
     gate: Arc<Mutex<MonitorGate>>,
     interval_ms: Arc<AtomicU64>,
-    suppressed_hash: Arc<Mutex<Option<String>>>,
-    own_png_change: Arc<Mutex<Option<i64>>>,
+    own_change: Arc<Mutex<Option<i64>>>,
 }
 
 impl ClipboardMonitorState {
@@ -69,15 +68,36 @@ impl ClipboardMonitorState {
     pub fn copy_png(&self, bytes: Vec<u8>) -> bool {
         objc2::rc::autoreleasepool(|_| {
             let board = objc2_app_kit::NSPasteboard::generalPasteboard();
-            let mut own = self.own_png_change.lock().unwrap();
+            let mut own = self.own_change.lock().unwrap();
             *own = write_png(&board, bytes);
             own.is_some()
         })
     }
 
-    pub fn suppress_hash(&self, hash: String) {
-        *self.suppressed_hash.lock().unwrap() = Some(hash);
+    pub fn copy_text(&self, text: &str, record: bool) -> Result<(), String> {
+        let mut own = self.own_change.lock().unwrap();
+        let count = objc2::rc::autoreleasepool(|_| {
+            write_text(&objc2_app_kit::NSPasteboard::generalPasteboard(), text)
+        })
+        .ok_or_else(|| "写入系统剪贴板失败".to_string())?;
+        *own = (!record).then_some(count);
+        Ok(())
     }
+
+    pub fn copy_pixels(&self, image: image::RgbaImage) -> Result<(), String> {
+        let mut own = self.own_change.lock().unwrap();
+        crate::capture::write_clipboard_pixels(image)?;
+        *own = clipboard_change_count();
+        Ok(())
+    }
+}
+
+fn write_text(board: &objc2_app_kit::NSPasteboard, text: &str) -> Option<i64> {
+    let value = objc2_foundation::NSString::from_str(text);
+    let count = board.clearContents();
+    board
+        .setString_forType(&value, unsafe { objc2_app_kit::NSPasteboardTypeString })
+        .then_some(count as i64)
 }
 
 #[cfg(target_os = "macos")]
@@ -108,8 +128,7 @@ pub fn start_monitor(
             ..Default::default()
         })),
         interval_ms: interval_ms.clone(),
-        suppressed_hash: Arc::new(Mutex::new(None)),
-        own_png_change: Arc::new(Mutex::new(None)),
+        own_change: Arc::new(Mutex::new(None)),
     };
     let monitor = state.clone();
     let source_icons_dir = app
@@ -201,14 +220,9 @@ impl ClipboardMonitorState {
         generation: u64,
         change: Option<i64>,
     ) -> Result<Option<String>, String> {
-        if change.is_some() && self.own_png_change.lock().unwrap().take() == change {
+        if change.is_some() && *self.own_change.lock().unwrap() == change {
             return Ok(None);
         }
-        let detect_source = || {
-            source_icons_dir
-                .map(crate::source_app::current_source_app)
-                .unwrap_or_default()
-        };
         // 先检查系统类型和来源，再读取内容或缓存图标。
         let Some(origin) = pasteboard_origin() else {
             return Ok(None);
@@ -225,6 +239,11 @@ impl ClipboardMonitorState {
         {
             return Ok(None);
         }
+        let detect_source = || {
+            source_icons_dir
+                .map(|dir| crate::source_app::clipboard_source(dir, origin.as_deref()))
+                .unwrap_or_default()
+        };
         let still_current = || {
             self.gate.lock().unwrap().generation == generation && clipboard_change_count() == change
         };
@@ -244,9 +263,6 @@ impl ClipboardMonitorState {
                         return Ok(None);
                     }
                     let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
-                    if consume_suppressed(&self.suppressed_hash, &hash) {
-                        return Ok(None);
-                    }
                     let source = detect_source();
                     if !still_current() || source.excluded(&excluded) {
                         return Ok(None);
@@ -267,6 +283,11 @@ impl ClipboardMonitorState {
         if !image_enabled {
             return Ok(None);
         }
+        // 图片解码可能耗时，先确定来源，避免把解码期间切换到的应用记为来源。
+        let source = detect_source();
+        if source.excluded(&excluded) || !still_current() {
+            return Ok(None);
+        }
         let Ok(image) = clipboard.get_image() else {
             return Ok(None);
         };
@@ -274,11 +295,7 @@ impl ClipboardMonitorState {
             return Ok(None);
         }
         let hash = blake3::hash(&image.bytes).to_hex().to_string();
-        if consume_suppressed(&self.suppressed_hash, &hash) {
-            return Ok(None);
-        }
-        let source = detect_source();
-        if !still_current() || source.excluded(&excluded) {
+        if !still_current() {
             return Ok(None);
         }
         let Some(buffer) = image::RgbaImage::from_raw(
@@ -349,15 +366,6 @@ fn clipboard_change_count() -> Option<i64> {
     None
 }
 
-fn consume_suppressed(suppressed: &Mutex<Option<String>>, current_hash: &str) -> bool {
-    let mut guard = suppressed.lock().unwrap();
-    let matched = guard.as_deref() == Some(current_hash);
-    if guard.is_some() {
-        *guard = None;
-    }
-    matched
-}
-
 pub fn should_ignore_text(text: &str) -> bool {
     static SECRET_PATTERNS: OnceLock<Regex> = OnceLock::new();
     let patterns = SECRET_PATTERNS.get_or_init(|| {
@@ -416,6 +424,17 @@ mod tests {
             Some("org.Test")
         ));
     }
+    #[test]
+    fn internal_text_skips_only_its_own_change() {
+        objc2::rc::autoreleasepool(|_| {
+            let board = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+            let first = write_text(&board, "柯基盒").unwrap();
+            assert_eq!(first, board.changeCount() as i64);
+            assert_ne!(first, write_text(&board, "柯基盒").unwrap());
+            board.clearContents();
+        });
+    }
+
     #[test]
     fn png_round_trip_uses_an_isolated_pasteboard() {
         use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG};

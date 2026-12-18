@@ -1046,43 +1046,20 @@ async fn complete_prepared_capture(
         );
         record.copied_to_clipboard = Some(copied);
 
+        // 等待历史事务提交，缩略图仍在后台生成。失败时不再误报已保存。
+        insert_capture_history(&app, &database, &record, &source_app).await?;
         let history_app = app.clone();
-        let history_store = store.clone();
-        let history_database = database.clone();
         let history_record = record.clone();
-        let history_source_app = source_app.clone();
+        let history_store = store.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let started = Instant::now();
-            match persist_capture_history(
-                &history_database,
-                &history_record,
-                &image,
-                &history_source_app,
-            ) {
-                Ok(()) => {
-                    let _ = history_app.emit("capture-completed", &history_record);
-                    let _ = history_store.append(
-                        LogLevel::Info,
-                        "capture",
-                        &format!(
-                            "capture history persisted action={:?} capture={} duration_ms={}",
-                            action,
-                            history_record.id,
-                            started.elapsed().as_millis()
-                        ),
-                    );
-                }
-                Err(error) => {
-                    let _ = history_store.append(
-                        LogLevel::Error,
-                        "capture",
-                        &format!(
-                            "capture history persistence failed action={:?} capture={}: {error}",
-                            action, history_record.id
-                        ),
-                    );
-                }
+            if let Err(error) = database.save_capture_preview(&history_record.id, &image) {
+                let _ = history_store.append(
+                    LogLevel::Warn,
+                    "capture",
+                    &format!("preview pending: {error}"),
+                );
             }
+            let _ = history_app.emit("capture-completed", &history_record);
         });
 
         dispatch_action(&app, action, &record)?;
@@ -1090,14 +1067,14 @@ async fn complete_prepared_capture(
             LogLevel::Info,
             "capture",
             &format!(
-                "overlay-v2 action applied action={:?} capture={} width={} height={} history=deferred",
+                "overlay-v2 action applied action={:?} capture={} width={} height={} history=committed",
                 action, record.id, record.width, record.height
             ),
         );
         return Ok(record);
     }
 
-    insert_capture_history(&database, &record, &source_app)?;
+    insert_capture_history(&app, &database, &record, &source_app).await?;
     // 静默 OCR 只应复制识别到的文字，不能提前用截图覆盖剪贴板。
     let copy_image = !matches!(action, UnifiedCaptureAction::SilentOcr)
         && app
@@ -1126,36 +1103,33 @@ async fn complete_prepared_capture(
     Ok(finalized)
 }
 
-fn insert_capture_history(
-    database: &Database,
-    record: &CaptureRecord,
-    source_app: &SourceApp,
-) -> Result<(), String> {
-    database
-        .insert_capture(NewCapture {
-            id: record.id.clone(),
-            path: record.path.clone(),
-            mode: record.mode.clone(),
-            width: record.width,
-            height: record.height,
-            copied_to_clipboard: record.copied_to_clipboard.unwrap_or(false),
-            created_at: record.captured_at.clone(),
-            source_app_name: source_app.name.clone(),
-            source_app_bundle_id: source_app.bundle_id.clone(),
-            source_app_icon_path: source_app.icon_path.clone(),
-        })
-        .map(|_| ())
+fn history_item(record: &CaptureRecord, source_app: &SourceApp) -> NewCapture {
+    NewCapture {
+        id: record.id.clone(),
+        path: record.path.clone(),
+        mode: record.mode.clone(),
+        width: record.width,
+        height: record.height,
+        copied_to_clipboard: record.copied_to_clipboard.unwrap_or(false),
+        created_at: record.captured_at.clone(),
+        source_app_name: source_app.name.clone(),
+        source_app_bundle_id: source_app.bundle_id.clone(),
+        source_app_icon_path: source_app.icon_path.clone(),
+    }
 }
 
-fn persist_capture_history(
+async fn insert_capture_history(
+    app: &AppHandle,
     database: &Database,
     record: &CaptureRecord,
-    image: &image::DynamicImage,
     source_app: &SourceApp,
 ) -> Result<(), String> {
-    insert_capture_history(database, record, source_app)?;
-    database.save_capture_preview(&record.id, image)?;
-    Ok(())
+    let item = history_item(record, source_app);
+    let db = database.clone();
+    let owner = app.clone();
+    tauri::async_runtime::spawn_blocking(move || capture::commit_captures(&owner, &db, &[item]))
+        .await
+        .map_err(|_| "截图历史保存任务异常，请重试".to_string())?
 }
 
 fn dispatch_action(
@@ -2365,7 +2339,11 @@ mod tests {
         let prepared =
             create_annotated_capture(directory.path(), "region", bytes.into_inner()).unwrap();
         let record = prepared.record;
-        persist_capture_history(&database, &record, &prepared.image, &SourceApp::default())
+        database
+            .insert_capture_batch(&[history_item(&record, &SourceApp::default())])
+            .unwrap();
+        database
+            .save_capture_preview(&record.id, &prepared.image)
             .unwrap();
 
         assert_eq!((record.width, record.height), (12, 8));

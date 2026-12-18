@@ -277,6 +277,7 @@ export interface TranslationModelConfig extends LanguagePreferences {
 export interface AppSettings {
   captureCopy?: boolean;
   ocrCopy?: boolean;
+  recordOcrCopies?: boolean;
   capturePrewarm?: boolean;
   windowSnap?: boolean;
   monitorText?: boolean;

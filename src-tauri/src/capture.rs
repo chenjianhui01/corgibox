@@ -53,7 +53,13 @@ fn finalize_capture(
     database
         .set_capture_copied_to_clipboard(&record.id, copied_to_clipboard)
         .map_err(|e| format!("更新截图状态失败：{e}"))?;
-    preview?;
+    if let Err(error) = preview {
+        let _ = store.append(
+            LogLevel::Warn,
+            "capture",
+            &format!("preview pending: {error}"),
+        );
+    }
     record.preview_data_url.clear();
     let _ = store.append(
         LogLevel::Info,
@@ -88,11 +94,7 @@ pub fn copy_capture_image_to_clipboard(
 }
 
 pub fn copy_pixels(app: &AppHandle, rgba: image::RgbaImage) -> Result<(), String> {
-    let hash = write_clipboard_pixels(rgba)?;
-    if let Some(state) = app.try_state::<ClipboardMonitorState>() {
-        state.suppress_hash(hash);
-    }
-    Ok(())
+    app.state::<ClipboardMonitorState>().copy_pixels(rgba)
 }
 
 #[cfg(target_os = "macos")]
@@ -106,10 +108,9 @@ pub fn request_screen_capture_access() -> bool {
     true
 }
 
-pub fn write_clipboard_pixels(rgba: image::RgbaImage) -> Result<String, String> {
+pub fn write_clipboard_pixels(rgba: image::RgbaImage) -> Result<(), String> {
     let (width, height) = rgba.dimensions();
     let raw = rgba.into_raw();
-    let hash = blake3::hash(&raw).to_hex().to_string();
     let data = ImageData {
         width: width as usize,
         height: height as usize,
@@ -119,5 +120,80 @@ pub fn write_clipboard_pixels(rgba: image::RgbaImage) -> Result<String, String> 
     Clipboard::new()
         .and_then(|mut c| c.set_image(data))
         .map_err(|e| e.to_string())?;
-    Ok(hash)
+    Ok(())
+}
+
+pub fn commit_captures(
+    app: &AppHandle,
+    db: &Database,
+    items: &[crate::storage::NewCapture],
+) -> Result<(), String> {
+    if db.insert_capture_batch(items).is_ok() {
+        return Ok(());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    let Err(error) = db.insert_capture_batch(items) else {
+        return Ok(());
+    };
+    let _ = app.state::<LogStore>().append(
+        LogLevel::Error,
+        "capture",
+        &format!("history commit failed after retry: {error}"),
+    );
+    let mut recovered = 0;
+    if let Ok(dir) = app.path().app_data_dir() {
+        for item in items {
+            if recover_image(&dir, std::path::Path::new(&item.path)).is_ok() {
+                recovered += 1;
+            }
+        }
+    }
+    let message = if recovered == items.len() {
+        "截图历史保存失败，原图已移至数据目录的 Recovery 文件夹"
+    } else {
+        "截图历史保存失败，请立即检查数据目录的 captures 和 Recovery 文件夹"
+    };
+    let _ = crate::windows::show_capture_toast(
+        app,
+        message,
+        "error",
+        8500,
+        Some("打开目录"),
+        Some("openDataFolder"),
+    );
+    Err(message.into())
+}
+
+fn recover_image(root: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    let folder = root.join("Recovery");
+    std::fs::create_dir_all(&folder)?;
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+    // 不覆盖同名文件。原图和恢复目录在同一应用数据卷。
+    let target = folder.join(format!(
+        "{}-{}",
+        rand::random::<u64>(),
+        name.to_string_lossy()
+    ));
+    std::fs::rename(path, target)
+}
+
+#[test]
+fn recovery_survives_startup_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path().into()).unwrap();
+    std::fs::create_dir_all(dir.path().join("captures")).unwrap();
+    let file = dir.path().join("captures/shot.png");
+    std::fs::write(&file, b"original").unwrap();
+    recover_image(dir.path(), &file).unwrap();
+    db.cleanup_startup_files_before(std::time::SystemTime::now())
+        .unwrap();
+    let saved = dir
+        .path()
+        .join("Recovery")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(saved.path()).unwrap(), b"original");
 }

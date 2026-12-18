@@ -2032,19 +2032,77 @@ select:focus-visible {
   gap: 16px;
 }
 
-.version-current {
-  display: grid;
-  gap: 3px;
+.about-links {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.version-current span {
+.version-summary button {
+  flex-shrink: 0;
+  min-width: 112px;
+}
+
+.about-settings .brand-mark {
+  width: 50px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.about-settings .settings-section-heading {
+  align-items: center;
+}
+
+.about-settings .settings-section-heading p,
+.about-settings .clipboard-pause-setting span,
+.update-status small {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
-.version-current strong {
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
+.update-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--success);
+}
+
+.update-status:empty {
+  display: none;
+}
+
+.about-error {
+  color: var(--danger);
+}
+
+.feedback-address {
+  user-select: text;
+  cursor: text;
+  font-size: 13px;
+}
+
+.update-release {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 15px;
+  border-radius: 8px;
+}
+
+.sidebar nav .update-link,
+.update-release {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 13px;
+}
+
+.update-release strong {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
 }
 
 .settings-actions {

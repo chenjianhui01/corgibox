@@ -25,7 +25,7 @@ import type {
   HistoryMaintenanceStatus,
   StorageSummary,
 } from "../types";
-function formatBytes(bytes: number) {
+export function formatBytes(bytes: number) {
   if (bytes < 1024) {
     return `${bytes} B`;
   }
@@ -430,7 +430,8 @@ export function StorageSettings({
               <div>
                 <strong>自动维护</strong>
                 <span>
-                  默认关闭。开启后应用启动时会清理超过保留期限的历史记录，收藏和置顶可按下方规则保护。
+                  保存时不会删除记录。新策略从下次启动开始执行，之后每 24
+                  小时执行一次。关闭后停止后续自动清理。
                 </span>
               </div>
               <div
@@ -446,7 +447,7 @@ export function StorageSettings({
                     ? maintenanceStatus.success
                       ? `${formatDateTime(maintenanceStatus.lastRunAt)} · 删除 ${maintenanceStatus.deletedActivities} 条 · 释放 ${formatBytes(maintenanceStatus.releasedBytes)}`
                       : `${formatDateTime(maintenanceStatus.lastRunAt)} · ${maintenanceStatus.message ?? "执行失败"}`
-                    : "开启自动维护并保存设置后，应用会在下次启动时执行。"}
+                    : "执行后将在这里显示清理时间、记录数和释放空间。"}
                 </span>
               </div>
               <div className="storage-cleanup-options">

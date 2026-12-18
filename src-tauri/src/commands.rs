@@ -272,12 +272,8 @@ pub async fn copy_activity(app: AppHandle, id: String) -> Result<(), String> {
         let database = app.state::<Database>();
         let item = database.get_activity(&id)?;
         if let Some(text) = item.text {
-            let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
-            arboard::Clipboard::new()
-                .and_then(|mut clipboard| clipboard.set_text(text))
-                .map_err(|e| e.to_string())?;
             app.state::<crate::clipboard::ClipboardMonitorState>()
-                .suppress_hash(hash);
+                .copy_text(&text, false)?;
         } else if let Some(path) = item.path {
             copy_image_file(&app, &path)?;
         } else {
@@ -319,12 +315,7 @@ pub fn copy_clipboard_selection(
     if text.is_empty() {
         return Err("请先选择要复制的文字".into());
     }
-    let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
-    arboard::Clipboard::new()
-        .and_then(|mut clipboard| clipboard.set_text(text))
-        .map_err(|error| format!("复制所选文字失败：{error}"))?;
-    monitor.suppress_hash(hash);
-    Ok(())
+    monitor.copy_text(&text, false)
 }
 
 #[tauri::command]

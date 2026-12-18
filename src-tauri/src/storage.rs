@@ -1,5 +1,6 @@
 mod deletion;
 mod history;
+mod short_words;
 type DeleteListener = Arc<dyn Fn(&[String]) + Send + Sync>;
 mod text_pages;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -504,6 +505,17 @@ impl Database {
             .map_err(|error| error.to_string())?;
         // 只替换派生索引。重建和版本更新处于同一事务，失败时仍可使用原索引。
         let tx = connection.transaction().map_err(|e| e.to_string())?;
+        if schema_version < 4 {
+            tx.execute_batch(
+                "UPDATE clipboard_details SET content_hash =
+                'rgba8:' || width || 'x' || height || ':' || content_hash
+                WHERE content_type='image' AND width>0 AND height>0 AND length(content_hash)=64;
+                CREATE TABLE IF NOT EXISTS clipboard_initial_source (
+                  activity_id TEXT PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+                  name TEXT, bundle_id TEXT);",
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if schema_version < 3 {
             tx.execute_batch(
                 "
@@ -539,9 +551,15 @@ impl Database {
             tx.execute(&format!("UPDATE activities SET search_text=COALESCE(({SEARCH_CONTENT}),title) WHERE kind='capture'"),[])
                 .map_err(|e|e.to_string())?;
         }
+        short_words::initialize(&tx, schema_version < 4).map_err(|e| e.to_string())?;
+        if schema_version < 4 {
+            tx.pragma_update(None, "user_version", 4)
+                .map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())
     }
 
+    #[cfg(test)]
     pub fn insert_capture(&self, capture: NewCapture) -> Result<ActivityRecord, String> {
         self.insert_capture_batch(std::slice::from_ref(&capture))?;
         self.get_activity(&capture.id)
@@ -597,6 +615,9 @@ impl Database {
                 )
                 .map_err(|error| error.to_string())?;
         }
+        for item in items {
+            short_words::refresh(&transaction, &item.id)?;
+        }
         transaction.commit().map_err(|error| error.to_string())
     }
 
@@ -626,7 +647,13 @@ impl Database {
     }
 
     pub fn record_clipboard_text(&self, item: NewClipboardText) -> Result<String, String> {
-        if let Some(existing) = self.refresh_clipboard_hash(&item.content_hash, &item.created_at)? {
+        if let Some(existing) = self.refresh_clipboard_hash(
+            &item.content_hash,
+            &item.created_at,
+            item.source_app_name.as_deref(),
+            item.source_app_bundle_id.as_deref(),
+            item.source_app_icon_path.as_deref(),
+        )? {
             return Ok(existing);
         }
 
@@ -673,6 +700,7 @@ impl Database {
             if changed != 1 {
                 return Err("剪贴板记录已更新，请稍后重试".into());
             }
+            short_words::refresh(&transaction, &item.id)?;
             transaction.commit().map_err(|error| error.to_string())?;
         }
         Ok(item.id)
@@ -727,6 +755,7 @@ impl Database {
             if changed != 1 {
                 return Err("剪贴板记录已更新，请稍后重试".into());
             }
+            short_words::refresh(&transaction, &item.id)?;
             transaction.commit().map_err(|error| error.to_string())?;
         }
         Ok(())
@@ -1128,6 +1157,17 @@ impl Database {
         version: i64,
         bytes: &[u8],
     ) -> Result<RenderedImage, String> {
+        self.publish_render_with(id, version, |file| {
+            fs::write(file, bytes).map_err(|e| e.to_string())
+        })
+    }
+
+    pub fn publish_render_with(
+        &self,
+        id: &str,
+        version: i64,
+        write: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<RenderedImage, String> {
         let directory = self.assets_dir.join("annotations");
         fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         let (json,old,base):(String,Option<String>,Option<String>)=self.connection.lock().unwrap().query_row(
@@ -1139,7 +1179,7 @@ impl Database {
                 safe_file_stem(id),
                 rand::random::<u64>()
             ));
-            fs::write(&file, bytes).map_err(|e| e.to_string())?;
+            write(&file)?;
             Some(file.display().to_string())
         } else {
             None
@@ -1787,20 +1827,63 @@ impl Database {
             .map_err(|e| e.to_string())
     }
 
-    fn refresh_clipboard_hash(&self, hash: &str, now: &str) -> Result<Option<String>, String> {
-        // 仅更新排序时间，不改收藏、置顶、内容及来源，也不触发全文索引重建。
-        self.connection
-            .lock()
-            .unwrap()
+    fn refresh_clipboard_hash(
+        &self,
+        hash: &str,
+        now: &str,
+        name: Option<&str>,
+        bundle: Option<&str>,
+        icon: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let mut conn = self.connection.lock().unwrap();
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let row = tx
             .query_row(
-                "UPDATE activities SET created_at=?2 WHERE kind='clipboard'
-                 AND id=(SELECT activity_id FROM clipboard_details WHERE content_hash=?1)
-                 RETURNING id",
-                params![hash, now],
-                |row| row.get(0),
+                "SELECT a.id, a.source_app_name, a.source_app_bundle_id
+             FROM clipboard_details b JOIN activities a ON b.activity_id=a.id
+             WHERE b.content_hash=?1 AND a.kind='clipboard'",
+                [hash],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()
-            .map_err(|error| error.to_string())
+            .map_err(|e| e.to_string())?;
+        let Some((id, previous, previous_bundle)) = row else {
+            return Ok(None);
+        };
+        // 同来源只调整排序，不触发全文索引重建。来源未知时不覆盖已有信息。
+        if name.is_some_and(|s| !s.is_empty())
+            && (previous.as_deref() != name || previous_bundle.as_deref() != bundle)
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO clipboard_initial_source(activity_id,name,bundle_id)
+                VALUES(?1,?2,?3)",
+                params![id, previous, previous_bundle],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE activities SET created_at=?2, source_app_name=?3, source_app_bundle_id=?4,
+                source_app_icon_path=?5,search_text=(SELECT CASE WHEN content_type='text'
+                THEN ?3 || ' ' || text_content ELSE '剪贴板图片 ' || ?3 END
+                FROM clipboard_details WHERE activity_id=?1) WHERE id=?1",
+                params![id, now, name, bundle, icon],
+            )
+            .map_err(|e| e.to_string())?;
+            short_words::refresh(&tx, &id)?;
+        } else {
+            tx.execute(
+                "UPDATE activities SET created_at=?2 WHERE id=?1",
+                params![id, now],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Some(id))
     }
 
     pub fn record_clipboard_image(
@@ -1811,7 +1894,14 @@ impl Database {
         now: String,
         source: crate::source_app::SourceApp,
     ) -> Result<String, String> {
-        if let Some(existing) = self.refresh_clipboard_hash(&hash, &now)? {
+        let hash = format!("rgba8:{}x{}:{hash}", image.width(), image.height());
+        if let Some(existing) = self.refresh_clipboard_hash(
+            &hash,
+            &now,
+            source.name.as_deref(),
+            source.bundle_id.as_deref(),
+            source.icon_path.as_deref(),
+        )? {
             return Ok(existing);
         }
         let (width, height) = image.dimensions();
@@ -1852,7 +1942,7 @@ fn refresh_search(connection: &Connection, id: &str) -> Result<(), String> {
             [id],
         )
         .map_err(|e| e.to_string())?;
-    Ok(())
+    short_words::refresh(connection, id)
 }
 
 fn validate_annotations(annotations: &serde_json::Value) -> Result<String, String> {
@@ -2253,6 +2343,7 @@ mod tests {
                     [size],
                 )
                 .unwrap();
+            db.backfill_short_words().unwrap();
             for (word, off) in [("会议", 0), ("会议纪要", 0), ("", size * 9 / 10)] {
                 let mut query = ActivityQuery {
                     query: Some(word.into()),
@@ -2283,6 +2374,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn short_index_pending_update_and_delete_keep_literal_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().to_owned()).unwrap();
+        let query = |q: &str| {
+            db.activity_page(ActivityQuery {
+                query: Some(q.into()),
+                ..Default::default()
+            })
+            .unwrap()
+            .total
+        };
+        db.connection.lock().unwrap().execute("INSERT INTO activities(id,title,kind,created_at,search_text) VALUES('one','记录','clipboard','2026','项目会议 abc')",[]).unwrap();
+        assert_eq!(query("会议"), 1);
+        db.backfill_short_words().unwrap();
+        assert_eq!(query("会议 项目"), 1);
+        assert_eq!(query("会议 ABC"), 1);
+        assert_eq!(query("目会"), 1);
+        db.connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE activities SET search_text='测试' WHERE id='one'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(query("会议"), 0);
+        assert_eq!(query("测试"), 1);
+        db.backfill_short_words().unwrap();
+        assert_eq!(query("测试"), 1);
+        db.delete_activity("one").unwrap();
+        assert_eq!(query("测试"), 0);
+    }
     #[test]
     fn stale_scheduled_queries_do_not_cancel_the_newest_request() {
         let dir = tempfile::tempdir().unwrap();
@@ -2445,6 +2569,102 @@ mod tests {
             })
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn upgrade_v3_preserves_image_dedup_and_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = |db: &Database, id: &str| {
+            db.record_clipboard_image(
+                id.into(),
+                image::RgbaImage::new(4, 6),
+                "a".repeat(64),
+                "2026-12-01".into(),
+                Default::default(),
+            )
+            .unwrap()
+        };
+        {
+            let db = Database::open(dir.path().into()).unwrap();
+            assert_eq!(save(&db, "first"), "first");
+            db.insert_clipboard_text(search_fixture("entry", "例行会议", "2026-12-01"))
+                .unwrap();
+            let conn = db.connection.lock().unwrap();
+            conn.execute(
+                "UPDATE clipboard_details SET content_hash=?1 WHERE content_type='image'",
+                ["a".repeat(64)],
+            )
+            .unwrap();
+            conn.execute_batch("DROP TRIGGER han_insert; DROP TRIGGER han_change; DROP TRIGGER han_delete;
+                DROP TABLE han_pairs; DROP TABLE han_pending; DROP TABLE clipboard_initial_source; PRAGMA user_version=3;").unwrap();
+        }
+        let db = Database::open(dir.path().into()).unwrap();
+        assert_eq!(save(&db, "second"), "first");
+        let search = || {
+            db.activity_page(ActivityQuery {
+                query: Some("会议".into()),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert_eq!(search().order, ["entry"]);
+        db.backfill_short_words().unwrap();
+        assert_eq!(search().order, ["entry"]);
+        assert_eq!(
+            db.connection
+                .lock()
+                .unwrap()
+                .query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+    }
+
+    #[test]
+    fn same_pixels_different_dimensions_and_recent_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().to_owned()).unwrap();
+        let save = |id: &str, w: u32, app: &str| {
+            db.record_clipboard_image(
+                id.into(),
+                image::RgbaImage::new(w, 24 / w),
+                "same".into(),
+                id.into(),
+                crate::source_app::SourceApp {
+                    name: Some(app.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(save("a", 4, "Safari"), "a");
+        assert_eq!(save("b", 6, "Safari"), "b");
+        db.toggle_favorite("a").unwrap();
+        assert_eq!(save("c", 4, "Notes"), "a");
+        let result = db
+            .activity_page(ActivityQuery {
+                query: Some("Notes".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(result.order, ["a"]);
+        assert!(result.items[0].favorite);
+        assert_eq!(
+            db.get_activity("a").unwrap().source_app_name.as_deref(),
+            Some("Notes")
+        );
+        assert_eq!(
+            db.connection
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT name FROM clipboard_initial_source WHERE activity_id='a'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Safari"
+        );
     }
 
     #[test]

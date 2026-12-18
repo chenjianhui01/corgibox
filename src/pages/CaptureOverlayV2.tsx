@@ -167,9 +167,7 @@ function OverlaySession({
   const [fallbackImage, setFallbackImage] = useState<OverlayImage | null>(null);
   const [editorImage, setEditorImage] = useState<OverlayImage | null>(null);
   const frameReady = fileReady || (payload.memoryBacked && previewReady);
-  const interactive =
-    frameReady ||
-    (previewReady && intent !== "fullscreen");
+  const interactive = frameReady || (previewReady && intent !== "fullscreen");
   const [selection, setSelection] = useState<Selection | null>(null);
   const [activeAction, setActiveAction] = useState<UnifiedCaptureAction | null>(
     null,
@@ -559,7 +557,9 @@ function OverlaySession({
       setActionError(
         String(error).includes("冻结原图已失效")
           ? "冻结原图已失效，请按 Esc 后重新截图"
-          : `${labels[action]}失败，请重试`,
+          : String(error).includes("截图历史保存失败")
+            ? String(error)
+            : `${labels[action]}失败，请重试`,
       );
       void writeDiagnosticLog(
         "capture",
@@ -1008,7 +1008,8 @@ function OverlaySession({
                 }
                 disabled={
                   hasAnnotations ||
-                  activeAction !== null || (hasEditor && !annotationReady)
+                  activeAction !== null ||
+                  (hasEditor && !annotationReady)
                 }
                 onClick={() => void completeSelection("long")}
               >

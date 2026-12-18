@@ -181,12 +181,7 @@ fn run_capture_from_region(
         });
     }
     let database = app.state::<Database>();
-    if let Err(error) = database.insert_capture_batch(&captures) {
-        for part in &parts {
-            let _ = fs::remove_file(&part.path);
-        }
-        return Err(error);
-    }
+    crate::capture::commit_captures(app, &database, &captures)?;
     let store = app.state::<LogStore>();
     for (item, part) in captures.iter().zip(&parts) {
         // 只解码原生端提供的缩略图。预览失败不影响原图和编辑器。

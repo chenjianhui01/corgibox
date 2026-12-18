@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   Clipboard,
   ClipboardList,
   Crop,
@@ -11,6 +12,7 @@ import {
   Settings,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useAutomaticUpdates } from "./lib/updates";
 import { BrandLogo } from "./components/BrandLogo";
 import {
   getAppSettings,
@@ -30,6 +32,7 @@ const sections = [
 type View = (typeof sections)[number]["id"] | "settings";
 
 export default function App() {
+  const updateVersion = useAutomaticUpdates();
   const [view, setView] = useState<View>(
     () =>
       sections.find((item) => item.id === localStorage.getItem("last-section"))
@@ -145,6 +148,20 @@ export default function App() {
             <ClipboardList size={17} />
             {!collapsed && "快速面板"}
           </button>
+          {updateVersion && (
+            <button
+              className="update-link"
+              title={`发现新版本 v${updateVersion}`}
+              aria-label={`查看新版本 v${updateVersion}`}
+              onClick={() => {
+                setTab("about");
+                setView("settings");
+              }}
+            >
+              <ArrowUpCircle size={17} />
+              {!collapsed && "发现新版本"}
+            </button>
+          )}
           <button
             aria-label="设置"
             title="设置 ⌘,"

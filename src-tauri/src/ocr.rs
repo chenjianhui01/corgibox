@@ -1,7 +1,7 @@
+use crate::clipboard::ClipboardMonitorState;
 use crate::logging::{LogLevel, LogStore};
 use crate::storage::{Database, NewOcrDocument, OcrDocument};
 use crate::windows::{OcrResultPayload, OcrResultSession};
-use arboard::Clipboard;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
@@ -560,6 +560,9 @@ async fn recognize_capture(
             return Err("当前截图已切换".into());
         }
     }
+    if silent.unwrap_or(false) && result.text.trim().is_empty() {
+        return Err(SILENT_EMPTY.into());
+    }
     let document_id = format!(
         "ocr-doc-{}-{}",
         Utc::now().format("%Y%m%d-%H%M%S"),
@@ -586,7 +589,8 @@ async fn recognize_capture(
             .state::<crate::settings::SettingsStore>()
             .snapshot()
             .ocr_copy
-        && copy_text(&result.text).is_ok();
+        && !result.text.trim().is_empty()
+        && copy_text(&app, &result.text).is_ok();
     let payload = build_payload(
         &document,
         &input_path.display().to_string(),
@@ -632,8 +636,8 @@ fn present_ocr_result(
     silent: bool,
 ) -> Result<crate::windows::OcrResultPayload, String> {
     if silent {
-        payload.copied_to_clipboard =
-            !payload.text.trim().is_empty() && copy_text(&payload.text).is_ok();
+        copy_silent_result(&payload.text, |text| copy_text(app, text))?;
+        payload.copied_to_clipboard = true;
         let _ = app.emit("ocr-completed", &payload.document_id);
         Ok(payload)
     } else {
@@ -659,8 +663,20 @@ pub fn start_background_capture_ocr_silent(app: AppHandle, capture_id: String) {
         )
         .await;
         if let Err(error) = result {
+            let message = match error.as_str() {
+                SILENT_EMPTY | SILENT_COPY_FAILED => error.as_str(),
+                _ => "静默 OCR 识别失败，请打开历史重试",
+            };
             let _ = store.append(LogLevel::Warn, "ocr", &error);
-            let _ = app.emit("capture-failed", error);
+            let _ = crate::windows::show_capture_toast(
+                &app,
+                message,
+                "error",
+                5200,
+                Some("打开历史"),
+                Some("openHistory"),
+            );
+            let _ = app.emit("capture-failed", message);
         }
     });
 }
@@ -705,9 +721,13 @@ pub fn ocr_update_text(
 }
 
 #[tauri::command]
-pub fn ocr_copy_text(database: State<'_, Database>, document_id: String) -> Result<(), String> {
+pub fn ocr_copy_text(
+    app: AppHandle,
+    database: State<'_, Database>,
+    document_id: String,
+) -> Result<(), String> {
     let document = database.get_ocr_document(&document_id)?;
-    copy_text(document.display_text())
+    copy_text(&app, document.display_text())
 }
 
 fn build_payload(
@@ -743,13 +763,42 @@ fn build_payload(
     }
 }
 
-fn copy_text(text: &str) -> Result<(), String> {
-    let mut clipboard = Clipboard::new().map_err(|error| error.to_string())?;
-    clipboard.set_text(text).map_err(|error| error.to_string())
+const SILENT_EMPTY: &str = "未识别到文字，请重新框选";
+const SILENT_COPY_FAILED: &str = "识别成功，但复制失败，请打开历史查看";
+
+fn copy_silent_result(
+    text: &str,
+    copy: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Err(SILENT_EMPTY.into());
+    }
+    copy(text).map_err(|_| SILENT_COPY_FAILED.to_string())
+}
+
+fn copy_text(app: &AppHandle, text: &str) -> Result<(), String> {
+    let record = app
+        .state::<crate::settings::SettingsStore>()
+        .snapshot()
+        .record_ocr_copies;
+    app.state::<ClipboardMonitorState>().copy_text(text, record)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::copy_silent_result;
+    #[test]
+    fn silent_copy_distinguishes_empty_from_clipboard_failure() {
+        assert!(
+            copy_silent_result("  ", |_| panic!("empty result must not change clipboard"))
+                .unwrap_err()
+                .contains("未识别")
+        );
+        assert!(copy_silent_result("text", |_| Err("busy".into()))
+            .unwrap_err()
+            .contains("复制失败"));
+        assert!(copy_silent_result("text", |_| Ok(())).is_ok());
+    }
     use super::{is_cjk, looks_like_code_or_terminal, needs_space, smart_paragraph, OcrLine};
 
     fn line(text: &str, x: f64, y: f64, width: f64, height: f64) -> OcrLine {

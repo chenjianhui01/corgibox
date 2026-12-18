@@ -31,6 +31,7 @@ import type {
 export const defaultAppSettings: AppSettings = {
   captureCopy: true,
   ocrCopy: true,
+  recordOcrCopies: false,
   capturePrewarm: true,
   windowSnap: true,
   monitorText: true,
@@ -81,7 +82,7 @@ export interface CaptureToastPayload {
   tone: CaptureToastTone;
   durationMs: number;
   actionLabel: string | null;
-  action: "openHistory" | "openScreenCaptureSettings" | null;
+  action: "openHistory" | "openDataFolder" | "openScreenCaptureSettings" | null;
 }
 
 export async function getCaptureToast(): Promise<CaptureToastPayload | null> {

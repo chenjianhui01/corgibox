@@ -24,16 +24,30 @@ export async function exportStrips(
   width: number,
   height: number,
   read: (top: number, rows: number) => Uint8ClampedArray,
+  write: (part: Uint8Array) => Promise<void>,
 ) {
   const header = new Uint8Array(13);
   const view = new DataView(header.buffer);
   view.setUint32(0, width);
   view.setUint32(4, height);
   header.set([8, 6], 8); // 8-bit RGBA
-  const parts = [
-    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-  ];
+  // 固定大小输出缓冲，等待上一块写入后才复用，避免保留完整 PNG。
+  const buffer = new Uint8Array(512 * 1024);
+  let used = 0;
+  const append = async (bytes: Uint8Array) => {
+    for (let offset = 0; offset < bytes.length; ) {
+      const size = Math.min(bytes.length - offset, buffer.length - used);
+      buffer.set(bytes.subarray(offset, offset + size), used);
+      used += size;
+      offset += size;
+      if (used === buffer.length) {
+        await write(buffer);
+        used = 0;
+      }
+    }
+  };
+  await append(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]));
+  await append(chunk("IHDR", header));
   const stride = width * 4;
   const block = Math.max(1, Math.min(512, Math.floor(4194304 / stride)));
   let y = 0;
@@ -61,12 +75,12 @@ export async function exportStrips(
   await source.pipeThrough(new CompressionStream("deflate")).pipeTo(
     new WritableStream({
       write(bytes) {
-        parts.push(chunk("IDAT", bytes));
+        return append(chunk("IDAT", bytes));
       },
     }),
   );
-  parts.push(chunk("IEND", new Uint8Array()));
-  return new Uint8Array(await new Blob(parts).arrayBuffer());
+  await append(chunk("IEND", new Uint8Array()));
+  if (used) await write(buffer.subarray(0, used));
 }
 
 export function visibleRows(

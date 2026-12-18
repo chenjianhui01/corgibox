@@ -26,7 +26,7 @@ pub(super) struct PageCursor {
 }
 
 impl Filter {
-    fn new(q: &ActivityQuery, words: &[&str]) -> Result<Self, String> {
+    fn new(q: &ActivityQuery, words: &[&str], use_pairs: bool) -> Result<Self, String> {
         let mut clauses = Vec::new();
         let mut args = Vec::new();
         // 只生成已选条件。所有来自界面的值均使用绑定参数。
@@ -69,6 +69,12 @@ impl Filter {
                 indexed.push(format!("\"{}\"", word.replace('"', "\"\"")));
             } else {
                 short.push(word.to_ascii_lowercase());
+            }
+        }
+        if use_pairs && indexed.is_empty() {
+            if let Some(word) = short.iter().find(|v| short_words::eligible(v)) {
+                clauses.push("a.rowid IN (SELECT rowid FROM han_pairs WHERE han_pairs MATCH ? UNION ALL SELECT id FROM han_pending)".into());
+                args.push(word.clone());
             }
         }
         if !indexed.is_empty() {
@@ -169,7 +175,7 @@ impl Database {
             .split_whitespace()
             .collect();
         words.sort_by_key(|word| std::cmp::Reverse(word.len()));
-        let filter = Filter::new(&query, &words)?;
+
         use std::sync::atomic::Ordering;
         let stream = usize::from(count);
         let generations = self.generations.clone();
@@ -194,13 +200,44 @@ impl Database {
         let version = tx
             .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
+        // 常见短词直接按时间索引找首屏，避免先把大量命中 ID 排序。
+        // 稀疏短词走倒排索引，补建中的旧记录始终参与字面匹配。
+        let pair = words
+            .iter()
+            .find(|w| short_words::eligible(w))
+            .copied()
+            .filter(|_| words.iter().all(|w| w.chars().count() <= 2));
+        let use_pairs = pair.is_some()
+            && !tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM han_pending LIMIT 1 OFFSET 1024)",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?;
+        let filter = Filter::new(&query, &words, use_pairs)?;
+        let frequent = if let Some(word) = pair.filter(|_| use_pairs && words.len() == 1) {
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM han_pairs WHERE han_pairs MATCH ? LIMIT 1 OFFSET 511)",
+                [word],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            false
+        };
+        let ordering = if frequent {
+            Filter::new(&query, &words, false)?
+        } else {
+            filter.clone()
+        };
         let writes = tx.total_changes();
         let limit = query.limit.unwrap_or(100).clamp(1, 500);
         let offset = query.offset.unwrap_or_default().min(i64::MAX as usize);
         let order = {
-            let mut sql = format!("SELECT a.id FROM activities a {}", filter.sql);
+            let mut sql = format!("SELECT a.id FROM activities a {}", ordering.sql);
             let mut args: Vec<rusqlite::types::Value> =
-                filter.args.iter().cloned().map(Into::into).collect();
+                ordering.args.iter().cloned().map(Into::into).collect();
             let mut skip = offset;
             let mut backwards = false;
             if count {
@@ -314,36 +351,51 @@ impl Database {
             order,
             items,
         };
-        let total =
-            if !count || (page.order.len() < limit && (offset == 0 || !page.order.is_empty())) {
-                offset + page.order.len()
+        let total = if !count
+            || (page.order.len() < limit && (offset == 0 || !page.order.is_empty()))
+        {
+            offset + page.order.len()
+        } else {
+            let mut cache = self.count_cache.lock().unwrap();
+            if let Some(saved) = cache
+                .as_ref()
+                .filter(|c| c.version == version && c.writes == writes && c.filter == filter)
+            {
+                saved.total
             } else {
-                let mut cache = self.count_cache.lock().unwrap();
-                if let Some(saved) = cache
-                    .as_ref()
-                    .filter(|c| c.version == version && c.writes == writes && c.filter == filter)
-                {
-                    saved.total
-                } else {
-                    if !page.items.is_empty() && !filter.sql.is_empty() {
-                        partial(&page);
-                    }
-                    let total = tx
-                        .query_row(
-                            &format!("SELECT COUNT(*) FROM activities a {}", filter.sql),
-                            params_from_iter(&filter.args),
+                if !page.items.is_empty() && !filter.sql.is_empty() {
+                    partial(&page);
+                }
+                let unrestricted_pair = use_pairs
+                    && words.len() == 1
+                    && query.kind.is_none()
+                    && !query.favorite_only
+                    && query.source_app.is_none()
+                    && query.start_at.is_none()
+                    && query.end_at.is_none()
+                    && query.content_type.is_none()
+                    && query.clipboard_type.is_none();
+                let total = if unrestricted_pair {
+                        tx.query_row("SELECT (SELECT COUNT(*) FROM han_pairs WHERE han_pairs MATCH ?1) +
+                            (SELECT COUNT(*) FROM han_pending p CROSS JOIN activities a ON a.rowid=p.id
+                            WHERE instr(a.title,?1) OR instr(a.search_text,?1))", [words[0]], |r|r.get(0))
+                    } else {
+                        let count_filter=if frequent {&ordering}else{&filter};
+                        tx.query_row(
+                            &format!("SELECT COUNT(*) FROM activities a {}", count_filter.sql),
+                            params_from_iter(&count_filter.args),
                             |r| r.get(0),
                         )
-                        .map_err(|e| e.to_string())?;
-                    *cache = Some(CachedCount {
-                        filter,
-                        version,
-                        writes,
-                        total,
-                    });
-                    total
-                }
-            };
+                    }.map_err(|e|e.to_string())?;
+                *cache = Some(CachedCount {
+                    filter,
+                    version,
+                    writes,
+                    total,
+                });
+                total
+            }
+        };
 
         page.total = total;
         Ok(page)

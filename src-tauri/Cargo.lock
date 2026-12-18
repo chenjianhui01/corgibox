@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "corgibox"
-version = "0.2.15"
+version = "0.2.16"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -766,10 +766,12 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "png",
  "rand 0.8.8",
  "regex",
  "reqwest",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "tauri",

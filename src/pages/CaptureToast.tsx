@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Toast } from "../components/Toast";
 import {
   getCaptureToast,
+  openDataFolder,
   openScreenCaptureSettings,
   showWindow,
 } from "../lib/tauri";
@@ -40,6 +41,8 @@ export function CaptureToast() {
       await showWindow("main");
       const { emit } = await import("@tauri-apps/api/event");
       await emit("navigate", "activity");
+    } else if (payload.action === "openDataFolder") {
+      await openDataFolder();
     } else if (payload.action === "openScreenCaptureSettings") {
       await openScreenCaptureSettings();
     }

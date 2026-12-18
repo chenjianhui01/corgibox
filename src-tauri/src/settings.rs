@@ -166,6 +166,7 @@ pub struct AppSettings {
     pub capture_prewarm: bool,
     pub capture_copy: bool,
     pub ocr_copy: bool,
+    pub record_ocr_copies: bool,
     pub window_snap: bool,
     pub monitor_text: bool,
     pub monitor_images: bool,
@@ -196,6 +197,7 @@ impl Default for AppSettings {
             capture_prewarm: true,
             capture_copy: true,
             ocr_copy: true,
+            record_ocr_copies: false,
             window_snap: true,
             monitor_text: true,
             monitor_images: true,
@@ -234,6 +236,7 @@ impl AppSettings {
             capture_prewarm: self.capture_prewarm,
             capture_copy: self.capture_copy,
             ocr_copy: self.ocr_copy,
+            record_ocr_copies: self.record_ocr_copies,
             window_snap: self.window_snap,
             monitor_text: self.monitor_text,
             monitor_images: self.monitor_images,
@@ -259,6 +262,7 @@ impl AppSettings {
 #[derive(Clone)]
 pub struct SettingsStore {
     changes: Arc<tauri::async_runtime::Mutex<()>>,
+    cleanup_deferred: Arc<std::sync::atomic::AtomicBool>,
     path: PathBuf,
     settings: Arc<Mutex<AppSettings>>,
 }
@@ -280,6 +284,7 @@ impl SettingsStore {
         Self {
             path,
             changes: Default::default(),
+            cleanup_deferred: Default::default(),
             settings: Arc::new(Mutex::new(settings)),
         }
     }
@@ -316,7 +321,16 @@ impl SettingsStore {
         }
         let bytes = serde_json::to_vec_pretty(&settings).map_err(|error| error.to_string())?;
         fs::write(&self.path, bytes).map_err(|error| format!("无法保存设置：{error}"))?;
-        *self.settings.lock().unwrap() = settings;
+        let mut previous = self.settings.lock().unwrap();
+        // 新策略必须经过下一次启动才生效。当前进程中已排队的旧策略一并取消。
+        if previous.history_auto_cleanup_days != settings.history_auto_cleanup_days
+            || previous.history_preserve_favorites != settings.history_preserve_favorites
+            || previous.history_preserve_pinned != settings.history_preserve_pinned
+        {
+            self.cleanup_deferred
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        *previous = settings;
         Ok(())
     }
 }
@@ -541,8 +555,6 @@ pub async fn update_app_settings(
     app: AppHandle,
     store: State<'_, SettingsStore>,
     clipboard: State<'_, ClipboardMonitorState>,
-    database: State<'_, Database>,
-    maintenance: State<'_, HistoryMaintenanceStore>,
     log: State<'_, LogStore>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
@@ -584,17 +596,6 @@ pub async fn update_app_settings(
     {
         clipboard.set_filters(&normalized);
     }
-    if normalized.history_auto_cleanup_days != previous.history_auto_cleanup_days
-        || normalized.history_preserve_favorites != previous.history_preserve_favorites
-        || normalized.history_preserve_pinned != previous.history_preserve_pinned
-    {
-        schedule_automatic_cleanup(
-            database.inner().clone(),
-            normalized.clone(),
-            log.clone(),
-            maintenance.inner().clone(),
-        );
-    }
     let _ = log.append(
         LogLevel::Info,
         "settings",
@@ -606,16 +607,26 @@ pub async fn update_app_settings(
     Ok(normalized)
 }
 
+fn active_cleanup(store: &SettingsStore) -> Option<AppSettings> {
+    let settings = store.snapshot();
+    (settings.history_auto_cleanup_days > 0
+        && !store
+            .cleanup_deferred
+            .load(std::sync::atomic::Ordering::Acquire))
+    .then_some(settings)
+}
+
 pub fn schedule_automatic_cleanup(
     database: Database,
-    settings: AppSettings,
+    store: SettingsStore,
     log: LogStore,
     maintenance: HistoryMaintenanceStore,
 ) {
-    if settings.history_auto_cleanup_days == 0 {
-        return;
-    }
     tauri::async_runtime::spawn(async move {
+        let _guard = store.changes.lock().await;
+        let Some(settings) = active_cleanup(&store) else {
+            return;
+        };
         let result = tauri::async_runtime::spawn_blocking(move || {
             database.cleanup_history_before(
                 settings.history_auto_cleanup_days as u32,
@@ -687,7 +698,7 @@ pub fn start_automatic_cleanup_scheduler(
         std::thread::sleep(Duration::from_secs(24 * 60 * 60));
         schedule_automatic_cleanup(
             database.clone(),
-            settings.snapshot(),
+            settings.clone(),
             log.clone(),
             maintenance.clone(),
         );
@@ -727,6 +738,32 @@ pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn changed_cleanup_policy_waits_for_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let load = || SettingsStore::load(dir.path().to_owned());
+        let store = load();
+        let mut prefs = store.snapshot();
+        prefs.history_auto_cleanup_days = 30;
+        store.commit(prefs.clone()).unwrap();
+        assert!(active_cleanup(&store).is_none());
+        let store = load();
+        assert_eq!(
+            active_cleanup(&store).unwrap().history_auto_cleanup_days,
+            30
+        );
+        prefs.capture_copy = !prefs.capture_copy;
+        store.commit(prefs.clone()).unwrap();
+        assert!(active_cleanup(&store).is_some());
+        prefs.history_preserve_pinned = false;
+        store.commit(prefs.clone()).unwrap();
+        assert!(active_cleanup(&store).is_none());
+        let store = load();
+        prefs.history_auto_cleanup_days = 0;
+        store.commit(prefs).unwrap();
+        assert!(active_cleanup(&store).is_none());
+        assert!(active_cleanup(&load()).is_none());
+    }
     use super::*;
 
     #[test]

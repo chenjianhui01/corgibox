@@ -4,6 +4,7 @@ mod commands;
 mod languages;
 mod logging;
 mod long_capture;
+mod long_export;
 mod menu;
 mod native_selection;
 mod ocr;
@@ -12,6 +13,7 @@ mod source_app;
 mod storage;
 mod translation;
 mod unified_capture_overlay;
+mod updates;
 mod window_picker;
 mod windows;
 
@@ -29,7 +31,7 @@ fn launched_for_autostart(args: &[String]) -> bool {
 fn schedule_startup_maintenance(
     app: tauri::AppHandle,
     database: Database,
-    settings: settings::AppSettings,
+    settings: settings::SettingsStore,
     store: LogStore,
     maintenance: settings::HistoryMaintenanceStore,
     before: SystemTime,
@@ -75,7 +77,19 @@ fn schedule_startup_maintenance(
                 );
             }
         }
-        settings::schedule_automatic_cleanup(database, settings, store.clone(), maintenance);
+        settings::schedule_automatic_cleanup(
+            database.clone(),
+            settings,
+            store.clone(),
+            maintenance,
+        );
+        if let Err(error) = database.backfill_short_words() {
+            let _ = store.append(
+                logging::LogLevel::Warn,
+                "storage",
+                &format!("short search index pending: {error}"),
+            );
+        }
         let _ = store.append(
             logging::LogLevel::Info,
             "storage",
@@ -159,7 +173,7 @@ pub fn run() {
             );
             let maintenance_database = database.clone();
             let maintenance_store = store.clone();
-            let maintenance_settings = current_settings.clone();
+            let maintenance_settings = settings.clone();
             let maintenance_history = history_maintenance.clone();
             if let Err(error) = settings::install_shortcuts(app.handle(), &current_settings) {
                 let _ = store.append(logging::LogLevel::Warn, "permission", &error);
@@ -179,6 +193,7 @@ pub fn run() {
             app.manage(clipboard_state);
             app.manage(windows::PasteTarget::default());
             app.manage(windows::EditorSession::default());
+            app.manage(long_export::Exports::default());
             app.manage(windows::CaptureToastSession::default());
             app.manage(windows::OcrResultSession::default());
             app.manage(ocr::OcrService::default());
@@ -230,6 +245,8 @@ pub fn run() {
             translation::clipboard_translate,
             commands::copy_merged_text,
             commands::app_info,
+            updates::check_for_updates,
+            updates::open_about_link,
             settings::runtime_diagnostics,
             commands::request_screen_capture_permission,
             commands::open_screen_capture_settings,
@@ -258,6 +275,10 @@ pub fn run() {
             commands::get_capture_image,
             commands::get_capture_annotations,
             commands::store_editor_snapshot,
+            long_export::begin_long_export,
+            long_export::append_long_export,
+            long_export::finish_long_export,
+            long_export::abort_long_export,
             commands::save_capture_annotations,
             commands::copy_capture_file,
             commands::save_capture_copy_from_file,

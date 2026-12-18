@@ -13,14 +13,23 @@ it("长图视口覆盖当前区域并限制上方预载", () => {
 
 it("多段 PNG 在跨块遮挡边界保留完整 RGBA", async () => {
   const rowsRead: number[] = [];
-  const bytes = await exportStrips(5, 1100, (top, count) => {
-    rowsRead.push(top);
-    const data = new Uint8ClampedArray(5 * 4 * count).fill(255);
-    for (let i = 0; i < count; i++) {
-      if (top + i >= 510 && top + i < 515) data.fill(0, i * 20, i * 20 + 3);
-    }
-    return data;
-  });
+  const output: Uint8Array<ArrayBuffer>[] = [];
+  await exportStrips(
+    5,
+    1100,
+    (top, count) => {
+      rowsRead.push(top);
+      const data = new Uint8ClampedArray(5 * 4 * count).fill(255);
+      for (let i = 0; i < count; i++) {
+        if (top + i >= 510 && top + i < 515) data.fill(0, i * 20, i * 20 + 3);
+      }
+      return data;
+    },
+    async (part) => {
+      output.push(part.slice());
+    },
+  );
+  const bytes = new Uint8Array(await new Blob(output).arrayBuffer());
   expect(rowsRead).toEqual([0, 512, 1024]);
   const chunks: BlobPart[] = [];
   for (let offset = 8; offset < bytes.length; ) {
@@ -41,4 +50,35 @@ it("多段 PNG 在跨块遮挡边界保留完整 RGBA", async () => {
       y >= 510 && y < 515 ? [0, 0, 0, 255] : [255, 255, 255, 255],
     );
   }
+});
+
+it("逐块等待写入，单块不超过 512 KiB，写入失败时停止导出", async () => {
+  let seed = 1;
+  const read = (_: number, rows: number) => {
+    const block = new Uint8ClampedArray(512 * 4 * rows);
+    for (let i = 0; i < block.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      block[i] = seed >>> 24;
+    }
+    return block;
+  };
+  const sizes: number[] = [];
+  let busy = false;
+  await exportStrips(512, 650, read, async (part) => {
+    expect(busy).toBe(false);
+    busy = true;
+    await Promise.resolve();
+    sizes.push(part.byteLength);
+    busy = false;
+  });
+  expect(sizes.length).toBeGreaterThanOrEqual(3);
+  expect(Math.max(...sizes)).toBe(512 * 1024);
+  let writes = 0;
+  await expect(
+    exportStrips(512, 650, read, async () => {
+      writes++;
+      throw new Error("磁盘写入失败");
+    }),
+  ).rejects.toThrow("磁盘写入失败");
+  expect(writes).toBe(1);
 });
