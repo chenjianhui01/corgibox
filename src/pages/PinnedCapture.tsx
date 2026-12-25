@@ -1,3 +1,4 @@
+import { errorText, t, useInterfaceLanguage } from "../lib/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { X } from "lucide-react";
 import {
@@ -83,6 +84,7 @@ type ZoomSession = {
 };
 
 export function PinnedCapture() {
+  const language = useInterfaceLanguage();
   const params = new URLSearchParams(window.location.search);
   const id = params.get("id") ?? "";
   const [image, setImage] = useState<{ width: number; height: number } | null>(
@@ -150,7 +152,7 @@ export function PinnedCapture() {
       if (revision.current === token) {
         stopZoom();
         setImage(null);
-        setError(String(e));
+        setError(errorText(e));
       }
       throw e;
     }
@@ -176,12 +178,12 @@ export function PinnedCapture() {
       const source = await refresh(false);
       if (action === "copy") {
         await copyCaptureFile(source);
-        flash("图片已复制");
+        flash(t("图片已复制"));
       } else if (dest) {
         await saveCaptureCopyFromFile(source, dest);
-        flash("图片已保存");
+        flash(t("图片已保存"));
       } else {
-        flash("正在识别文字…");
+        flash(t("正在识别文字…"));
         await ocrRecognizeCapture({
           captureId: id,
           force: false,
@@ -191,7 +193,7 @@ export function PinnedCapture() {
       }
     } catch (e) {
       setNotice("");
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       busy.current = false;
     }
@@ -202,30 +204,30 @@ export function PinnedCapture() {
       menu.current ??= Menu.new({
         items: [
           {
-            text: "复制图片",
+            text: t("复制图片"),
             accelerator: "CmdOrCtrl+C",
             action: () => void perform("copy"),
           },
           {
-            text: "另存为",
+            text: t("另存为"),
             accelerator: "CmdOrCtrl+S",
             action: () => void perform("save"),
           },
           { item: "Separator" },
-          { text: "编辑标注", action: () => void perform("edit") },
-          { text: "识别文字", action: () => void perform("ocr") },
-          { text: "翻译文字", action: () => void perform("translate") },
+          { text: t("编辑标注"), action: () => void perform("edit") },
+          { text: t("识别文字"), action: () => void perform("ocr") },
+          { text: t("翻译文字"), action: () => void perform("translate") },
         ],
       });
       await (await menu.current).popup();
     } catch (e) {
       menu.current = null;
-      setError("打开菜单失败：" + String(e));
+      setError(t("打开菜单失败：") + errorText(e));
     }
   };
 
   useEffect(() => {
-    if (!id) setError("缺少截图 ID");
+    if (!id) setError(t("缺少截图 ID"));
     else void refresh().catch(() => {});
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") void getCurrentWindow().close();
@@ -243,10 +245,16 @@ export function PinnedCapture() {
       stopZoom();
       if (resizeFrame.current !== null)
         cancelAnimationFrame(resizeFrame.current);
-      void menu.current?.then((m) => m.close()).catch(() => {});
-      menu.current = null;
     };
   }, [id]);
+
+  useEffect(
+    () => () => {
+      void menu.current?.then((m) => m.close()).catch(() => {});
+      menu.current = null;
+    },
+    [id, language],
+  );
 
   // 首次打开和拖动窗口边缘时，超长图按最小比例从顶部显示，保留拖动查看。
   const autoFit = !view || !!view.autoFit;
@@ -277,7 +285,7 @@ export function PinnedCapture() {
           }
         : null;
       setView(next);
-      void setPinFrame(next, true).catch((e) => setError(String(e)));
+      void setPinFrame(next, true).catch((e) => setError(errorText(e)));
     };
     fitWindow();
     window.addEventListener("resize", fitWindow);
@@ -322,7 +330,7 @@ export function PinnedCapture() {
       } catch (e) {
         if (zoomSession.current === session) {
           stopZoom();
-          setError("缩放失败：" + String(e));
+          setError(t("缩放失败：") + errorText(e));
         }
       } finally {
         session.running = false;
@@ -412,7 +420,7 @@ export function PinnedCapture() {
     } catch (e) {
       if (zoomSession.current === session) {
         stopZoom();
-        setError("缩放失败：" + String(e));
+        setError(t("缩放失败：") + errorText(e));
       }
     }
   };
@@ -452,13 +460,13 @@ export function PinnedCapture() {
             : view.top,
       };
       setView(next);
-      void setPinFrame(next, true).catch((e) => setError(String(e)));
+      void setPinFrame(next, true).catch((e) => setError(errorText(e)));
       return;
     }
     gesture.current = null;
     void getCurrentWindow()
       .startDragging()
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorText(e)));
   };
 
   const startResize = async (
@@ -507,7 +515,7 @@ export function PinnedCapture() {
       };
     } catch (reason) {
       if (resizeState.current === state) resizeState.current = null;
-      setError(String(reason));
+      setError(errorText(reason));
     }
   };
 
@@ -524,7 +532,7 @@ export function PinnedCapture() {
       pendingResize.current = null;
       if (!next) return;
       setView(next);
-      void setPinFrame(next).catch((e) => setError(String(e)));
+      void setPinFrame(next).catch((e) => setError(errorText(e)));
     });
   };
 
@@ -540,7 +548,7 @@ export function PinnedCapture() {
   return (
     <main
       className="pin-window"
-      aria-label={image ? "桌面贴图" : "正在加载贴图"}
+      aria-label={image ? t("桌面贴图") : t("正在加载贴图")}
       onPointerDown={startWindowDrag}
       onPointerMove={move}
       onPointerUp={() => {
@@ -574,8 +582,8 @@ export function PinnedCapture() {
     >
       <button
         className="pin-close"
-        aria-label="关闭贴图"
-        data-tooltip="关闭（Esc）"
+        aria-label={t("关闭贴图")}
+        data-tooltip={t("关闭（Esc）")}
         onPointerDown={(event) => event.stopPropagation()}
         onClick={() => void getCurrentWindow().close()}
       >
@@ -594,7 +602,7 @@ export function PinnedCapture() {
         ),
       )}
       {!image && (!error || !compact) && (
-        <span className="pin-status">{error || "正在加载贴图…"}</span>
+        <span className="pin-status">{error || t("正在加载贴图…")}</span>
       )}
       {image && !compact && (error || notice) && (
         <span

@@ -261,7 +261,7 @@ export interface AwakeStatus {
   mode: AwakeMode | null;
   selected: AwakeMode;
   choice: AwakeMode | null;
-  lastEnd: {at:string;reason:string} | null;
+  lastEnd: { at: string; reason: string } | null;
   batteryWarning: boolean;
   secondsLeft: number | null;
   until: string | null;
@@ -309,6 +309,7 @@ export interface AppSettings {
   monitorImages?: boolean;
 
   clipboardIntervalMs: ClipboardIntervalMs;
+  uiLanguage?: import("./lib/i18n").InterfaceLanguage;
   trayClick: "main" | "capture" | "quickPanel";
   trayHiddenItems: string[];
   keepAwake: AwakePreferences;

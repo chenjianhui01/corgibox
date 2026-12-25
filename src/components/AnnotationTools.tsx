@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { useEffect, useState, type CSSProperties } from "react";
 import {
   ArrowUpRight,
@@ -36,7 +37,7 @@ const tools = {
 } as const;
 
 export function toolStatus(tool: EditorTool) {
-  return tools[tool][2];
+  return t(tools[tool][2]);
 }
 
 const key = "corgibox.annotation.style.v1";
@@ -131,21 +132,22 @@ export function AnnotationTools({
   const value = text ? style.fontSize : style.lineWidth;
   const [min, max] = text ? [12, 96] : [2, 12];
   const label = text
-    ? "字号"
+    ? t("字号")
     : tool === "mosaic"
-      ? "范围"
+      ? t("范围")
       : tool === "number"
-        ? "大小"
-        : "粗细";
+        ? t("大小")
+        : t("粗细");
   const progress = (((value - min) / (max - min)) * 100).toFixed(1) + "%";
   return (
     <>
-      <div className="editor-tools" role="group" aria-label="标注工具">
+      <div className="editor-tools" role="group" aria-label={t("标注工具")}>
         {groups.map((group) => (
           <div className="annotation-group" key={group[0]}>
             {group.map((id) => {
               if (overlay && id === "move") return null;
-              const [Icon, name] = tools[id];
+              const [Icon, label] = tools[id];
+              const name = t(label);
               return (
                 <button
                   key={id}
@@ -156,7 +158,7 @@ export function AnnotationTools({
                   disabled={disabled}
                   data-tooltip={
                     id === "line" || id === "ellipse"
-                      ? name + " · Shift 约束"
+                      ? name + t(" · Shift 约束")
                       : name
                   }
                   onClick={() => onSelect(id)}
@@ -179,15 +181,15 @@ export function AnnotationTools({
           {tool === "redact" ? (
             <span className="annotation-redact-note">
               <i />
-              {overlay ? "不透明黑块" : "历史保留原图"}
+              {overlay ? t("不透明黑块") : t("历史保留原图")}
             </span>
           ) : (
             <>
               {tool !== "mosaic" && (
-                <label data-tooltip="标注颜色">
+                <label data-tooltip={t("标注颜色")}>
                   <input
                     type="color"
-                    aria-label="颜色"
+                    aria-label={t("颜色")}
                     value={style.color}
                     disabled={disabled}
                     onChange={(e) =>

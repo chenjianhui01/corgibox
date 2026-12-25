@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { defaultLanguages } from "./languages";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { downloadDir, join } from "@tauri-apps/api/path";
@@ -38,6 +39,7 @@ export const defaultAppSettings: AppSettings = {
   monitorImages: true,
 
   clipboardIntervalMs: 1000,
+  uiLanguage: "zh-CN",
   trayClick: "main",
   trayHiddenItems: [],
   keepAwake: {
@@ -201,7 +203,7 @@ export async function startUnifiedCapture(
   mode: UnifiedCaptureIntent,
 ): Promise<void> {
   if (!isTauri()) {
-    throw new Error("请在柯基盒桌面应用中使用截图功能");
+    throw new Error(t("请在柯基盒桌面应用中使用截图功能"));
   }
   await invoke("start_unified_capture", { mode });
 }
@@ -301,9 +303,11 @@ export async function showScreenCapturePermissionDialog(): Promise<void> {
     return;
   }
   await message(
-    "柯基盒还没有获得当前版本的屏幕录制权限。请在系统设置中启用 CorgiBox，然后完全退出并重新打开应用。",
+    t(
+      "柯基盒还没有获得当前版本的屏幕录制权限。请在系统设置中启用 CorgiBox，然后完全退出并重新打开应用。",
+    ),
     {
-      title: "需要屏幕录制权限",
+      title: t("需要屏幕录制权限"),
       kind: "warning",
     },
   );
@@ -311,7 +315,7 @@ export async function showScreenCapturePermissionDialog(): Promise<void> {
 
 export async function confirmAction(
   text: string,
-  title = "确认操作",
+  title = t("确认操作"),
 ): Promise<boolean> {
   if (!isTauri()) {
     return window.confirm(text);
@@ -319,8 +323,8 @@ export async function confirmAction(
   return confirm(text, {
     title,
     kind: "warning",
-    okLabel: "确认",
-    cancelLabel: "取消",
+    okLabel: t("确认"),
+    cancelLabel: t("取消"),
   });
 }
 
@@ -480,7 +484,10 @@ export async function markUnifiedCaptureOverlayPainted(
   await invoke("notify_unified_capture_overlay_painted", { id, displayId });
 }
 
-export async function releaseUnifiedCaptureOverlay(id: string, displayId: number) {
+export async function releaseUnifiedCaptureOverlay(
+  id: string,
+  displayId: number,
+) {
   await invoke("release_unified_capture_overlay", { id, displayId });
 }
 
@@ -627,7 +634,7 @@ export async function chooseCaptureSavePath(
   const defaultPath = await join(directory, defaultFileName);
   return save({
     defaultPath,
-    filters: [{ name: "PNG 图片", extensions: ["png"] }],
+    filters: [{ name: t("PNG 图片"), extensions: ["png"] }],
   });
 }
 
@@ -654,20 +661,42 @@ export async function pinCapture(id: string): Promise<void> {
 }
 
 export function readPinViewport() {
-  return invoke<{ x: number; y: number; width: number; height: number; scale: number }>(
-    "pin_viewport", { frame: null, content: null, fit: false },
-  );
+  return invoke<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    scale: number;
+  }>("pin_viewport", { frame: null, content: null, fit: false });
 }
 
 type PinContent = { left: number; top: number; width: number; height: number };
 
-export function setPinFrame(bounds: (PinContent & {
-  x: number; y: number; w: number; h: number; fillsWindow: boolean;
-}) | null, layoutOnly = false) {
-  const frame = !layoutOnly && bounds
-    ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h } : null;
-  const content = bounds && !bounds.fillsWindow
-    ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null;
+export function setPinFrame(
+  bounds:
+    | (PinContent & {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        fillsWindow: boolean;
+      })
+    | null,
+  layoutOnly = false,
+) {
+  const frame =
+    !layoutOnly && bounds
+      ? { x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h }
+      : null;
+  const content =
+    bounds && !bounds.fillsWindow
+      ? {
+          left: bounds.left,
+          top: bounds.top,
+          width: bounds.width,
+          height: bounds.height,
+        }
+      : null;
   return invoke<void>("pin_viewport", { frame, content, fit: !content });
 }
 
@@ -676,7 +705,10 @@ export function setPinNotice(message: string) {
 }
 
 export function loadPinImage(id: string, reload: boolean) {
-  return invoke<{path: string; width: number; height: number}>("load_pin_image", { id, reload });
+  return invoke<{ path: string; width: number; height: number }>(
+    "load_pin_image",
+    { id, reload },
+  );
 }
 
 export async function readLogs(
@@ -724,7 +756,7 @@ export async function clearLogs(): Promise<void> {
 
 export async function exportDiagnostics(): Promise<string> {
   if (!isTauri()) {
-    return "浏览器预览模式不会导出文件";
+    return t("浏览器预览模式不会导出文件");
   }
   return invoke<string>("export_diagnostics");
 }

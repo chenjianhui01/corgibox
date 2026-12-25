@@ -6,6 +6,13 @@ import Darwin
 import ImageIO
 import UniformTypeIdentifiers
 
+// Each scroll capture runs in a dedicated process.
+private let scrollEnglish = ProcessInfo.processInfo.environment["CORGIBOX_UI_LANGUAGE"] == "en"
+
+private func scrollText(_ zh: String, _ en: String) -> String {
+    scrollEnglish ? en : zh
+}
+
 struct ScrollPart: Encodable {
     let path: String
     let width, height: Int
@@ -30,11 +37,11 @@ enum ScrollCaptureError: LocalizedError {
         case .image(let message):
             return message
         case .cancelled:
-            return "长截图已取消"
+            return scrollText("长截图已取消", "Capture cancelled")
         case .permission:
-            return "自动滚动需要辅助功能权限。请在系统设置中授权后重试"
+            return scrollText("自动滚动需要辅助功能权限。请在系统设置中授权后重试", "Allow Accessibility in System Settings to auto-scroll.")
         case .limit:
-            return "长截图已达到最大高度，请分段截取"
+            return scrollText("长截图已达到最大高度，请分段截取", "Height limit reached. Capture in parts.")
         }
     }
 }
@@ -97,7 +104,7 @@ private struct PixelFrame {
         let localHeight = cgImage.height
         let localBytesPerRow = localWidth * 4
         guard localWidth > 0, localHeight > 0 else {
-            throw ScrollCaptureError.image("截图为空")
+            throw ScrollCaptureError.image(scrollText("截图为空", "Empty screenshot"))
         }
         var buffer = [UInt8](
             repeating: 0,
@@ -131,7 +138,7 @@ private struct PixelFrame {
             return true
         }
         guard drew else {
-            throw ScrollCaptureError.image("无法读取截图像素")
+            throw ScrollCaptureError.image(scrollText("无法读取截图像素", "Could not read pixels"))
         }
         width = localWidth
         height = localHeight
@@ -543,9 +550,9 @@ private struct LumaFrame {
 private enum ScrollDirection {
     case up, down
 
-    var label: String { self == .up ? "向上" : "向下" }
+    var label: String { self == .up ? scrollText("向上", "up") : scrollText("向下", "down") }
     var opposite: ScrollDirection { self == .up ? .down : .up }
-    var previewTitle: String { self == .up ? "↑ 顶部预览" : "↓ 末尾预览" }
+    var previewTitle: String { self == .up ? scrollText("↑ 顶部预览", "↑ Top") : scrollText("↓ 末尾预览", "↓ Bottom") }
 }
 
 private struct ScrollMatch {
@@ -608,7 +615,7 @@ private final class TiledCanvas {
               startRow >= 0,
               rowCount > 0,
               startRow + rowCount <= frame.height else {
-            throw ScrollCaptureError.image("拼接区域无效")
+            throw ScrollCaptureError.image(scrollText("拼接区域无效", "Invalid stitching area"))
         }
         let nextHeight = height + rowCount
         // 每段维持原有像素、行数限制，保留会话上限，避免临时文件无限增长。
@@ -617,18 +624,18 @@ private final class TiledCanvas {
         }
         let start = startRow * frame.bytesPerRow
         let end = start + rowCount * bytesPerRow
-        guard let spool else { throw ScrollCaptureError.image("无法创建长截图临时文件") }
+        guard let spool else { throw ScrollCaptureError.image(scrollText("无法创建长截图临时文件", "Could not create temporary image")) }
         // 每次写入最多 512 行，避免数组扩容和最终 Data(pixels) 的整图复制。
         var committed = false
         defer { if !committed { clearerr(spool); fseek(spool, height * bytesPerRow, SEEK_SET) } }
         try frame.pixels.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress, end <= buffer.count else {
-                throw ScrollCaptureError.image("截图数据不完整")
+                throw ScrollCaptureError.image(scrollText("截图数据不完整", "Incomplete capture"))
             }
             for offset in stride(from: start, to: end, by: 512 * bytesPerRow) {
                 let count = min(512 * bytesPerRow, end - offset)
                 guard fwrite(base.advanced(by: offset), 1, count, spool) == count else {
-                    throw ScrollCaptureError.image("写入长截图失败，请检查可用空间")
+                    throw ScrollCaptureError.image(scrollText("写入长截图失败，请检查可用空间", "Save failed. Check free space."))
                 }
             }
         }
@@ -1331,7 +1338,7 @@ private final class ScrollHUDPreview: NSImageView {
 
 private final class ScrollCaptureHUDController {
     private let preview = ScrollHUDPreview()
-    private let fold = HUDButton(title: "收起", target: nil, action: nil)
+    private let fold = HUDButton(title: scrollText("收起", "Hide"), target: nil, action: nil)
     var onExpand: (() -> Void)?
     private var folded = false
     private var enlarged = false
@@ -1341,25 +1348,25 @@ private final class ScrollCaptureHUDController {
     private let selection: NSRect
     private let displayId: CGDirectDisplayID
     private let progress = ScrollHUDProgress(labelWithString: "")
-    private let pauseButton = HUDButton(title: "暂停", target: nil, action: nil)
-    private let undoButton = HUDButton(title: "撤销上段", target: nil, action: nil)
+    private let pauseButton = HUDButton(title: scrollText("暂停", "Pause"), target: nil, action: nil)
+    private let undoButton = HUDButton(title: scrollText("撤销上段", "Undo"), target: nil, action: nil)
     var onPause: (() -> Void)?
     var onUndo: (() -> Void)?
     private let panel: NSPanel
-    private let statusLabel = NSTextField(labelWithString: "请向上或向下滚动")
-    private let detailLabel = NSTextField(labelWithString: "准备开始…")
+    private let statusLabel = NSTextField(labelWithString: scrollText("请向上或向下滚动", "Scroll up or down"))
+    private let detailLabel = NSTextField(labelWithString: scrollText("准备开始…", "Preparing…"))
     private let autoButton = HUDButton(
-        title: "自动滚动",
+        title: scrollText("自动滚动", "Auto"),
         target: nil,
         action: nil
     )
     private let finishButton = HUDButton(
-        title: "完成",
+        title: scrollText("完成", "Done"),
         target: nil,
         action: nil
     )
     private let cancelButton = HUDButton(
-        title: "取消",
+        title: scrollText("取消", "Cancel"),
         target: nil,
         action: nil
     )
@@ -1405,7 +1412,7 @@ private final class ScrollCaptureHUDController {
         detailLabel.textColor = .secondaryLabelColor
         progress.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         progress.textColor = .secondaryLabelColor
-        progress.toolTip = "拖动此处移动面板"
+        progress.toolTip = scrollText("拖动此处移动面板", "Drag to move")
         fold.bezelStyle = .rounded
         fold.controlSize = .small
         fold.target = self
@@ -1428,7 +1435,7 @@ private final class ScrollCaptureHUDController {
 
         cancelButton.keyEquivalent = "\u{1b}"
         cancelButton.keyEquivalentModifierMask = []
-        cancelButton.toolTip = "取消长截图（Esc）"
+        cancelButton.toolTip = scrollText("取消长截图（Esc）", "Cancel capture (Esc)")
         cancelButton.target = self
         cancelButton.action = #selector(cancelCapture)
 
@@ -1442,7 +1449,7 @@ private final class ScrollCaptureHUDController {
             effect.addSubview(button)
         }
         preview.imageScaling = .scaleProportionallyUpOrDown
-        preview.toolTip = "单击放大或还原，拖动移动面板"
+        preview.toolTip = scrollText("单击放大或还原，拖动移动面板", "Click to zoom or reset, drag to move")
         preview.onClick = { [weak self] in
             guard let self else { return }
             self.enlarged.toggle()
@@ -1492,7 +1499,7 @@ private final class ScrollCaptureHUDController {
         let w = size.width, h = size.height
         preview.isHidden = folded
         if !folded { preview.frame = NSRect(x: 12, y: 110, width: w - 24, height: h - 122) }
-        fold.title = folded ? "展开" : "收起"
+        fold.title = folded ? scrollText("展开", "Show") : scrollText("收起", "Hide")
         fold.frame = NSRect(x: w - 64, y: 84, width: 56, height: 23)
         progress.frame = NSRect(x: 12, y: 88, width: w - 78, height: 16)
         statusLabel.frame = NSRect(x: 12, y: 63, width: w - 24, height: 20)
@@ -1553,12 +1560,12 @@ private final class ScrollCaptureHUDController {
                 preview.highlight(upward: stitcher.direction == .up, fraction: CGFloat(added) / max(1, rows))
             }
         }
-        let title = stitcher.direction?.previewTitle ?? "选区预览"
-        progress.stringValue = "\(title) · \(stitcher.acceptedFrames + 1) 段 · \(stitcher.outputWidth) × \(stitcher.outputHeight)"
-        if stitcher.parts > 1 { progress.stringValue += " · \(stitcher.parts) 张" }
-        progress.toolTip = progress.stringValue + " px · 拖动移动面板"
+        let title = stitcher.direction?.previewTitle ?? scrollText("选区预览", "Preview")
+        progress.stringValue = scrollText("\(title) · \(stitcher.acceptedFrames + 1) 段 · \(stitcher.outputWidth) × \(stitcher.outputHeight)", "\(title) · \(stitcher.acceptedFrames + 1) · \(stitcher.outputWidth) × \(stitcher.outputHeight)")
+        if stitcher.parts > 1 { progress.stringValue += scrollText(" · \(stitcher.parts) 张", " · \(stitcher.parts) images") }
+        progress.toolTip = progress.stringValue + scrollText(" px · 拖动移动面板", " px · Drag to move")
         undoButton.isEnabled = stitcher.canUndo
-        pauseButton.title = paused ? "继续" : "暂停"
+        pauseButton.title = paused ? scrollText("继续", "Resume") : scrollText("暂停", "Pause")
     }
 
     @objc private func togglePause() { onPause?() }
@@ -1566,7 +1573,7 @@ private final class ScrollCaptureHUDController {
 
     func markAutoActive(_ active: Bool) {
         autoButton.isEnabled = !active
-        autoButton.title = active ? "自动滚动中" : "自动滚动"
+        autoButton.title = active ? scrollText("自动滚动中", "Auto-scroll") : scrollText("自动滚动", "Auto")
     }
 
     @objc private func startAutoScroll() {
@@ -1623,7 +1630,7 @@ final class ScrollCaptureController {
     private var direction: ScrollDirection?
     private var wheelHint: ScrollDirection?
     private var prompt: String {
-        direction.map { "请\($0.label)滚动" } ?? "请向上或向下滚动"
+        direction.map { scrollText("请\($0.label)滚动", "Scroll \($0.label)") } ?? scrollText("请向上或向下滚动", "Scroll up or down")
     }
     private var scrollAttempts = 0
     private var recovering = false
@@ -1686,7 +1693,7 @@ final class ScrollCaptureController {
     func start() {
         do {
             guard let cropped = initialCapture?.image.cropping(to: cropRect) else {
-                throw ScrollCaptureError.image("长截图选区无效")
+                throw ScrollCaptureError.image(scrollText("长截图选区无效", "Invalid capture area"))
             }
             initialCapture = nil
             let first = try PixelFrame(cgImage: cropped)
@@ -1697,7 +1704,7 @@ final class ScrollCaptureController {
         }
         hud.update(
             status: prompt,
-            detail: "仅框选滚动内容效果最好 · 按 Esc 取消"
+            detail: scrollText("仅框选滚动内容效果最好 · 按 Esc 取消", "Select scrolling content · Esc cancels")
         )
         if let stitcher { hud.refresh(stitcher, paused: false) }
         selectionOutline.show()
@@ -1711,8 +1718,8 @@ final class ScrollCaptureController {
         paused.toggle()
         if paused { pollTimer?.invalidate() }
         if !captureInFlight { hud.refresh(stitcher, paused: paused) }
-        hud.update(status: paused ? "已暂停" : prompt,
-                   detail: paused ? "继续前请将页面对齐到预览位置" : "等待匹配滚动内容")
+        hud.update(status: paused ? scrollText("已暂停", "Paused") : prompt,
+                   detail: paused ? scrollText("继续前请将页面对齐到预览位置", "Align with preview before resuming") : scrollText("等待匹配滚动内容", "Waiting for scrolling content"))
         if !paused { beginManualCapture() }
     }
 
@@ -1730,9 +1737,9 @@ final class ScrollCaptureController {
             scrollAttempts = 0
             wheelHint = nil
             let back = direction?.opposite.label ?? ""
-            hud.update(status: "已撤销上一段", detail: "请\(back)回滚到预览位置，再点击继续")
+            hud.update(status: scrollText("已撤销上一段", "Last part removed"), detail: scrollText("请\(back)回滚到预览位置，再点击继续", "Scroll \(back) to preview, then resume"))
         } else {
-            hud.update(status: "已暂停", detail: "没有可撤销的内容")
+            hud.update(status: scrollText("已暂停", "Paused"), detail: scrollText("没有可撤销的内容", "Nothing to undo"))
         }
         hud.refresh(stitcher, paused: true)
     }
@@ -1817,11 +1824,11 @@ final class ScrollCaptureController {
         }
         scrollDistance += abs(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 1 : 10)
         if !recovering {
-            hud.update(status: direction.map { "正在\($0.label)拼接" } ?? "正在识别滚动方向",
-                       detail: "缓慢滚动，系统会自动记录新增内容", ongoing: true)
+            hud.update(status: direction.map { scrollText("正在\($0.label)拼接", "Scrolling \($0.label)") } ?? scrollText("正在识别滚动方向", "Detecting direction"),
+                       detail: scrollText("缓慢滚动，系统会自动记录新增内容", "Scroll slowly to capture more"), ongoing: true)
             if scrollDistance > max(60, globalSelection.height * 0.65), now - lastSpeedWarning > 1.8 {
                 lastSpeedWarning = now
-                hud.flash("滚动过快，请放慢速度", detail: "保留画面重叠，避免漏截内容", warning: true)
+                hud.flash(scrollText("滚动过快，请放慢速度", "Slow down"), detail: scrollText("保留画面重叠，避免漏截内容", "Keep some overlap between frames"), warning: true)
             }
         }
     }
@@ -1854,7 +1861,7 @@ final class ScrollCaptureController {
                         if final, case .noMatch = outcome { self.reviewLastFrame(); return }
                         if self.paused {
                             self.hud.refresh(stitcher, paused: true)
-                            self.hud.update(status: "已暂停", detail: "继续前请将页面对齐到预览位置")
+                            self.hud.update(status: scrollText("已暂停", "Paused"), detail: scrollText("继续前请将页面对齐到预览位置", "Align with preview before resuming"))
                         }
                         if self.finishRequested { self.finishAfterCapture(final: final) }
                         else { self.reschedule() }
@@ -1867,7 +1874,7 @@ final class ScrollCaptureController {
                         self.captureInFlight = false
                         if final { self.reviewLastFrame(); return }
                         self.hud.update(
-                            status: "抓帧失败",
+                            status: scrollText("抓帧失败", "Could not capture frame"),
                             detail: error.localizedDescription
                         )
                         if self.undoPending && !self.finishing { self.requestUndo(); return }
@@ -1906,12 +1913,12 @@ final class ScrollCaptureController {
             reachedLimit = true
             stopAutoScroll()
             hud.update(
-                status: "已达到最大高度",
-                detail: "可以点击完成保存当前长截图"
+                status: scrollText("已达到最大高度", "Height limit reached"),
+                detail: scrollText("可以点击完成保存当前长截图", "Click Done to save")
             )
         } catch {
             hud.update(
-                status: "抓帧失败",
+                status: scrollText("抓帧失败", "Could not capture frame"),
                 detail: error.localizedDescription
             )
         }
@@ -1933,12 +1940,12 @@ final class ScrollCaptureController {
             noNewContentCount = 0
             scrollAttempts = 0
             lastAdvance = ProcessInfo.processInfo.systemUptime
-            let status = recovering ? "已重新对齐" : "正在\(direction?.label ?? "")拼接"
+            let status = recovering ? scrollText("已重新对齐", "Aligned") : scrollText("正在\(direction?.label ?? "")拼接", "Scrolling \(direction?.label ?? "")")
             recovering = false
-            hud.update(status: status, detail: "新增 \(shift) px · 总高度 \(stitcher.outputHeight) px",
+            hud.update(status: status, detail: scrollText("新增 \(shift) px · 总高度 \(stitcher.outputHeight) px", "+\(shift) px · \(stitcher.outputHeight) px total"),
                        color: .systemGreen, ongoing: true)
             if first, let direction {
-                hud.flash("已锁定\(direction.label)拼接", detail: "反向滚动仅用于重新对齐")
+                hud.flash(scrollText("已锁定\(direction.label)拼接", "Locked · Scroll \(direction.label)"), detail: scrollText("反向滚动仅用于重新对齐", "Reverse only to realign"))
             }
         case .noMovement:
             noNewContentCount += 1
@@ -1947,32 +1954,32 @@ final class ScrollCaptureController {
                 recovering = false
                 scrollAttempts = 0
                 noNewContentCount = 0
-                hud.update(status: "已回到上次位置", detail: prompt)
+                hud.update(status: scrollText("已回到上次位置", "Back at previous position"), detail: prompt)
             } else if direction == nil, lastScrollAt > 0, now - lastScrollAt > 0.45 {
-                hud.update(status: prompt, detail: "检测到有效位移后将锁定拼接方向")
+                hud.update(status: prompt, detail: scrollText("检测到有效位移后将锁定拼接方向", "Scroll to lock direction"))
             } else if stitcher.acceptedFrames > 0, scrollAttempts >= 2, noNewContentCount >= 3,
                       now - lastAdvance > 0.55, now - lastScrollAt < 1.8 {
-                hud.update(status: direction == .up ? "可能已到顶" : "可能已到底", detail: "如有延迟加载可继续滚动，或点击完成")
+                hud.update(status: direction == .up ? scrollText("可能已到顶", "Top reached?") : scrollText("可能已到底", "Bottom reached?"), detail: scrollText("如有延迟加载可继续滚动，或点击完成", "Scroll to load more or click Done"))
             }
             if autoScrollActive && noNewContentCount >= 8 { stopAutoScroll() }
         case .reverse:
             noNewContentCount = 0
             scrollAttempts = 0
             recovering = true
-            hud.update(status: "已锁定\(direction?.label ?? "")拼接", detail: "\(prompt)回到预览位置，已截内容会保留")
+            hud.update(status: scrollText("已锁定\(direction?.label ?? "")拼接", "Locked · Scroll \(direction?.label ?? "")"), detail: scrollText("\(prompt)回到预览位置，已截内容会保留", "\(prompt) to realign"))
         case .noMatch:
             noNewContentCount = 0
             scrollAttempts = 0
             recovering = true
-            let tip = direction.map { "请对齐预览位置，再慢慢\($0.label)滚动" } ?? "请回到起始位置，再缓慢向上或向下滚动"
+            let tip = direction.map { scrollText("请对齐预览位置，再慢慢\($0.label)滚动", "Align with preview, then scroll \($0.label)") } ?? scrollText("请回到起始位置，再缓慢向上或向下滚动", "Return to start and scroll slowly")
             let nowIsFast = ProcessInfo.processInfo.systemUptime - lastSpeedWarning < 1.5
-            hud.update(status: nowIsFast ? "滚动过快，已保留上段" : "暂未对齐，已保留上段", detail: tip, color: .systemOrange)
+            hud.update(status: nowIsFast ? scrollText("滚动过快，已保留上段", "Too fast · Last part kept") : scrollText("暂未对齐，已保留上段", "No match · Last part kept"), detail: tip, color: .systemOrange)
         case .heightLimit:
             reachedLimit = true
             stopAutoScroll()
             hud.update(
-                status: "已达到最大高度",
-                detail: "点击完成即可保存当前内容"
+                status: scrollText("已达到最大高度", "Height limit reached"),
+                detail: scrollText("点击完成即可保存当前内容", "Click Done to save")
             )
         }
     }
@@ -1988,16 +1995,16 @@ final class ScrollCaptureController {
         ] as CFDictionary
         guard AXIsProcessTrustedWithOptions(options) else {
             hud.update(
-                status: "需要辅助功能权限",
-                detail: "在系统设置中允许柯基盒控制滚动后再点击自动滚动"
+                status: scrollText("需要辅助功能权限", "Accessibility access required"),
+                detail: scrollText("在系统设置中允许柯基盒控制滚动后再点击自动滚动", "Allow CorgiBox in System Settings")
             )
             return
         }
         autoScrollActive = true
         hud.markAutoActive(true)
         hud.update(
-            status: "自动滚动中",
-            detail: "按 Esc 取消，或点击完成保存"
+            status: scrollText("自动滚动中", "Auto-scroll"),
+            detail: scrollText("按 Esc 取消，或点击完成保存", "Esc to cancel or Done to save")
         )
         autoTask = Task { [weak self] in
             await self?.autoScrollLoop()
@@ -2059,7 +2066,7 @@ final class ScrollCaptureController {
         finishRequested = true
         stopAutoScroll()
         removeMonitors()
-        hud.update(status: "正在收尾", detail: "正在检查最后一段…")
+        hud.update(status: scrollText("正在收尾", "Finishing"), detail: scrollText("正在检查最后一段…", "Checking last frame…"))
         if !captureInFlight { finishAfterCapture(final: false) }
     }
 
@@ -2068,7 +2075,7 @@ final class ScrollCaptureController {
         finishRequested = false
         paused = true
         if let stitcher { hud.refresh(stitcher, paused: true) }
-        hud.update(status: "末段未对齐，已暂停", detail: "回滚后继续，或再次点击完成仅保存预览中的内容")
+        hud.update(status: scrollText("末段未对齐，已暂停", "Last part unmatched · Paused"), detail: scrollText("回滚后继续，或再次点击完成仅保存预览中的内容", "Realign or click Done to save preview"))
         installManualMonitors()
     }
 
@@ -2094,7 +2101,7 @@ final class ScrollCaptureController {
         }
         finalizing = true
         let outputPath = request.outputPath
-        hud.update(status: "正在保存", detail: stitcher.parts > 1 ? "各段将保存到历史，先打开第一张" : "正在生成长截图…")
+        hud.update(status: scrollText("正在保存", "Saving"), detail: stitcher.parts > 1 ? scrollText("各段将保存到历史，先打开第一张", "Parts saved to History · Opening first") : scrollText("正在生成长截图…", "Building image…"))
         DispatchQueue.global(qos: .userInitiated).async { [weak self, stitcher, exportProgress] in
             let result = Result {
                 try Self.export(stitcher, to: URL(fileURLWithPath: outputPath), progress: exportProgress)
@@ -2125,7 +2132,7 @@ final class ScrollCaptureController {
             for index in 0..<stitcher.parts {
                 try autoreleasepool {
                     if progress?.isCancelled == true { throw ScrollCaptureError.cancelled }
-                    guard let image = stitcher.finish(page: index) else { throw ScrollCaptureError.image("无法生成长截图") }
+                    guard let image = stitcher.finish(page: index) else { throw ScrollCaptureError.image(scrollText("无法生成长截图", "Could not generate image")) }
                     let output = index == 0 ? url : url.deletingPathExtension()
                         .appendingPathExtension("part-\(index + 1).png")
                     files.append(output)
@@ -2185,11 +2192,11 @@ final class ScrollCaptureController {
             1,
             nil
         ) else {
-            throw ScrollCaptureError.image("无法创建长截图文件")
+            throw ScrollCaptureError.image(scrollText("无法创建长截图文件", "Could not create image"))
         }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else {
-            throw ScrollCaptureError.image("无法写入长截图文件")
+            throw ScrollCaptureError.image(scrollText("无法写入长截图文件", "Could not write image"))
         }
     }
 }

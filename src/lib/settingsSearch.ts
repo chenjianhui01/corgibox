@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { languages } from "./languages";
 import type { ShortcutSettings, ClipboardIntervalMs } from "../types";
 
@@ -189,6 +190,12 @@ const aliases: Record<string, string> = {
 
 // 只使用静态界面文案。权限与旧版快捷键的可见性和页面使用同一条件。
 export const entries: readonly Entry[] = [
+  {
+    tab: "general",
+    id: "ui-language",
+    label: "界面语言",
+    aliases: "中文 英文 language English Chinese 简体中文",
+  },
   ...tabs.map(([tab, label]) => ({
     tab,
     label,
@@ -596,7 +603,13 @@ export function searchSettings(
   ];
   if (!words.length) return [];
   const hits: SearchResult[] = [];
-  for (const item of entries) {
+  for (const entry of entries) {
+    const item = {
+      ...entry,
+      label: t(entry.label),
+      section: entry.section && t(entry.section),
+      detail: entry.detail && t(entry.detail),
+    };
     if (
       (item.native && !context.diagnostics) ||
       (item.requires && !context[item.requires]) ||
@@ -604,8 +617,11 @@ export function searchSettings(
     )
       continue;
     const name = item.label.toLowerCase();
-    const path = item.section === "分类" ? "" : (item.section ?? "");
+    const path = entry.section === "分类" ? "" : (item.section ?? "");
     const hints = item.aliases?.split(" ") ?? [];
+    if (item.label !== entry.label) hints.push(entry.label);
+    if (item.aliases && t(item.aliases) !== item.aliases)
+      hints.push(...t(item.aliases).split(" "));
     if (name.includes(" ")) hints.push(item.label.replaceAll(" ", ""));
     let score = 0;
     const matchedHints = new Set<string>();
@@ -618,11 +634,11 @@ export function searchSettings(
       else if (alias) {
         score += 45;
         matchedHints.add(alias);
-      } else if (path.includes(word)) score += 35;
+      } else if (path.toLowerCase().includes(word)) score += 35;
       else if (item.detail?.toLowerCase().includes(word)) {
         score += 20;
         matchedHints.add(item.detail);
-      } else if (tabNames[item.tab].includes(word)) {
+      } else if (t(tabNames[item.tab]).toLowerCase().includes(word)) {
         score += 10;
         continue;
       } else {

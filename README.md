@@ -4,6 +4,8 @@
 
 <h1 align="center">柯基盒 · CorgiBox</h1>
 
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+
 <p align="center">
   常驻 Mac 菜单栏，帮你截长图、提取文字、找回复制过的内容。<br>
   <strong>完全免费</strong> · macOS 14 及以上 · Apple Silicon 与 Intel
@@ -17,6 +19,8 @@
   <a href="https://github.com/chenjianhui01/corgibox/issues">问题反馈</a>
 </p>
 
+[![柯基盒历史网格，集中展示截图、标注和多行文本](docs/previews/history.png)](docs/previews/history.png)
+
 ## 用柯基盒做什么
 
 | 场景 | 操作 |
@@ -26,10 +30,17 @@
 | **本地文字识别** | 按 `⌃⌥O` 框选图片中的文字，在本机识别。只想复制文字时，用 `⌃⌥⇧O` 启动静默 OCR。 |
 | **多语言翻译** | 在截图工具栏点击翻译，并排对照原文和译文。支持中文、英语、日语、韩语等 11 种语言选项，可自定义术语表。 |
 | **剪贴板历史** | 按 `⌃⌥空格` 搜索复制过的文字和图片。单击记录再次复制，悬停后点「预览」可选取部分文字或放大图片。 |
+| **查找与整理** | 按 `⌘F` 搜索文字或来源应用，按时间、内容类型筛选。切换网格视图可以直接阅读文本缩略图，也可以收藏或置顶常用内容。 |
 | **桌面贴图** | 把截图贴在桌面上，边看边操作。滚轮缩放，双击恢复原始尺寸，右键可继续标注或识别文字。 |
 | **保持唤醒** | 演示时让屏幕常亮，下载时仅保持 Mac 运行。右键点击菜单栏图标，选择时长或指定结束时间。 |
 
 `⌃` 是 Control，`⌥` 是 Option，`⇧` 是 Shift。快捷键可在「设置 → 快捷键」中修改。
+
+### 切换界面语言
+
+在「设置 → 通用 → 界面语言」选择「简体中文」或「English」，点击「保存设置」即可切换。使用英文时，通过 **Settings → General → Interface language → 简体中文 → Save settings** 切回中文。识别语言、翻译偏好和已保存的内容保持不变。
+
+> 中英文切换已加入当前源码。下方 v0.2.22 安装包仍使用中文界面。
 
 ## 下载与安装
 
@@ -67,13 +78,17 @@ shasum -a 256 -c CorgiBox-v0.2.22-macos-x86_64.dmg.sha256
 
 ## 界面预览
 
-以下预览使用柯基盒的实际界面和模拟数据。点击图片可查看原图。
+以下截图使用真实界面和模拟数据。点击图片查看原图，英文界面见 [English README](README.en.md#screenshots)。
 
-| 截图标注 · 框出重点并添加序号 | 本地 OCR 与翻译 · 对照原图、原文和译文 |
+| 截图标注 · 箭头、序号与重点框选 | 本地 OCR · 查看原图并校对文字 |
 | --- | --- |
-| [![截图标注工具栏与箭头、椭圆、序号示例](docs/previews/editor.png)](docs/previews/editor.png) | [![英文行程截图与简体中文译文](docs/previews/translate.png)](docs/previews/translate.png) |
-| **剪贴板快速面板 · 搜索和复制文字与图片** | **保持唤醒 · 选择时长和低电量保护** |
-| [![包含文字和图片的剪贴板快速面板](docs/previews/quick.png)](docs/previews/quick.png) | [![屏幕常亮与低电量保护设置](docs/previews/awake.png)](docs/previews/awake.png) |
+| [![截图标注](docs/previews/editor.png)](docs/previews/editor.png) | [![本地文字识别](docs/previews/ocr.png)](docs/previews/ocr.png) |
+| **截图翻译 · 并排对照原文与译文** | **保持唤醒 · 设定时长与低电量保护** |
+| [![英文行程与简体中文译文](docs/previews/translate.png)](docs/previews/translate.png) | [![保持唤醒](docs/previews/awake.png)](docs/previews/awake.png) |
+| **剪贴板快速面板 · 查找文字与图片** | **文本预览 · 查看行号、选取部分内容** |
+| [![剪贴板快速面板](docs/previews/quick.png)](docs/previews/quick.png) | [![带行号的文本预览](docs/previews/text.png)](docs/previews/text.png) |
+| **通用设置 · 切换语言、检查权限** | **快捷键 · 自定义组合键、核对注册状态** |
+| [![通用设置](docs/previews/general.png)](docs/previews/general.png) | [![快捷键设置](docs/previews/shortcuts.png)](docs/previews/shortcuts.png) |
 
 ## 第一次使用
 
@@ -95,7 +110,6 @@ shasum -a 256 -c CorgiBox-v0.2.22-macos-x86_64.dmg.sha256
 <summary>检查更新失败，或正在使用较早版本？</summary>
 
 - 遇到 GitHub API 限流时，柯基盒会自动尝试从发布页读取最新正式版号。未能获取时，请按提示稍后重试，或直接访问[版本发布页](https://github.com/chenjianhui01/corgibox/releases)。
-- 仓库私有期间，应用的匿名请求无法读取发布信息。请在浏览器中登录有访问权限的 GitHub 账号后下载。
 - v0.2.19 及更早版本使用的官网已停用，请从本页手动下载并安装新版。
 
 </details>

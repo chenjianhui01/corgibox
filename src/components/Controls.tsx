@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ComponentPropsWithoutRef } from "react";
 
@@ -23,10 +24,10 @@ export function PreviewNavigation({
   onStep: (delta: number) => void;
 }) {
   return (
-    <nav aria-label="切换预览">
+    <nav aria-label={t("切换预览")}>
       <button
-        aria-label="上一条"
-        title="上一条 · ←"
+        aria-label={t("上一条")}
+        title={t("上一条 · ←")}
         disabled={index <= 0}
         onClick={() => onStep(-1)}
       >
@@ -36,8 +37,8 @@ export function PreviewNavigation({
         {index + 1} / {total}
       </span>
       <button
-        aria-label="下一条"
-        title="下一条 · →"
+        aria-label={t("下一条")}
+        title={t("下一条 · →")}
         disabled={index + 1 >= total}
         onClick={() => onStep(1)}
       >
@@ -59,7 +60,7 @@ export function FailureNotice({
       <span>{message}</span>
       {retry && (
         <button className="icon-text-button" onClick={retry}>
-          重试
+          {t("重试")}
         </button>
       )}
     </div>

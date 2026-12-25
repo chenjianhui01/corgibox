@@ -1,3 +1,4 @@
+import { errorText, t, useInterfaceLanguage } from "../lib/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
@@ -57,6 +58,7 @@ type EditorSource = {
 };
 
 export function CaptureEditor() {
+  useInterfaceLanguage();
   const params = new URLSearchParams(window.location.search);
   const initialId = params.get("id") ?? "";
   const initialPath = params.get("path") ?? "";
@@ -77,7 +79,7 @@ export function CaptureEditor() {
   const toolRef = useRef<Tool>("move");
   const style = useAnnotationStyle(tool);
   const { color, lineWidth, fontSize } = style;
-  const [status, setStatus] = useState("正在载入截图…");
+  const [status, setStatus] = useState(t("正在载入截图…"));
   const [loadError, setLoadError] = useState("");
   const [ocrBusy, setOcrBusy] = useState(false);
   const lastLoadedId = useRef("");
@@ -132,13 +134,13 @@ export function CaptureEditor() {
           });
         })
         .catch(() => {
-          setStatus("读取截图失败");
-          setLoadError("截图加载失败");
+          setStatus(t("读取截图失败"));
+          setLoadError(t("截图加载失败"));
         });
       return;
     }
-    setStatus("读取截图失败");
-    setLoadError("截图加载失败");
+    setStatus(t("读取截图失败"));
+    setLoadError(t("截图加载失败"));
   };
 
   const loadCaptureImage = async (
@@ -152,7 +154,7 @@ export function CaptureEditor() {
       annotations = await getCaptureAnnotations(id);
     } catch {
       if (lastLoadedId.current && lastLoadedId.current !== id) return;
-      setLoadError("无法读取标注，请重新打开截图");
+      setLoadError(t("无法读取标注，请重新打开截图"));
       return;
     }
     if (lastLoadedId.current && lastLoadedId.current !== id) return;
@@ -196,7 +198,7 @@ export function CaptureEditor() {
     setAnnotationReady(false);
     setAnnotationSource(null);
     setShapes([]);
-    setStatus("正在载入截图…");
+    setStatus(t("正在载入截图…"));
     void loadCaptureImage(source.id, source.path, source.width, source.height);
   };
 
@@ -236,7 +238,7 @@ export function CaptureEditor() {
         });
       })
       .catch((error) => {
-        const message = `读取截图失败：${String(error)}`;
+        const message = t("读取截图失败：{0}", errorText(error));
         setStatus(message);
         setLoadError(message);
       });
@@ -279,7 +281,7 @@ export function CaptureEditor() {
     void entry.saved.catch((error) => {
       if (draft.current === entry) {
         draft.current = null;
-        setStatus("保存标注失败：" + String(error));
+        setStatus(t("保存标注失败：") + errorText(error));
       }
     });
     return entry.saved;
@@ -326,7 +328,7 @@ export function CaptureEditor() {
     event.preventDefault();
     void getCurrentWindow()
       .startDragging()
-      .catch((error) => setStatus(`移动窗口失败：${String(error)}`));
+      .catch((error) => setStatus(t("移动窗口失败：{0}", errorText(error))));
   };
 
   const selectTool = (nextTool: Tool) => {
@@ -342,14 +344,15 @@ export function CaptureEditor() {
     if (exporting.current) return null;
     const canvas = annotationRef.current;
     if (!capture || !canvas || !annotationReady) {
-      setStatus("截图画布尚未准备完成");
+      setStatus(t("截图画布尚未准备完成"));
       return null;
     }
     exporting.current = true;
     try {
       const current = canvas.getShapes();
       const saved = await persist(capture.id, current);
-      if (current !== canvas.getShapes()) throw new Error("标注已变化，请重试");
+      if (current !== canvas.getShapes())
+        throw new Error(t("标注已变化，请重试"));
       if (saved.path) {
         if (copy) await copyCaptureFile(saved.path);
         return saved.path;
@@ -366,7 +369,7 @@ export function CaptureEditor() {
           });
         });
         if (current !== canvas.getShapes())
-          throw new Error("标注已变化，请重试");
+          throw new Error(t("标注已变化，请重试"));
         const path = token
           ? await invoke<string>("finish_long_export", { token, copy })
           : await storeEditorSnapshot(capture.id, bytes, saved.version, copy);
@@ -377,7 +380,7 @@ export function CaptureEditor() {
         if (token) await invoke("abort_long_export", { token }).catch(() => {});
       }
     } catch (error) {
-      setStatus("生成当前图片失败：" + String(error));
+      setStatus(t("生成当前图片失败：") + errorText(error));
       return null;
     } finally {
       exporting.current = false;
@@ -397,10 +400,10 @@ export function CaptureEditor() {
   const handleCopy = async () => {
     if (!(await currentCanvasSnapshot(true))) return;
     try {
-      setStatus("当前编辑结果已复制到剪贴板");
+      setStatus(t("当前编辑结果已复制到剪贴板"));
       await hideEditor();
     } catch (error) {
-      setStatus(`复制失败：${String(error)}`);
+      setStatus(t("复制失败：{0}", errorText(error)));
     }
   };
 
@@ -415,10 +418,10 @@ export function CaptureEditor() {
         return;
       }
       const savedPath = await saveCaptureCopyFromFile(sourcePath, path);
-      setStatus(`已另存为：${savedPath}`);
+      setStatus(t("已另存为：{0}", savedPath));
       await hideEditor();
     } catch (error) {
-      setStatus(`另存失败：${String(error)}`);
+      setStatus(t("另存失败：{0}", errorText(error)));
     }
   };
 
@@ -429,10 +432,10 @@ export function CaptureEditor() {
     }
     try {
       await pinCapture(capture.id);
-      setStatus("当前截图已固定到桌面");
+      setStatus(t("当前截图已固定到桌面"));
       await hideEditor();
     } catch (error) {
-      setStatus(`固定到桌面失败：${String(error)}`);
+      setStatus(t("固定到桌面失败：{0}", errorText(error)));
     }
   };
 
@@ -445,17 +448,17 @@ export function CaptureEditor() {
       return;
     }
     setOcrBusy(true);
-    setStatus("正在识别文字…");
+    setStatus(t("正在识别文字…"));
     try {
       await ocrRecognizeCapture({
         captureId: capture.id,
         force: false,
         options: { mode: "translate" },
       });
-      setStatus("OCR 结果已打开");
+      setStatus(t("OCR 结果已打开"));
       await hideEditor();
     } catch (error) {
-      setStatus(`文字识别失败：${String(error)}`);
+      setStatus(t("文字识别失败：{0}", errorText(error)));
     } finally {
       setOcrBusy(false);
     }
@@ -470,7 +473,7 @@ export function CaptureEditor() {
       return;
     }
     setOcrBusy(true);
-    setStatus("正在识别并翻译…");
+    setStatus(t("正在识别并翻译…"));
     try {
       await ocrRecognizeCapture({
         captureId: capture.id,
@@ -478,10 +481,10 @@ export function CaptureEditor() {
         options: { mode: "raw" },
         autoTranslate: true,
       });
-      setStatus("翻译结果已打开");
+      setStatus(t("翻译结果已打开"));
       await hideEditor();
     } catch (error) {
-      setStatus(`截图翻译失败：${String(error)}`);
+      setStatus(t("截图翻译失败：{0}", errorText(error)));
     } finally {
       setOcrBusy(false);
     }
@@ -503,7 +506,11 @@ export function CaptureEditor() {
       <section className="editor-stage">
         <span className="editor-status">
           {part &&
-            "长截图 " + part[1] + "/" + part[2] + " · 所有分段已保存到历史 · "}
+            t("长截图 ") +
+              part[1] +
+              "/" +
+              part[2] +
+              t(" · 所有分段已保存到历史 · ")}
           {status}
         </span>
         <div className="editor-scroll-area">
@@ -522,7 +529,9 @@ export function CaptureEditor() {
             onMoveRequest={() =>
               void getCurrentWindow()
                 .startDragging()
-                .catch((error) => setStatus(`移动窗口失败：${String(error)}`))
+                .catch((error) =>
+                  setStatus(t("移动窗口失败：{0}", errorText(error))),
+                )
             }
             onReady={handleAnnotationReady}
             onSelectionChange={setHasSelectedShape}
@@ -533,16 +542,16 @@ export function CaptureEditor() {
         {!annotationReady && !loadError && (
           <div className="editor-loading">
             <span className="editor-spinner" />
-            <strong>正在准备截图</strong>
-            <small>图片加载完成后即可标注</small>
+            <strong>{t("正在准备截图")}</strong>
+            <small>{t("图片加载完成后即可标注")}</small>
           </div>
         )}
         {!annotationReady && loadError && (
           <div className="editor-loading editor-load-error" role="alert">
-            <strong>无法打开截图编辑器</strong>
+            <strong>{t("无法打开截图编辑器")}</strong>
             <small>{loadError}</small>
             <button type="button" onClick={() => void handleClose()}>
-              关闭
+              {t("关闭")}
             </button>
           </div>
         )}
@@ -550,15 +559,15 @@ export function CaptureEditor() {
 
       <footer className="editor-bottom-bar">
         <div className="editor-drag-handle" data-tauri-drag-region>
-          截图标注
+          {t("截图标注")}
         </div>
         <AnnotationTools tool={tool} onSelect={selectTool} style={style} />
         <div className="editor-actions">
           <button
             className="icon-button"
-            aria-label="删除选中标注"
-            title="删除选中标注"
-            data-tooltip="删除选中标注"
+            aria-label={t("删除选中标注")}
+            title={t("删除选中标注")}
+            data-tooltip={t("删除选中标注")}
             disabled={!hasSelectedShape}
             onClick={() => annotationRef.current?.deleteSelected()}
           >
@@ -566,9 +575,9 @@ export function CaptureEditor() {
           </button>
           <button
             className="icon-button"
-            aria-label="撤销"
-            title="撤销"
-            data-tooltip="撤销"
+            aria-label={t("撤销")}
+            title={t("撤销")}
+            data-tooltip={t("撤销")}
             disabled={undoDepth === 0}
             onClick={() => annotationRef.current?.undo()}
           >
@@ -576,9 +585,9 @@ export function CaptureEditor() {
           </button>
           <button
             className="icon-button"
-            aria-label="重做"
-            title="重做"
-            data-tooltip="重做"
+            aria-label={t("重做")}
+            title={t("重做")}
+            data-tooltip={t("重做")}
             disabled={redoDepth === 0}
             onClick={() => annotationRef.current?.redo()}
           >
@@ -586,9 +595,9 @@ export function CaptureEditor() {
           </button>
           <button
             className="icon-button"
-            aria-label="识别文字"
-            title="识别文字"
-            data-tooltip="OCR 识别文字"
+            aria-label={t("识别文字")}
+            title={t("识别文字")}
+            data-tooltip={t("OCR 识别文字")}
             disabled={ocrBusy}
             onClick={() => void handleOcr()}
           >
@@ -596,9 +605,9 @@ export function CaptureEditor() {
           </button>
           <button
             className="icon-button"
-            aria-label="翻译截图"
-            title="翻译截图"
-            data-tooltip="识别并翻译文字"
+            aria-label={t("翻译截图")}
+            title={t("翻译截图")}
+            data-tooltip={t("识别并翻译文字")}
             disabled={ocrBusy}
             onClick={() => void handleTranslate()}
           >
@@ -606,35 +615,35 @@ export function CaptureEditor() {
           </button>
           <button
             className="icon-button"
-            aria-label="复制当前图片"
-            title="复制"
-            data-tooltip="复制当前图片"
+            aria-label={t("复制当前图片")}
+            title={t("复制")}
+            data-tooltip={t("复制当前图片")}
             onClick={() => void handleCopy()}
           >
             <Copy size={17} />
           </button>
           <button
             className="icon-button"
-            aria-label="另存为"
-            title="另存为"
-            data-tooltip="另存为 PNG"
+            aria-label={t("另存为")}
+            title={t("另存为")}
+            data-tooltip={t("另存为 PNG")}
             onClick={() => void handleSaveAs()}
           >
             <Download size={17} />
           </button>
           <button
             className="icon-button"
-            aria-label="置顶悬浮"
-            title="置顶悬浮"
-            data-tooltip="固定到桌面"
+            aria-label={t("置顶悬浮")}
+            title={t("置顶悬浮")}
+            data-tooltip={t("固定到桌面")}
             onClick={() => void handlePin()}
           >
             <Pin size={17} />
           </button>
           <button
             className="icon-button"
-            aria-label="关闭标注窗口"
-            data-tooltip="关闭（Esc）"
+            aria-label={t("关闭标注窗口")}
+            data-tooltip={t("关闭（Esc）")}
             onClick={() => void handleClose()}
           >
             <X size={18} />

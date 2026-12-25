@@ -1,4 +1,5 @@
 use crate::keep_awake::{self, Action, Mode};
+use crate::settings::UiLanguage;
 use crate::settings::{execute_shortcut, AppSettings, SettingsStore, ShortcutAction, TrayClick};
 use std::sync::{Mutex, OnceLock};
 use tauri::{
@@ -11,33 +12,66 @@ use tauri::{
 type Entry<'a> = (&'static str, &'static str, &'a str);
 
 fn visible_groups(settings: &AppSettings) -> Vec<Vec<Entry<'_>>> {
+    let lang = settings.ui_language;
     let keys = &settings.shortcuts;
     let pause = if settings.clipboard_paused {
-        "恢复剪贴板监听"
+        lang.pick("恢复剪贴板监听", "Resume Clipboard History")
     } else {
-        "暂停剪贴板监听"
+        lang.pick("暂停剪贴板监听", "Pause Clipboard History")
     };
     let mut groups: Vec<Vec<Entry<'_>>> = vec![
-        vec![("show", "打开柯基盒", "")],
+        vec![("show", lang.pick("打开柯基盒", "Open CorgiBox"), "")],
         vec![
-            ("capture", "截图", &keys.region_capture),
-            ("full", "全屏截图", &keys.fullscreen_capture),
-            ("long", "长截图", &keys.long_capture),
-            ("ocr", "截图 OCR", &keys.screenshot_ocr),
-            ("silent", "静默截图 OCR", &keys.silent_screenshot_ocr),
-            ("screenshots", "查看截图记录", ""),
-            ("pins", "桌面贴图", ""),
+            (
+                "capture",
+                lang.pick("截图", "Screenshot"),
+                &keys.region_capture,
+            ),
+            (
+                "full",
+                lang.pick("全屏截图", "Full Screen"),
+                &keys.fullscreen_capture,
+            ),
+            (
+                "long",
+                lang.pick("长截图", "Scrolling Screenshot"),
+                &keys.long_capture,
+            ),
+            (
+                "ocr",
+                lang.pick("截图 OCR", "Capture Text (OCR)"),
+                &keys.screenshot_ocr,
+            ),
+            (
+                "silent",
+                lang.pick("静默截图 OCR", "Silent OCR"),
+                &keys.silent_screenshot_ocr,
+            ),
+            (
+                "screenshots",
+                lang.pick("查看截图记录", "Screenshot History"),
+                "",
+            ),
+            ("pins", lang.pick("桌面贴图", "Pinned Images"), ""),
         ],
         vec![
-            ("quick", "剪贴板快速面板", &keys.quick_panel),
+            (
+                "quick",
+                lang.pick("剪贴板快速面板", "Clipboard Panel"),
+                &keys.quick_panel,
+            ),
             ("pause", pause, ""),
         ],
-        vec![("awake", "保持唤醒", &keys.keep_awake)],
+        vec![(
+            "awake",
+            lang.pick("保持唤醒", "Keep Awake"),
+            &keys.keep_awake,
+        )],
         vec![
-            ("settings", "设置…", ""),
-            ("logs", "日志与诊断", ""),
-            ("about", "关于柯基盒", ""),
-            ("quit", "退出柯基盒", ""),
+            ("settings", lang.pick("设置…", "Settings…"), ""),
+            ("logs", lang.pick("日志与诊断", "Logs & Diagnostics"), ""),
+            ("about", lang.pick("关于柯基盒", "About CorgiBox"), ""),
+            ("quit", lang.pick("退出柯基盒", "Quit CorgiBox"), ""),
         ],
     ];
     for group in &mut groups {
@@ -71,6 +105,7 @@ fn build_menu(
     settings: &AppSettings,
     status: &keep_awake::Status,
 ) -> tauri::Result<(Menu<Wry>, Option<AwakeMenu>)> {
+    let lang = settings.ui_language;
     let mut awake = None;
     let menu = Menu::new(app)?;
     for (index, group) in visible_groups(settings).into_iter().enumerate() {
@@ -87,9 +122,9 @@ fn build_menu(
             if id == "pins" {
                 let pins = Submenu::new(app, name, true)?;
                 for (action, label) in [
-                    ("pins-show", "显示全部贴图"),
-                    ("pins-hide", "隐藏全部贴图"),
-                    ("pins-close", "关闭全部贴图"),
+                    ("pins-show", lang.pick("显示全部贴图", "Show All")),
+                    ("pins-hide", lang.pick("隐藏全部贴图", "Hide All")),
+                    ("pins-close", lang.pick("关闭全部贴图", "Close All")),
                 ] {
                     pins.append(&MenuItem::with_id(app, action, label, true, None::<&str>)?)?;
                 }
@@ -110,7 +145,7 @@ fn build_menu(
                     .replace("Alt+", "⌥")
                     .replace("Shift+", "⇧")
                     .replace("Command+", "⌘")
-                    .replace("Space", "空格");
+                    .replace("Space", lang.pick("空格", "Space"));
                 format!("{name}    {hint}")
             };
             menu.append(&MenuItem::with_id(app, id, title, true, accelerator)?)?;
@@ -119,14 +154,17 @@ fn build_menu(
     Ok((menu, awake))
 }
 
-fn awake_tooltip(status: &keep_awake::Status) -> String {
+fn awake_tooltip(lang: UiLanguage, status: &keep_awake::Status) -> String {
     if status.error.is_some() {
-        return "柯基盒 · 正在重试结束保持唤醒".into();
+        return lang
+            .pick("柯基盒 · 正在重试结束保持唤醒", "CorgiBox · Retrying stop")
+            .into();
     }
-    let title = awake_title(status);
+    let title = awake_title(lang, status);
     match &status.until {
+        Some(end) if lang == UiLanguage::English => format!("CorgiBox · {title} · Ends at {end}"),
         Some(end) => format!("柯基盒 · {title} · {end} 结束"),
-        None => format!("柯基盒 · {title}"),
+        None => format!("{} · {title}", lang.pick("柯基盒", "CorgiBox")),
     }
 }
 
@@ -137,7 +175,7 @@ fn update_indicator(
 ) -> Result<(), String> {
     let mode = status.mode.filter(|_| settings.keep_awake.indicator);
     let cache = app.state::<TrayState>();
-    let text = awake_tooltip(status);
+    let text = awake_tooltip(settings.ui_language, status);
     if *cache.tooltip.lock().unwrap() != text {
         app.tray_by_id("main-tray")
             .ok_or("菜单栏图标不可用")?
@@ -180,14 +218,14 @@ pub fn update_awake(
         {
             return refresh(app, settings);
         }
-        let title = awake_title(status);
+        let title = awake_title(settings.ui_language, status);
         if section.title != title {
             section.menu.set_text(&title).map_err(|e| e.to_string())?;
             section.title = title;
         }
         if section.until != status.until {
             if let (Some(item), Some(time)) = (&section.end, &status.until) {
-                item.set_text(format!("将于 {time} 结束"))
+                item.set_text(end_label(settings.ui_language, time))
                     .map_err(|e| e.to_string())?;
             }
             section.until = status.until.clone();
@@ -287,11 +325,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let (menu, awake) = build_menu(app, &settings, &status)?;
     app.manage(TrayState {
         awake: Mutex::new(awake),
-        tooltip: Mutex::new(awake_tooltip(&status)),
+        tooltip: Mutex::new(awake_tooltip(settings.ui_language, &status)),
         ..Default::default()
     });
     TrayIconBuilder::with_id("main-tray")
-        .tooltip(awake_tooltip(&status))
+        .tooltip(awake_tooltip(settings.ui_language, &status))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -351,19 +389,43 @@ mod tests {
             last_end: None,
             error: None,
         };
-        assert!(awake_title(&status).ends_with("2 分钟"));
-        assert!(awake_tooltip(&status).contains("剩余 2 分钟 · 10:15 结束"));
-        assert!(awake_tooltip(&status).contains("屏幕常亮"));
+        assert!(awake_title(UiLanguage::Chinese, &status).ends_with("2 分钟"));
+        assert!(awake_tooltip(UiLanguage::Chinese, &status).contains("剩余 2 分钟 · 10:15 结束"));
+        assert!(awake_tooltip(UiLanguage::Chinese, &status).contains("屏幕常亮"));
         status.seconds_left = Some(60);
-        assert!(awake_title(&status).ends_with("1 分钟"));
+        assert!(awake_title(UiLanguage::Chinese, &status).ends_with("1 分钟"));
     }
     #[test]
     fn awake_durations_use_hours_and_minutes() {
-        assert_eq!(duration_label(0), "直到手动结束");
-        assert_eq!(duration_label(1), "1 分钟");
-        assert_eq!(duration_label(60), "1 小时");
-        assert_eq!(duration_label(90), "1 小时 30 分钟");
-        assert_eq!(duration_label(1440), "24 小时");
+        assert_eq!(duration_label(UiLanguage::Chinese, 0), "直到手动结束");
+        assert_eq!(duration_label(UiLanguage::Chinese, 1), "1 分钟");
+        assert_eq!(duration_label(UiLanguage::Chinese, 60), "1 小时");
+        assert_eq!(duration_label(UiLanguage::Chinese, 90), "1 小时 30 分钟");
+        assert_eq!(duration_label(UiLanguage::Chinese, 1440), "24 小时");
+    }
+
+    #[test]
+    fn english_keeps_menu_actions_and_shortcuts() {
+        let mut settings = AppSettings::default();
+        let original: Vec<_> = visible_groups(&settings)
+            .into_iter()
+            .flatten()
+            .map(|(id, _, key)| (id, key.to_owned()))
+            .collect();
+        settings.ui_language = UiLanguage::English;
+        let items: Vec<_> = visible_groups(&settings).into_iter().flatten().collect();
+        assert!(items.iter().any(|item| item.1 == "Screenshot"));
+        assert!(items
+            .iter()
+            .all(|item| item.1.trim_end_matches('…').is_ascii()));
+        assert_eq!(
+            items
+                .into_iter()
+                .map(|(id, _, key)| (id, key.to_owned()))
+                .collect::<Vec<_>>(),
+            original
+        );
+        assert_eq!(duration_label(settings.ui_language, 90), "1 h 30 min");
     }
 
     #[test]
@@ -431,7 +493,32 @@ pub fn all_legacy_hidden(settings: &AppSettings) -> bool {
         .all(|(id, _, _)| matches!(*id, "settings" | "quit" | "awake"))
 }
 
-fn duration_label(minutes: u32) -> String {
+fn end_label(lang: UiLanguage, time: &str) -> String {
+    match lang {
+        UiLanguage::Chinese => format!("将于 {time} 结束"),
+        UiLanguage::English => format!("Ends at {time}"),
+    }
+}
+
+fn mode_label(lang: UiLanguage, mode: Mode) -> &'static str {
+    lang.pick(
+        mode.label(),
+        match mode {
+            Mode::Display => "Keep display on",
+            Mode::System => "Keep Mac awake",
+        },
+    )
+}
+
+fn duration_label(lang: UiLanguage, minutes: u32) -> String {
+    if lang == UiLanguage::English {
+        return match minutes {
+            0 => "Until stopped".into(),
+            1..=59 => format!("{minutes} min"),
+            _ if minutes % 60 == 0 => format!("{} h", minutes / 60),
+            _ => format!("{} h {} min", minutes / 60, minutes % 60),
+        };
+    }
     match minutes {
         0 => "直到手动结束".into(),
         1..=59 => format!("{minutes} 分钟"),
@@ -440,14 +527,25 @@ fn duration_label(minutes: u32) -> String {
     }
 }
 
-fn awake_title(state: &keep_awake::Status) -> String {
+fn awake_title(lang: UiLanguage, state: &keep_awake::Status) -> String {
+    if lang == UiLanguage::English {
+        return match (state.mode, state.seconds_left) {
+            (None, _) => "Keep Awake    Off".into(),
+            (Some(mode), None) => format!("{}    Until stopped", mode_label(lang, mode)),
+            (Some(mode), Some(left)) => format!(
+                "{}    {} left",
+                mode_label(lang, mode),
+                duration_label(lang, ((left + 59) / 60).max(1) as u32)
+            ),
+        };
+    }
     match (state.mode, state.seconds_left) {
         (None, _) => "保持唤醒    已关闭".into(),
         (Some(mode), None) => format!("{}    直到手动结束", mode.label()),
         (Some(mode), Some(left)) => format!(
             "{}    剩余 {}",
             mode.label(),
-            duration_label(((left + 59) / 60).max(1) as u32)
+            duration_label(lang, ((left + 59) / 60).max(1) as u32)
         ),
     }
 }
@@ -458,7 +556,8 @@ fn awake_menu(
     state: &keep_awake::Status,
 ) -> tauri::Result<AwakeMenu> {
     let prefs = &settings.keep_awake;
-    let title = awake_title(state);
+    let lang = settings.ui_language;
+    let title = awake_title(lang, state);
     let mut end = None;
     let menu = Submenu::new(app, &title, true)?;
     let item = |id: &str, label: &str| {
@@ -470,24 +569,38 @@ fn awake_menu(
             let deadline = MenuItem::with_id(
                 app,
                 "awake-end",
-                &format!("将于 {time} 结束"),
+                &end_label(lang, time),
                 false,
                 None::<&str>,
             )?;
             menu.append(&deadline)?;
             end = Some(deadline);
-            item("awake-add30", "延长 30 分钟")?;
-            item("awake-add60", "延长 1 小时")?;
-            item("awake-forever", "改为直到手动结束")?;
+            item(
+                "awake-add30",
+                lang.pick("延长 30 分钟", "Extend by 30 Minutes"),
+            )?;
+            item("awake-add60", lang.pick("延长 1 小时", "Extend by 1 Hour"))?;
+            item(
+                "awake-forever",
+                lang.pick("改为直到手动结束", "Keep On Until Stopped"),
+            )?;
         }
-        item("awake-switch", &format!("切换为{}", mode.other().label()))?;
+        item(
+            "awake-switch",
+            &format!(
+                "{}{}",
+                lang.pick("切换为", "Switch to "),
+                mode_label(lang, mode.other())
+            ),
+        )?;
     } else {
         item(
             &format!("awake-start-{}", prefs.minutes),
             &format!(
-                "开启{} · {}",
-                state.selected.label(),
-                duration_label(prefs.minutes)
+                "{}{} · {}",
+                lang.pick("开启", "Start "),
+                mode_label(lang, state.selected),
+                duration_label(lang, prefs.minutes)
             ),
         )?;
         separator()?;
@@ -498,7 +611,7 @@ fn awake_menu(
             menu.append(&tauri::menu::CheckMenuItem::with_id(
                 app,
                 id,
-                mode.label(),
+                mode_label(lang, mode),
                 true,
                 state.selected == mode,
                 None::<&str>,
@@ -507,16 +620,22 @@ fn awake_menu(
         separator()?;
         for minutes in [15, 30, 60, 120, 0] {
             if minutes != prefs.minutes {
-                item(&format!("awake-start-{minutes}"), &duration_label(minutes))?;
+                item(
+                    &format!("awake-start-{minutes}"),
+                    &duration_label(lang, minutes),
+                )?;
             }
         }
     }
     separator()?;
-    item("awake-custom", "自定义时长…")?;
-    item("awake-until", "指定结束时间…")?;
+    item("awake-custom", lang.pick("自定义时长…", "Custom Duration…"))?;
+    item("awake-until", lang.pick("指定结束时间…", "Set End Time…"))?;
     if state.mode.is_some() {
         separator()?;
-        item("awake-stop", "结束保持唤醒")?;
+        item(
+            "awake-stop",
+            lang.pick("结束保持唤醒", "Stop Keeping Awake"),
+        )?;
     }
     Ok(AwakeMenu {
         menu,

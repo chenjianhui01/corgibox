@@ -208,6 +208,7 @@ pub fn run() {
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayPaintState::default());
             app.manage(unified_capture_overlay::ResidentFreezeHelperState::default());
             app.manage(settings);
+            windows::refresh_titles(app.handle(), settings::language(app.handle()));
             app.manage(history_maintenance);
             app.manage(database);
             app.manage(store);
@@ -330,6 +331,7 @@ pub fn run() {
             settings::toggle_clipboard_monitor,
             keep_awake::awake_action,
             keep_awake::awake_status,
+            settings::ui_language,
             settings::get_app_settings,
             settings::update_app_settings,
             settings::get_history_maintenance_status,

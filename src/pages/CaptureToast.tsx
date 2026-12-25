@@ -1,3 +1,4 @@
+import { errorText, t, useInterfaceLanguage } from "../lib/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
 import { Toast } from "../components/Toast";
@@ -10,6 +11,7 @@ import {
 import type { CaptureToastPayload } from "../lib/tauri";
 
 export function CaptureToast() {
+  useInterfaceLanguage();
   const [payload, setPayload] = useState<CaptureToastPayload | null>(null);
   const hideTimer = useRef<number | null>(null);
 
@@ -88,7 +90,7 @@ export function CaptureToast() {
   return (
     <main className="capture-toast-window">
       <Toast
-        message={payload.message}
+        message={errorText(payload.message)}
         tone={payload.tone}
         action={
           payload.actionLabel && payload.action ? (
@@ -97,7 +99,7 @@ export function CaptureToast() {
               className="app-toast-action"
               onClick={() => void runAction()}
             >
-              {payload.actionLabel}
+              {t(payload.actionLabel)}
             </button>
           ) : undefined
         }

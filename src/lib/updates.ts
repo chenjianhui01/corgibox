@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useSyncExternalStore } from "react";
 import { version } from "../../package.json";
@@ -82,7 +83,10 @@ function update(patch: Partial<State>) {
         }),
       );
     } catch {
-      state = { ...state, error: "无法保存更新偏好，当前更改仅本次运行有效。" };
+      state = {
+        ...state,
+        error: t("无法保存更新偏好，当前更改仅本次运行有效。"),
+      };
     }
   }
   listeners.forEach((listener) => listener());
@@ -150,7 +154,13 @@ export function useAutomaticUpdates() {
 }
 
 export function openAboutLink(
-  link: "feedback" | "download" | "project" | "issues" | "releases" | "licenses",
+  link:
+    | "feedback"
+    | "download"
+    | "project"
+    | "issues"
+    | "releases"
+    | "licenses",
 ) {
   if (link === "licenses") return invoke<void>("open_license_notices");
   return invoke<void>(

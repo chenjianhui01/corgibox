@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Copy, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -37,7 +38,7 @@ function zoom(view: View, b: Bounds, factor: number, x = 0, y = 0) {
 export function ImagePreview({
   path,
   onCopy,
-  copyLabel = "复制图片",
+  copyLabel = t("复制图片"),
   disabled = false,
   shortcut = true,
 }: {
@@ -140,11 +141,11 @@ export function ImagePreview({
         }}
       >
         {failed ? (
-          <p role="alert">图片加载失败，请确认文件仍在本机。</p>
+          <p role="alert">{t("图片加载失败，请确认文件仍在本机。")}</p>
         ) : (
           <img
             src={convertFileSrc(path)}
-            alt="剪贴板图片"
+            alt={t("剪贴板图片")}
             draggable={false}
             onError={() => setFailed(true)}
             onLoad={({ currentTarget: img }) => {
@@ -181,8 +182,8 @@ export function ImagePreview({
             </span>
             <div className="quick-zoom">
               <button
-                title="缩小"
-                aria-label="缩小"
+                title={t("缩小")}
+                aria-label={t("缩小")}
                 disabled={view.scale <= Math.min(0.1, fit(bounds))}
                 onClick={() => setView((prev) => zoom(prev, bounds, 0.8))}
               >
@@ -192,8 +193,8 @@ export function ImagePreview({
                 {Number((view.scale * 100).toFixed(view.scale < 0.1 ? 1 : 0))}%
               </span>
               <button
-                title="放大"
-                aria-label="放大"
+                title={t("放大")}
+                aria-label={t("放大")}
                 disabled={view.scale >= 8}
                 onClick={() => setView((prev) => zoom(prev, bounds, 1.25))}
               >
@@ -201,9 +202,9 @@ export function ImagePreview({
               </button>
             </div>
             <button onClick={() => setView(center(fit(bounds)))}>
-              适应窗口
+              {t("适应窗口")}
             </button>
-            <button onClick={() => setView(center(1))}>原始尺寸</button>
+            <button onClick={() => setView(center(1))}>{t("原始尺寸")}</button>
           </>
         )}
         <button

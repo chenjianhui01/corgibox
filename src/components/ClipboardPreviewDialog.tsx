@@ -1,3 +1,4 @@
+import { errorText, t, locale } from "../lib/i18n";
 import { TextPreview } from "./TextPreview";
 import { ImagePreview } from "./ImagePreview";
 import { PreviewNavigation, FailureNotice } from "./Controls";
@@ -20,7 +21,7 @@ interface ClipboardPreviewDialogProps {
 }
 
 function formatPreviewTime(value: string) {
-  return new Date(value).toLocaleString("zh-CN", {
+  return new Date(value).toLocaleString(locale(), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -69,7 +70,7 @@ export function ClipboardPreviewDialog({
       else await onCopy();
       setCopyStatus("copied");
     } catch (e) {
-      setFailure("复制失败：" + String(e));
+      setFailure(t("复制失败：") + errorText(e));
       setCopyStatus("error");
     }
   };
@@ -84,10 +85,10 @@ export function ClipboardPreviewDialog({
     disabled: copyStatus === "copying",
     copyLabel:
       copyStatus === "copied"
-        ? "已复制"
+        ? t("已复制")
         : copyStatus === "copying"
-          ? "正在复制…"
-          : "复制内容",
+          ? t("正在复制…")
+          : t("复制内容"),
   };
 
   return (
@@ -132,7 +133,9 @@ export function ClipboardPreviewDialog({
             <div>
               <h2 id="clipboard-preview-title">{item.title}</h2>
               <p>
-                {preview?.sourceAppName || item.sourceAppName || "来源应用未知"}
+                {preview?.sourceAppName ||
+                  item.sourceAppName ||
+                  t("来源应用未知")}
                 <span>·</span>
                 {formatPreviewTime(preview?.createdAt || item.createdAt)}
               </p>
@@ -144,9 +147,9 @@ export function ClipboardPreviewDialog({
             className="clipboard-preview-close"
             type="button"
             aria-label={
-              item.kind === "capture" ? "关闭截图预览" : "关闭剪贴板预览"
+              item.kind === "capture" ? t("关闭截图预览") : t("关闭剪贴板预览")
             }
-            title="关闭"
+            title={t("关闭")}
             onClick={onClose}
           >
             <X size={17} />
@@ -160,16 +163,16 @@ export function ClipboardPreviewDialog({
         )}
         {loading ? (
           <div className="clipboard-preview-state" role="status">
-            正在读取…
+            {t("正在读取…")}
           </div>
         ) : error ? (
-          <FailureNotice message={"无法预览：" + error} retry={onRetry} />
+          <FailureNotice message={t("无法预览：") + error} retry={onRetry} />
         ) : preview?.contentType === "text" ? (
           <TextPreview preview={preview} {...actions} />
         ) : preview?.imagePath ? (
           <ImagePreview path={preview.imagePath} {...actions} />
         ) : (
-          <FailureNotice message="暂无可预览内容" retry={onRetry} />
+          <FailureNotice message={t("暂无可预览内容")} retry={onRetry} />
         )}
       </section>
     </div>

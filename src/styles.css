@@ -3655,3 +3655,22 @@ html.ocr-window-root #root {
 .ocr-count .text-button {font-size:12px;margin-right:10px;}
 
 .service-endpoint{overflow-wrap:anywhere;font-size:12px;color:var(--muted)}.service-endpoint strong{color:var(--danger)}
+
+html:lang(en) .ocr-preview dl > div {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+html:lang(en) .ocr-preview dd {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html:lang(en) .ocr-panel-heading,
+html:lang(en) .ocr-panel-tools {
+  flex-wrap: wrap;
+  height: auto;
+}
+html:lang(en) .ocr-panel-tools .ocr-select select {
+  max-width: 198px;
+}
+html:lang(en) .ocr-recognition {
+  flex-wrap: wrap;
+}

@@ -1,3 +1,4 @@
+import { t, useInterfaceLanguage } from "./lib/i18n";
 import {
   ArrowUpCircle,
   Clipboard,
@@ -32,6 +33,7 @@ const sections = [
 type View = (typeof sections)[number]["id"] | "settings";
 
 export default function App() {
+  const language = useInterfaceLanguage();
   const updateVersion = useAutomaticUpdates();
   const [view, setView] = useState<View>(
     () =>
@@ -99,8 +101,8 @@ export default function App() {
       setBusy(false);
     }
   };
-  const collapseLabel = collapsed ? "展开侧栏" : "收起侧栏";
-  const monitorLabel = paused ? "恢复剪贴板监听" : "暂停剪贴板监听";
+  const collapseLabel = collapsed ? t("展开侧栏") : t("收起侧栏");
+  const monitorLabel = paused ? t("恢复剪贴板监听") : t("暂停剪贴板监听");
   return (
     <main className={collapsed ? "app-shell compact" : "app-shell"}>
       <aside className="sidebar">
@@ -109,8 +111,8 @@ export default function App() {
             <>
               <BrandLogo />
               <div>
-                <strong>柯基盒</strong>
-                <span>CorgiBox</span>
+                <strong>{t("柯基盒")}</strong>
+                {language !== "en" && <span>CorgiBox</span>}
               </div>
             </>
           )}
@@ -129,54 +131,54 @@ export default function App() {
             )}
           </button>
         </div>
-        <nav aria-label="主要导航">
+        <nav aria-label={t("主要导航")}>
           {sections.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               className={view === id ? "active" : ""}
               aria-current={view === id ? "page" : undefined}
-              aria-label={label}
-              title={label}
+              aria-label={t(label)}
+              title={t(label)}
               onClick={() => setView(id)}
             >
               <Icon size={17} />
-              {!collapsed && label}
+              {!collapsed && t(label)}
             </button>
           ))}
         </nav>
-        <nav className="sidebar-tools" aria-label="常用操作">
+        <nav className="sidebar-tools" aria-label={t("常用操作")}>
           <button
-            aria-label="剪贴板快速面板"
-            title="剪贴板快速面板"
+            aria-label={t("剪贴板快速面板")}
+            title={t("剪贴板快速面板")}
             onClick={() =>
               void showWindow("quick-panel").catch((e) => setError(String(e)))
             }
           >
             <ClipboardList size={17} />
-            {!collapsed && "快速面板"}
+            {!collapsed && t("快速面板")}
           </button>
           {updateVersion && (
             <button
               className="update-link"
-              title={`发现新版本 v${updateVersion}`}
-              aria-label={`查看新版本 v${updateVersion}`}
+              title={t("发现新版本 v{0}", updateVersion)}
+              aria-label={t("查看新版本 v{0}", updateVersion)}
               onClick={() => {
                 setTab("about");
                 setView("settings");
               }}
             >
               <ArrowUpCircle size={17} />
-              {!collapsed && "发现新版本"}
+              {!collapsed && t("发现新版本")}
             </button>
           )}
           <button
-            aria-label="设置"
-            title="设置 ⌘,"
+            aria-label={t("设置")}
+            title={t("设置 ⌘,")}
             className={view === "settings" ? "active" : ""}
             onClick={() => setView("settings")}
           >
             <Settings size={17} />
-            {!collapsed && "设置"}
+            {!collapsed && t("设置")}
           </button>
           <button
             className="monitor-toggle"
@@ -189,10 +191,10 @@ export default function App() {
             {!collapsed && (
               <>
                 {paused === null
-                  ? "读取状态中"
+                  ? t("读取状态中")
                   : paused
-                    ? "监听已暂停"
-                    : "正在监听剪贴板"}
+                    ? t("监听已暂停")
+                    : t("正在监听剪贴板")}
                 {paused ? <Play size={13} /> : <Pause size={13} />}
               </>
             )}
@@ -208,7 +210,7 @@ export default function App() {
         {current && (
           <ActivityView
             key={view}
-            title={current.label}
+            title={t(current.label)}
             kind={
               view === "screenshots"
                 ? "capture"

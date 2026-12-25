@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { imagePixel, windowAt, type Point } from "../lib/captureSelection";
@@ -26,7 +27,7 @@ type Props = {
 
 function colorAtCenter(bytes: Uint8ClampedArray): Color {
   if (bytes.length !== width * height * 4 || !bytes[center + 3])
-    throw new Error("无效像素");
+    throw new Error(t("无效像素"));
   const rgb = Array.from(bytes.slice(center, center + 3));
   return {
     hex:
@@ -55,7 +56,7 @@ async function readTile(
   }
   // 大屏回退路径只读取已加载的无损 PNG，不从 JPEG 预览取色。
   const context = scratch?.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("无法读取像素");
+  if (!context) throw new Error(t("无法读取像素"));
   context.clearRect(0, 0, width, height);
   context.drawImage(
     frame,
@@ -99,7 +100,7 @@ export function CaptureAssist({
       scratch.height = height;
     }
     const sample = (p: Point) => {
-      if (!frame) throw new Error("无损原图未就绪");
+      if (!frame) throw new Error(t("无损原图未就绪"));
       return readTile(payload, frame, p, scratch);
     };
     const toPixel = (p: Point) =>
@@ -136,7 +137,7 @@ export function CaptureAssist({
         setFailure("");
       } catch {
         if (!disposed) {
-          setFailure("无法读取原图");
+          setFailure(t("无法读取原图"));
           setColor(null);
         }
       } finally {
@@ -172,7 +173,7 @@ export function CaptureAssist({
       )
         return;
       if (!frameReady || !frame) {
-        setFailure("等待无损原图");
+        setFailure(t("等待无损原图"));
         return;
       }
       copying = true;
@@ -182,7 +183,7 @@ export function CaptureAssist({
         if (!disposed && !drag.current)
           await copyOverlayColor(id, colorAtCenter(data).hex);
       } catch {
-        if (!disposed) setFailure("取色失败，请重试");
+        if (!disposed) setFailure(t("取色失败，请重试"));
       } finally {
         copying = false;
       }
@@ -210,7 +211,7 @@ export function CaptureAssist({
         if (pick.displayId === displayId) await apply({ id, pick });
         else await emit(assistEvent, { id, pick });
       } catch {
-        if (!disposed) setFailure("取色失败，请重试");
+        if (!disposed) setFailure(t("取色失败，请重试"));
       }
     };
     const keyup = (e: KeyboardEvent) => {
@@ -262,7 +263,11 @@ export function CaptureAssist({
           }}
         >
           <span style={{ top: snap.y < 28 ? 4 : -26 }}>
-            {snap.ownerName}{snap.title && snap.title !== snap.ownerName ? " · " + snap.title : ""} · 单击选中　⌥ 暂停吸附
+            {snap.ownerName}
+            {snap.title && snap.title !== snap.ownerName
+              ? " · " + snap.title
+              : ""}{" "}
+            {t("· 单击选中　⌥ 暂停吸附")}
           </span>
         </div>
       )}
@@ -284,13 +289,13 @@ export function CaptureAssist({
           <span>8×</span>
         </div>
         {failure || !color ? (
-          <div>{failure || "正在取色…"}</div>
+          <div>{failure || t("正在取色…")}</div>
         ) : (
           <>
             <div className="capture-color">
               <i style={{ backgroundColor: color.hex }} />
               {color.hex}
-              {!dragging && <span>C 复制</span>}
+              {!dragging && <span>{t("C 复制")}</span>}
             </div>
             <div className="capture-rgb">RGB {color.rgb}</div>
           </>

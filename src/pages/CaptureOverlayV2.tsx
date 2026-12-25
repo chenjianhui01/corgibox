@@ -1,3 +1,4 @@
+import { t, useInterfaceLanguage } from "../lib/i18n";
 import {
   ChevronLeft,
   Copy,
@@ -90,6 +91,7 @@ export function CaptureOverlayV2({
   displayId?: number;
   intent?: UnifiedCaptureIntent;
 } = {}) {
+  useInterfaceLanguage();
   const displayId = currentDisplayId(displayIdOverride);
   const [session, setSession] = useState<UnifiedCaptureOverlayPayload | null>(
     null,
@@ -202,7 +204,7 @@ function OverlaySession({
         if (disposed) return;
         setHasEditor(false);
         setEditing(false);
-        setActionError("无法载入无损选区，请重试或重新截图");
+        setActionError(t("无法载入无损选区，请重试或重新截图"));
         void writeDiagnosticLog(
           "capture",
           `overlay-v2 editor crop failed: ${String(error)}`,
@@ -347,7 +349,9 @@ function OverlaySession({
       "capture-overlay-v2-selected",
       (event) => {
         if (cancelled || event.payload.id !== initial.id) return;
-        const locked = event.payload.displayId !== null && event.payload.displayId !== displayId;
+        const locked =
+          event.payload.displayId !== null &&
+          event.payload.displayId !== displayId;
         setSelectionLocked(locked);
         if (locked) {
           drag.current = null;
@@ -520,7 +524,7 @@ function OverlaySession({
       action === "long" &&
       (hasAnnotations || annotationRef.current?.getShapes().length)
     ) {
-      setActionError("请先撤销标注，完成长截图后再添加遮挡或标注");
+      setActionError(t("请先撤销标注，完成长截图后再添加遮挡或标注"));
       return;
     }
     pending.current = { action, startedAt: performance.now() };
@@ -582,21 +586,21 @@ function OverlaySession({
     } catch (error) {
       setActiveAction(null);
       const labels: Record<UnifiedCaptureAction, string> = {
-        copy: "复制",
-        edit: "编辑",
-        long: "长截图",
+        copy: t("复制"),
+        edit: t("编辑"),
+        long: t("长截图"),
         ocr: "OCR",
-        pin: "贴图",
-        save: "保存",
-        "silent-ocr": "静默 OCR",
-        translate: "翻译",
+        pin: t("贴图"),
+        save: t("保存"),
+        "silent-ocr": t("静默 OCR"),
+        translate: t("翻译"),
       };
       setActionError(
         String(error).includes("冻结原图已失效")
-          ? "冻结原图已失效，请按 Esc 后重新截图"
+          ? t("冻结原图已失效，请按 Esc 后重新截图")
           : String(error).includes("截图历史保存失败")
-            ? String(error)
-            : `${labels[action]}失败，请重试`,
+            ? t(String(error))
+            : t("{0}失败，请重试", labels[action]),
       );
       void writeDiagnosticLog(
         "capture",
@@ -681,7 +685,9 @@ function OverlaySession({
       className={`capture-overlay-v2${interactive ? " is-ready" : ""}${selectionLocked ? " is-locked" : ""}`}
       onContextMenu={(event) => {
         event.preventDefault();
-        void cancelLayer().catch(() => setActionError("取消失败，请按 Esc 退出截图"));
+        void cancelLayer().catch(() =>
+          setActionError(t("取消失败，请按 Esc 退出截图")),
+        );
       }}
       onPointerDown={(event) => {
         if (
@@ -845,11 +851,16 @@ function OverlaySession({
           <div
             className={`capture-overlay-v2-selection${adjustable ? " adjustable" : ""}`}
             onDoubleClick={(event) => {
-              if ((adjustable || intent === "fullscreen") && !hasEditor && event.target === event.currentTarget)
+              if (
+                (adjustable || intent === "fullscreen") &&
+                !hasEditor &&
+                event.target === event.currentTarget
+              )
                 completeSelection("copy");
             }}
             style={{
-              pointerEvents: !hasEditor && intent === "fullscreen" ? "auto" : undefined,
+              pointerEvents:
+                !hasEditor && intent === "fullscreen" ? "auto" : undefined,
               left: selection.x,
               top: selection.y,
               width: selection.width,
@@ -907,7 +918,7 @@ function OverlaySession({
                 }}
                 onLoadError={() => {
                   setEditorImage(null);
-                  setActionError("标注画布加载失败，请重试");
+                  setActionError(t("标注画布加载失败，请重试"));
                   setHasEditor(false);
                   setEditing(false);
                 }}
@@ -931,8 +942,8 @@ function OverlaySession({
               <>
                 <button
                   type="button"
-                  aria-label="退出编辑"
-                  data-tooltip="退出编辑"
+                  aria-label={t("退出编辑")}
+                  data-tooltip={t("退出编辑")}
                   disabled={activeAction !== null}
                   onClick={() => setEditing(false)}
                 >
@@ -951,8 +962,8 @@ function OverlaySession({
               <>
                 <button
                   type="button"
-                  aria-label="编辑截图"
-                  data-tooltip="编辑截图"
+                  aria-label={t("编辑截图")}
+                  data-tooltip={t("编辑截图")}
                   disabled={activeAction !== null}
                   onClick={() => {
                     setActionError("");
@@ -971,8 +982,8 @@ function OverlaySession({
                   <span className="capture-overlay-v2-toolbar-divider" />
                   <button
                     type="button"
-                    aria-label="删除选中标注"
-                    data-tooltip="删除选中标注"
+                    aria-label={t("删除选中标注")}
+                    data-tooltip={t("删除选中标注")}
                     disabled={!hasSelectedAnnotation || activeAction !== null}
                     onClick={() => annotationRef.current?.deleteSelected()}
                   >
@@ -980,8 +991,8 @@ function OverlaySession({
                   </button>
                   <button
                     type="button"
-                    aria-label="撤销"
-                    data-tooltip="撤销"
+                    aria-label={t("撤销")}
+                    data-tooltip={t("撤销")}
                     disabled={undoDepth === 0 || activeAction !== null}
                     onClick={() => annotationRef.current?.undo()}
                   >
@@ -989,8 +1000,8 @@ function OverlaySession({
                   </button>
                   <button
                     type="button"
-                    aria-label="重做"
-                    data-tooltip="重做"
+                    aria-label={t("重做")}
+                    data-tooltip={t("重做")}
                     disabled={redoDepth === 0 || activeAction !== null}
                     onClick={() => annotationRef.current?.redo()}
                   >
@@ -1001,8 +1012,8 @@ function OverlaySession({
               )}
               <button
                 type="button"
-                aria-label="复制截图"
-                data-tooltip="复制截图（⌘C / Enter）"
+                aria-label={t("复制截图")}
+                data-tooltip={t("复制截图（⌘C / Enter）")}
                 disabled={
                   activeAction !== null || (hasEditor && !annotationReady)
                 }
@@ -1012,8 +1023,8 @@ function OverlaySession({
               </button>
               <button
                 type="button"
-                aria-label="贴到桌面"
-                data-tooltip="贴到桌面"
+                aria-label={t("贴到桌面")}
+                data-tooltip={t("贴到桌面")}
                 disabled={
                   activeAction !== null || (hasEditor && !annotationReady)
                 }
@@ -1023,8 +1034,8 @@ function OverlaySession({
               </button>
               <button
                 type="button"
-                aria-label="另存截图"
-                data-tooltip="另存截图"
+                aria-label={t("另存截图")}
+                data-tooltip={t("另存截图")}
                 disabled={
                   activeAction !== null || (hasEditor && !annotationReady)
                 }
@@ -1034,8 +1045,8 @@ function OverlaySession({
               </button>
               <button
                 type="button"
-                aria-label="识别截图文字"
-                data-tooltip="识别截图文字"
+                aria-label={t("识别截图文字")}
+                data-tooltip={t("识别截图文字")}
                 disabled={
                   activeAction !== null || (hasEditor && !annotationReady)
                 }
@@ -1045,9 +1056,11 @@ function OverlaySession({
               </button>
               <button
                 type="button"
-                aria-label="长截图"
+                aria-label={t("长截图")}
                 data-tooltip={
-                  hasAnnotations ? "请先撤销标注，完成长截图后再标注" : "长截图"
+                  hasAnnotations
+                    ? t("请先撤销标注，完成长截图后再标注")
+                    : t("长截图")
                 }
                 disabled={
                   hasAnnotations ||
@@ -1060,8 +1073,8 @@ function OverlaySession({
               </button>
               <button
                 type="button"
-                aria-label="翻译截图"
-                data-tooltip="翻译截图"
+                aria-label={t("翻译截图")}
+                data-tooltip={t("翻译截图")}
                 disabled={
                   activeAction !== null || (hasEditor && !annotationReady)
                 }
@@ -1071,8 +1084,8 @@ function OverlaySession({
               </button>
               <button
                 type="button"
-                aria-label="关闭覆盖层"
-                data-tooltip="关闭覆盖层（Esc）"
+                aria-label={t("关闭覆盖层")}
+                data-tooltip={t("关闭覆盖层（Esc）")}
                 disabled={activeAction !== null}
                 onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
               >

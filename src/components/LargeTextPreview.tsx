@@ -1,3 +1,4 @@
+import { t, locale } from "../lib/i18n";
 import type { ClipboardPreview } from "../types";
 import { getClipboardPreview } from "../lib/tauri";
 import { Select, FailureNotice } from "./Controls";
@@ -87,7 +88,7 @@ export function LargeTextPreview({
       );
       onSelection?.("");
     } catch (e) {
-      setError("读取预览页失败：" + String(e));
+      setError(t("读取预览页失败：") + String(e));
     } finally {
       setBusy(false);
     }
@@ -98,17 +99,17 @@ export function LargeTextPreview({
         <div className="text-page-controls">
           <span>
             {busy
-              ? "正在读取…"
-              : "大文本分段预览 · 第 " +
-                firstLine.toLocaleString("zh-CN") +
-                " 行起"}
+              ? t("正在读取…")
+              : t("大文本分段预览 · 第 ") +
+                firstLine.toLocaleString(locale()) +
+                t(" 行起")}
           </span>
           <button disabled={busy || !page} onClick={() => void go(page - 1)}>
-            上一页
+            {t("上一页")}
           </button>
           <Select
             disabled={busy}
-            aria-label="预览页码"
+            aria-label={t("预览页码")}
             value={page}
             onChange={(e) => void go(Number(e.target.value))}
           >
@@ -122,7 +123,7 @@ export function LargeTextPreview({
             disabled={busy || page + 1 >= count}
             onClick={() => void go(page + 1)}
           >
-            下一页
+            {t("下一页")}
           </button>
         </div>
       )}
@@ -224,7 +225,7 @@ function TextPage({
       <textarea
         ref={field}
         className="quick-text"
-        aria-label="剪贴板文本"
+        aria-label={t("剪贴板文本")}
         readOnly
         spellCheck={false}
         value={content}

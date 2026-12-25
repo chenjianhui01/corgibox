@@ -1,3 +1,4 @@
+import { errorText, t, locale } from "../lib/i18n";
 import { Pagination, usePageSize } from "../components/Pagination";
 import { useHistoryPage } from "../lib/useHistoryPage";
 import { Select, FailureNotice } from "../components/Controls";
@@ -96,13 +97,13 @@ const emptyStates = {
 };
 
 function dayGroup(item: ActivityRecord) {
-  if (item.pinned) return "置顶";
+  if (item.pinned) return t("置顶");
   const date = new Date(item.createdAt);
   const today = new Date();
-  if (dateInputValue(date) === dateInputValue(today)) return "今天";
+  if (dateInputValue(date) === dateInputValue(today)) return t("今天");
   today.setDate(today.getDate() - 1);
-  if (dateInputValue(date) === dateInputValue(today)) return "昨天";
-  return date.toLocaleDateString("zh-CN", {
+  if (dateInputValue(date) === dateInputValue(today)) return t("昨天");
+  return date.toLocaleDateString(locale(), {
     year: "numeric",
     month: "long",
     day: "numeric",
@@ -178,7 +179,7 @@ function buildDateRange(
 }
 
 function formatTime(value: string) {
-  return new Date(value).toLocaleString("zh-CN", {
+  return new Date(value).toLocaleString(locale(), {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
@@ -213,7 +214,7 @@ function sourceInitial(item: ActivityRecord): string {
 
 function activitySummary(item: ActivityRecord): string {
   if (item.kind === "capture" && item.path === null) {
-    return "标注待渲染，打开编辑器并保存后可复制或识别";
+    return t("标注待渲染，打开编辑器并保存后可复制或识别");
   }
   const match = item.matchPreview?.trim();
   if (match && !item.text) return match;
@@ -277,7 +278,7 @@ function ActivityContent({
         <span>
           {highlight(
             hasText
-              ? item.sourceAppName || "来源应用未知"
+              ? item.sourceAppName || t("来源应用未知")
               : activitySummary(item),
           )}
         </span>
@@ -287,7 +288,7 @@ function ActivityContent({
 }
 
 export function ActivityView({
-  title = "全部记录",
+  title = t("全部记录"),
   kind,
   favoritesOnly = false,
   onBrowseAll,
@@ -487,18 +488,18 @@ export function ActivityView({
   });
   useAppEvent<string>("capture-failed", (error) => {
     setBusyMode(null);
-    setStatus("截图失败 · " + error);
+    setStatus(t("截图失败 · ") + errorText(error));
   });
   const editCapture = (id: string) =>
     openCaptureEditor(id).catch((e) =>
-      setStatus("打开编辑器失败：" + String(e)),
+      setStatus(t("打开编辑器失败：") + errorText(e)),
     );
   const openPermissions = async () => {
     try {
       if (!(await requestScreenCapturePermission()))
         await openScreenCaptureSettings();
     } catch (e) {
-      setStatus("打开录屏权限设置失败：" + String(e));
+      setStatus(t("打开录屏权限设置失败：") + errorText(e));
     }
   };
   const runCapture = async (mode: Exclude<CaptureMode, "window">) => {
@@ -509,15 +510,15 @@ export function ActivityView({
       await startUnifiedCapture(mode);
       setStatus("");
     } catch (error) {
-      const message = String(error);
+      const message = errorText(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
         setPermissionDenied(true);
-        setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
+        setStatus(t("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。"));
         await showScreenCapturePermissionDialog().catch((e) =>
-          setStatus("权限提示失败：" + String(e)),
+          setStatus(t("权限提示失败：") + errorText(e)),
         );
       } else {
-        setStatus(`截图失败：${message}`);
+        setStatus(t("截图失败：{0}", message));
       }
     } finally {
       setBusyMode(null);
@@ -531,15 +532,15 @@ export function ActivityView({
     try {
       await startUnifiedCapture("long");
     } catch (error) {
-      const message = String(error);
+      const message = errorText(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
         setPermissionDenied(true);
-        setStatus("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。");
+        setStatus(t("需要屏幕录制权限。授权后请完全退出并重新打开柯基盒。"));
         await showScreenCapturePermissionDialog().catch((e) =>
-          setStatus("权限提示失败：" + String(e)),
+          setStatus(t("权限提示失败：") + errorText(e)),
         );
       } else {
-        setStatus(`长截图失败：${message}`);
+        setStatus(t("长截图失败：{0}", message));
       }
     } finally {
       setBusyMode(null);
@@ -551,7 +552,7 @@ export function ActivityView({
       await toggleActivityFavorite(item.id);
       await loadActivities([item.id]);
     } catch (error) {
-      setStatus(`收藏失败：${String(error)}`);
+      setStatus(t("收藏失败：{0}", errorText(error)));
     }
   };
 
@@ -560,7 +561,7 @@ export function ActivityView({
       await toggleActivityPinned(item.id);
       await loadActivities([item.id]);
     } catch (error) {
-      setStatus(`置顶失败：${String(error)}`);
+      setStatus(t("置顶失败：{0}", errorText(error)));
     }
   };
 
@@ -569,7 +570,7 @@ export function ActivityView({
       await pinCapture(id);
       setStatus("");
     } catch (error) {
-      setStatus(`固定到桌面失败：${String(error)}`);
+      setStatus(t("固定到桌面失败：{0}", errorText(error)));
     }
   };
 
@@ -579,7 +580,7 @@ export function ActivityView({
       setCopied(item.id);
       setStatus("");
     } catch (error) {
-      setStatus(`复制失败：${String(error)}`);
+      setStatus(t("复制失败：{0}", errorText(error)));
     }
   };
 
@@ -599,8 +600,8 @@ export function ActivityView({
         setPreviewItem(item);
         setClipboardPreview(null);
         setPreviewLoading(false);
-        setPreviewError("截图正在处理，请稍后重试");
-      } else setStatus("截图正在处理，暂时无法预览");
+        setPreviewError(t("截图正在处理，请稍后重试"));
+      } else setStatus(t("截图正在处理，暂时无法预览"));
       return;
     }
     const requestId = ++previewRequestSequence.current;
@@ -628,7 +629,7 @@ export function ActivityView({
       setClipboardPreview(preview);
     } catch (error) {
       if (requestId === previewRequestSequence.current) {
-        setPreviewError(String(error));
+        setPreviewError(errorText(error));
       }
     } finally {
       if (requestId === previewRequestSequence.current) {
@@ -681,7 +682,7 @@ export function ActivityView({
       });
       setStatus("");
     } catch (error) {
-      setStatus(`OCR 失败：${String(error)}`);
+      setStatus(t("OCR 失败：{0}", errorText(error)));
     }
   };
 
@@ -690,7 +691,7 @@ export function ActivityView({
     try {
       await startScreenshotOcr();
     } catch (error) {
-      setStatus(`截图 OCR 失败：${String(error)}`);
+      setStatus(t("截图 OCR 失败：{0}", errorText(error)));
     }
   };
 
@@ -700,23 +701,26 @@ export function ActivityView({
   ) => {
     if (!report) return;
     setStatus(
-      "已删除 " +
+      t("已删除 ") +
         report.deleted +
-        " 条记录" +
-        (report.deleted < count ? "，其余记录已不存在" : "") +
+        t(" 条记录") +
+        (report.deleted < count ? t("，其余记录已不存在") : "") +
         (report.pending
-          ? "，有 " + report.pending + " 个文件待清理，可在历史与存储中重试"
+          ? t("，有 ") +
+            report.pending +
+            t(" 个文件待清理，可在历史与存储中重试")
           : ""),
     );
   };
   const handleDelete = async (item: ActivityRecord) => {
     try {
-      if (!(await confirmAction("确认删除这条记录？", "删除记录"))) return;
+      if (!(await confirmAction(t("确认删除这条记录？"), t("删除记录"))))
+        return;
       reportDelete(await deleteActivity(item.id), 1);
       void loadSources();
       await loadActivities([item.id]);
     } catch (error) {
-      setStatus(`删除失败：${String(error)}`);
+      setStatus(t("删除失败：{0}", errorText(error)));
     }
   };
 
@@ -764,8 +768,8 @@ export function ActivityView({
     try {
       if (
         !(await confirmAction(
-          `确认删除选中的 ${selectedIds.size} 条记录？`,
-          "批量删除记录",
+          t("确认删除选中的 {0} 条记录？", selectedIds.size),
+          t("批量删除记录"),
         ))
       ) {
         return;
@@ -776,7 +780,7 @@ export function ActivityView({
       setSelectionMode(false);
       await loadActivities([...selectedIds]);
     } catch (error) {
-      setStatus(`批量删除失败：${String(error)}`);
+      setStatus(t("批量删除失败：{0}", errorText(error)));
     } finally {
       setBatchDeleting(false);
     }
@@ -835,7 +839,7 @@ export function ActivityView({
             onClick={() => void handleScreenshotOcr()}
           >
             <ScanText size={16} />
-            截图 OCR
+            {t("截图 OCR")}
           </button>
           <button
             className="secondary-button"
@@ -843,7 +847,7 @@ export function ActivityView({
             onClick={() => void handleLongCapture()}
           >
             <GalleryVerticalEnd size={16} />
-            长截图
+            {t("长截图")}
           </button>
           <button
             className="primary-button"
@@ -851,7 +855,7 @@ export function ActivityView({
             onClick={() => void runCapture("region")}
           >
             <Crop size={16} />
-            {busyMode ? "正在截图…" : "截图"}
+            {busyMode ? t("正在截图…") : t("截图")}
           </button>
         </div>
       </header>
@@ -859,12 +863,12 @@ export function ActivityView({
       <div className="filter-bar activity-filter-bar">
         <label className="search-field">
           <Search size={16} />
-          <span className="sr-only">搜索活动</span>
+          <span className="sr-only">{t("搜索活动")}</span>
           <input
             ref={search}
             type="search"
-            placeholder="搜索历史"
-            title="搜索标题、来源或文字"
+            placeholder={t("搜索历史")}
+            title={t("搜索标题、来源或文字")}
             value={query}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
@@ -874,7 +878,7 @@ export function ActivityView({
         </label>
         <Select
           className="icon-text-button"
-          aria-label="内容类型"
+          aria-label={t("内容类型")}
           value={contentType ?? ""}
           onChange={(e) => {
             setContentType(
@@ -883,52 +887,54 @@ export function ActivityView({
             setPage(1);
           }}
         >
-          <option value="">全部类型</option>
+          <option value="">{t("全部类型")}</option>
           {kind !== "capture" && (
             <>
-              <option value="text">文本</option>
-              <option value="image">图片</option>
+              <option value="text">{t("文本")}</option>
+              <option value="image">{t("图片")}</option>
             </>
           )}
           {kind !== "clipboard" && (
             <>
-              {!kind && <option value="capture">全部截图</option>}
-              <option value="long">长图</option>
-              <option value="ocr">已识别文字</option>
+              {!kind && <option value="capture">{t("全部截图")}</option>}
+              <option value="long">{t("长图")}</option>
+              <option value="ocr">{t("已识别文字")}</option>
             </>
           )}
         </Select>
         <Select
           className="icon-text-button"
-          aria-label="来源应用"
+          aria-label={t("来源应用")}
           value={source}
           onChange={(e) => {
             setSource(e.target.value);
             setPage(1);
           }}
         >
-          <option value="">全部来源</option>
+          <option value="">{t("全部来源")}</option>
           {sources.map((name) => (
             <option key={name} value={"@" + name}>
-              {name || "未知来源"}
+              {name || t("未知来源")}
             </option>
           ))}
         </Select>
         <div className="date-filter">
           <button
             className="icon-text-button"
-            aria-label="时间筛选"
+            aria-label={t("时间筛选")}
             aria-expanded={filterOpen}
             onClick={() => setFilterOpen(!filterOpen)}
           >
             <CalendarDays size={15} />
-            {timeRangeOptions.find((o) => o.value === timeRange)?.label}
+            {t(
+              timeRangeOptions.find((o) => o.value === timeRange)?.label ?? "",
+            )}
           </button>
           {filterOpen && (
-            <div className="time-filter-bar" aria-label="时间范围筛选">
+            <div className="time-filter-bar" aria-label={t("时间范围筛选")}>
               <span className="time-filter-label">
                 <CalendarDays size={14} />
-                时间
+                {t("时间")}
               </span>
               {timeRangeOptions.map((option) => (
                 <button
@@ -937,24 +943,24 @@ export function ActivityView({
                   aria-pressed={timeRange === option.value}
                   onClick={() => selectTimeRange(option.value)}
                 >
-                  {option.label}
+                  {t(option.label)}
                 </button>
               ))}
               {timeRange === "custom" && (
                 <div className="custom-date-range">
                   <input
                     type="date"
-                    aria-label="开始日期"
+                    aria-label={t("开始日期")}
                     value={customStart}
                     onChange={(event) => {
                       setCustomStart(event.target.value);
                       setPage(1);
                     }}
                   />
-                  <span>至</span>
+                  <span>{t("至")}</span>
                   <input
                     type="date"
-                    aria-label="结束日期"
+                    aria-label={t("结束日期")}
                     value={customEnd}
                     onChange={(event) => {
                       setCustomEnd(event.target.value);
@@ -968,7 +974,7 @@ export function ActivityView({
                   className="filter-chip"
                   onClick={() => setFilterOpen(false)}
                 >
-                  完成
+                  {t("完成")}
                 </button>
               )}
             </div>
@@ -978,7 +984,7 @@ export function ActivityView({
           <button
             className="filter-chip"
             onClick={clearFilters}
-            aria-label="清除筛选"
+            aria-label={t("清除筛选")}
           >
             <X size={14} />
           </button>
@@ -986,8 +992,8 @@ export function ActivityView({
         <div className="layout-switch">
           {(
             [
-              [false, List, "列表视图"],
-              [true, LayoutGrid, "网格视图"],
+              [false, List, t("列表视图")],
+              [true, LayoutGrid, t("网格视图")],
             ] as const
           ).map(([value, Icon, label]) => (
             <button
@@ -1007,7 +1013,7 @@ export function ActivityView({
       </div>
 
       {hasActiveFilters && (
-        <div className="history-conditions" aria-label="当前筛选">
+        <div className="history-conditions" aria-label={t("当前筛选")}>
           {!!query.trim() && (
             <button
               onClick={() => {
@@ -1016,7 +1022,7 @@ export function ActivityView({
                 setPage(1);
               }}
             >
-              搜索 · {query} ×
+              {t("搜索 ·")} {query} ×
             </button>
           )}
           {source && (
@@ -1026,7 +1032,7 @@ export function ActivityView({
                 setPage(1);
               }}
             >
-              来源 · {source.slice(1) || "未知来源"} ×
+              {t("来源 ·")} {source.slice(1) || t("未知来源")} ×
             </button>
           )}
           {contentType && (
@@ -1036,14 +1042,14 @@ export function ActivityView({
                 setPage(1);
               }}
             >
-              类型 ·{" "}
+              {t("类型 ·")}{" "}
               {
                 {
-                  text: "文本",
-                  image: "图片",
-                  capture: "截图",
-                  ocr: "已识别文字",
-                  long: "长图",
+                  text: t("文本"),
+                  image: t("图片"),
+                  capture: t("截图"),
+                  ocr: t("已识别文字"),
+                  long: t("长图"),
                 }[contentType]
               }{" "}
               ×
@@ -1051,32 +1057,35 @@ export function ActivityView({
           )}
           {timeRange !== "all" && (
             <button onClick={() => selectTimeRange("all")}>
-              时间 ·{" "}
+              {t("时间 ·")}{" "}
               {timeRange === "custom"
-                ? customStart + " 至 " + customEnd
-                : timeRangeOptions.find((o) => o.value === timeRange)
-                    ?.label}{" "}
+                ? customStart + t(" 至 ") + customEnd
+                : t(
+                    timeRangeOptions.find((o) => o.value === timeRange)
+                      ?.label ?? "",
+                  )}{" "}
               ×
             </button>
           )}
         </div>
       )}
-      <section className="activity-section" aria-label="历史记录">
+      <section className="activity-section" aria-label={t("历史记录")}>
         <div className="section-heading">
           <span>
             {counting ? (
-              "正在统计总数…"
+              t("正在统计总数…")
             ) : (
               <>
-                共 {total} 条{loading && " · 正在更新"}
+                {t("共")} {total} {t("条")}
+                {loading && t(" · 正在更新")}
               </>
             )}
           </span>
           <div className="section-heading-meta">
-            {copied && <small aria-live="polite">已复制</small>}
+            {copied && <small aria-live="polite">{t("已复制")}</small>}
             {grid && (
               <Select
-                aria-label="网格密度"
+                aria-label={t("网格密度")}
                 className="icon-text-button"
                 value={density}
                 onChange={(e) => {
@@ -1084,9 +1093,9 @@ export function ActivityView({
                   localStorage.setItem("grid-density", e.target.value);
                 }}
               >
-                <option value="compact">紧凑</option>
-                <option value="regular">标准</option>
-                <option value="large">大卡片</option>
+                <option value="compact">{t("紧凑")}</option>
+                <option value="regular">{t("标准")}</option>
+                <option value="large">{t("大卡片")}</option>
               </Select>
             )}
             {activities.length > 0 && (
@@ -1096,7 +1105,7 @@ export function ActivityView({
                 onClick={toggleSelectionMode}
               >
                 {selectionMode ? <X size={15} /> : <ListChecks size={15} />}
-                {selectionMode ? "退出多选" : "批量选择"}
+                {selectionMode ? t("退出多选") : t("批量选择")}
               </button>
             )}
           </div>
@@ -1109,8 +1118,10 @@ export function ActivityView({
                 checked={allCurrentPageSelected}
                 onChange={toggleCurrentPageSelection}
               />
-              全选本页
-              <span>已选 {selectedIds.size} 条</span>
+              {t("全选本页")}
+              <span>
+                {t("已选")} {selectedIds.size} {t("条")}
+              </span>
             </label>
             <button
               type="button"
@@ -1119,7 +1130,7 @@ export function ActivityView({
               onClick={() => void handleBatchDelete()}
             >
               <Trash2 size={15} />
-              {batchDeleting ? "正在删除…" : "删除选中"}
+              {batchDeleting ? t("正在删除…") : t("删除选中")}
             </button>
           </div>
         )}
@@ -1136,8 +1147,8 @@ export function ActivityView({
           />
         ) : loading && activities.length === 0 ? (
           <div className="empty-state compact" aria-live="polite">
-            <h2>正在读取历史</h2>
-            <p>请稍候。</p>
+            <h2>{t("正在读取历史")}</h2>
+            <p>{t("请稍候。")}</p>
           </div>
         ) : activities.length === 0 ? (
           <div className="empty-state compact">
@@ -1145,18 +1156,18 @@ export function ActivityView({
               <empty.icon size={30} />
               {empty === emptyStates.all && <Clipboard size={16} />}
             </div>
-            <h2>{empty.title}</h2>
-            <p>{empty.description}</p>
+            <h2>{t(empty.title)}</h2>
+            <p>{t(empty.description)}</p>
             {hasActiveFilters ? (
               <button className="secondary-button" onClick={clearFilters}>
                 <X size={14} />
-                清除筛选
+                {t("清除筛选")}
               </button>
             ) : favoritesOnly ? (
               onBrowseAll && (
                 <button className="primary-button" onClick={onBrowseAll}>
                   <History size={16} />
-                  浏览全部记录
+                  {t("浏览全部记录")}
                 </button>
               )
             ) : (
@@ -1167,7 +1178,7 @@ export function ActivityView({
                   onClick={() => void runCapture("region")}
                 >
                   <Crop size={16} />
-                  {busyMode ? "正在截图…" : "开始截图"}
+                  {busyMode ? t("正在截图…") : t("开始截图")}
                 </button>
               )
             )}
@@ -1201,7 +1212,7 @@ export function ActivityView({
                           type="checkbox"
                           checked={selectedIds.has(item.id)}
                           onChange={() => toggleActivitySelection(item.id)}
-                          aria-label={`选择${item.title}`}
+                          aria-label={t("选择{0}", item.title)}
                         />
                       </label>
                     )}
@@ -1259,7 +1270,7 @@ export function ActivityView({
                     >
                       <span
                         className="activity-source"
-                        title={item.sourceAppName ?? "来源应用未知"}
+                        title={item.sourceAppName ?? t("来源应用未知")}
                       >
                         {sourceIconSource(item) ? (
                           <img
@@ -1284,24 +1295,24 @@ export function ActivityView({
                         <button
                           aria-label={
                             item.kind === "capture"
-                              ? "预览截图"
-                              : "预览剪贴板内容"
+                              ? t("预览截图")
+                              : t("预览剪贴板内容")
                           }
-                          title="预览 · 空格"
+                          title={t("预览 · 空格")}
                           onClick={() => void handleClipboardPreview(item)}
                         >
                           <Eye size={15} />
                         </button>
                         <button
-                          aria-label="复制内容"
-                          title="复制"
+                          aria-label={t("复制内容")}
+                          title={t("复制")}
                           onClick={() => void handleCopy(item)}
                         >
                           <Copy size={15} />
                         </button>
                         <button
-                          aria-label={item.favorite ? "取消收藏" : "收藏"}
-                          title={item.favorite ? "取消收藏" : "收藏"}
+                          aria-label={item.favorite ? t("取消收藏") : t("收藏")}
+                          title={item.favorite ? t("取消收藏") : t("收藏")}
                           className={item.favorite ? "active" : ""}
                           onClick={() => void handleFavorite(item)}
                         >
@@ -1309,8 +1320,8 @@ export function ActivityView({
                         </button>
                         <button
                           className="more-button"
-                          aria-label="更多操作"
-                          title="更多操作"
+                          aria-label={t("更多操作")}
+                          title={t("更多操作")}
                           aria-expanded={menu?.id === item.id}
                           onClick={(e) => {
                             const rect =
@@ -1336,36 +1347,36 @@ export function ActivityView({
                       >
                         <button onClick={() => void handleCopy(item)}>
                           <Copy size={15} />
-                          复制
+                          {t("复制")}
                         </button>
                         {item.kind === "capture" && (
                           <>
                             <button onClick={() => void editCapture(item.id)}>
                               <Pencil size={15} />
-                              标注截图
+                              {t("标注截图")}
                             </button>
                             <button onClick={() => void handleOcr(item)}>
                               <ScanText size={15} />
-                              识别截图文字
+                              {t("识别截图文字")}
                             </button>
                             <button
                               onClick={() => void handlePinToDesktop(item.id)}
                             >
                               <Pin size={15} />
-                              固定到桌面
+                              {t("固定到桌面")}
                             </button>
                           </>
                         )}
                         <button onClick={() => void handlePin(item)}>
                           <ArrowUpToLine size={15} />
-                          {item.pinned ? "取消置顶记录" : "置顶记录"}
+                          {item.pinned ? t("取消置顶记录") : t("置顶记录")}
                         </button>
                         <button
                           className="remove-record"
                           onClick={() => void handleDelete(item)}
                         >
                           <Trash2 size={15} />
-                          删除记录
+                          {t("删除记录")}
                         </button>
                       </div>
                     )}
@@ -1374,7 +1385,7 @@ export function ActivityView({
               ))}
             </div>
             <Pagination
-              label="历史记录分页"
+              label={t("历史记录分页")}
               page={page}
               size={pageSize}
               total={total}
@@ -1398,8 +1409,8 @@ export function ActivityView({
         <Toast
           message={status}
           tone={
-            status.startsWith("已删除")
-              ? status.includes("待清理")
+            status.startsWith(t("已删除"))
+              ? status.includes(t("待清理"))
                 ? "info"
                 : "success"
               : "error"
@@ -1416,7 +1427,7 @@ export function ActivityView({
                   void openPermissions();
                 }}
               >
-                打开屏幕录制设置
+                {t("打开屏幕录制设置")}
               </button>
             ) : undefined
           }

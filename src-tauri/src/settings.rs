@@ -160,11 +160,39 @@ fn is_function_key(key: Code) -> bool {
     )
 }
 
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum UiLanguage {
+    #[default]
+    #[serde(rename = "zh-CN")]
+    Chinese,
+    #[serde(rename = "en")]
+    English,
+}
+
+impl UiLanguage {
+    pub fn pick<'a>(self, zh: &'a str, en: &'a str) -> &'a str {
+        match self {
+            Self::Chinese => zh,
+            Self::English => en,
+        }
+    }
+}
+
+pub fn language(app: &AppHandle) -> UiLanguage {
+    app.state::<SettingsStore>().snapshot().ui_language
+}
+
+#[tauri::command]
+pub fn ui_language(app: AppHandle) -> UiLanguage {
+    language(&app)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct AppSettings {
     pub keep_awake: crate::keep_awake::Preferences,
+    pub ui_language: UiLanguage,
     pub tray_click: TrayClick,
     pub tray_hidden_items: Vec<String>,
     pub clipboard_interval_ms: u64,
@@ -197,6 +225,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             keep_awake: Default::default(),
+            ui_language: UiLanguage::default(),
             tray_click: TrayClick::Main,
             tray_hidden_items: Vec::new(),
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
@@ -237,6 +266,7 @@ impl AppSettings {
         }
         Ok(Self {
             keep_awake: self.keep_awake.validated()?,
+            ui_language: self.ui_language,
             tray_click: self.tray_click,
             tray_hidden_items: self.tray_hidden_items.clone(),
             clipboard_interval_ms: self.clipboard_interval_ms,
@@ -312,7 +342,8 @@ impl SettingsStore {
         previous: &AppSettings,
         next: AppSettings,
     ) -> Result<(), String> {
-        let menu_changed = previous.tray_hidden_items != next.tray_hidden_items
+        let menu_changed = previous.ui_language != next.ui_language
+            || previous.tray_hidden_items != next.tray_hidden_items
             || previous.keep_awake != next.keep_awake
             || previous.shortcuts != next.shortcuts
             || previous.clipboard_paused != next.clipboard_paused;
@@ -607,6 +638,10 @@ pub async fn update_app_settings(
         return Err(error);
     }
 
+    if previous.ui_language != normalized.ui_language {
+        let _ = app.emit("ui-language-changed", normalized.ui_language);
+        crate::windows::refresh_titles(&app, normalized.ui_language);
+    }
     if previous.keep_awake != normalized.keep_awake {
         let main = app.clone();
         let mode_changed = previous.keep_awake.mode != normalized.keep_awake.mode;
@@ -762,6 +797,21 @@ pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn language_defaults_and_round_trips() {
+        let mut settings: AppSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(settings.ui_language, UiLanguage::Chinese);
+        settings.ui_language = UiLanguage::English;
+        let value = serde_json::to_value(settings.normalize().unwrap()).unwrap();
+        assert_eq!(value["uiLanguage"], "en");
+        assert_eq!(
+            serde_json::from_value::<AppSettings>(value)
+                .unwrap()
+                .ui_language,
+            UiLanguage::English
+        );
+    }
+
     #[test]
     fn changed_cleanup_policy_waits_for_restart() {
         let dir = tempfile::tempdir().unwrap();

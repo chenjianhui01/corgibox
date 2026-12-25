@@ -1,3 +1,4 @@
+import { t, locale } from "../lib/i18n";
 import { CornerDownLeft, Search, X } from "lucide-react";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -29,10 +30,11 @@ export function SettingsSearch({
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const highlight = useSearchHighlight(query);
+  const language = locale();
   const results = useMemo(
     () =>
       searchSettings(query, { diagnostics, shortcuts, canRetry, canClearKey }),
-    [query, diagnostics, shortcuts, canRetry, canClearKey],
+    [language, query, diagnostics, shortcuts, canRetry, canClearKey],
   );
   const current = Math.min(cursor, results.length - 1);
   const open = active && !disabled && !!query.trim();
@@ -85,8 +87,8 @@ export function SettingsSearch({
           ref={input}
           type="text"
           role="combobox"
-          aria-label="搜索设置"
-          placeholder="搜索设置"
+          aria-label={t("搜索设置")}
+          placeholder={t("搜索设置")}
           autoComplete="off"
           spellCheck={false}
           aria-autocomplete="list"
@@ -129,7 +131,7 @@ export function SettingsSearch({
         {query ? (
           <button
             type="button"
-            aria-label="清空设置搜索"
+            aria-label={t("清空设置搜索")}
             tabIndex={-1}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -150,12 +152,17 @@ export function SettingsSearch({
         >
           <div className="settings-results-count" aria-live="polite">
             {results.length
-              ? "找到 " + results.length + " 项设置"
-              : "未找到匹配的设置"}
+              ? t("找到 ") + results.length + t(" 项设置")
+              : t("未找到匹配的设置")}
           </div>
-          <div id={listId} ref={panel} role="listbox" aria-label="设置搜索结果">
+          <div
+            id={listId}
+            ref={panel}
+            role="listbox"
+            aria-label={t("设置搜索结果")}
+          >
             {results.map((item, index) => {
-              const category = tabNames[item.tab];
+              const category = t(tabNames[item.tab]);
               const info = [item.section, item.hint]
                 .filter(Boolean)
                 .join(" · ");
@@ -188,12 +195,12 @@ export function SettingsSearch({
           </div>
           {results.length ? (
             <div className="settings-results-help">
-              <span>↑ ↓ 选择</span>
-              <span>回车跳转</span>
-              <span>Esc 关闭</span>
+              <span>{t("↑ ↓ 选择")}</span>
+              <span>{t("回车跳转")}</span>
+              <span>{t("Esc 关闭")}</span>
             </div>
           ) : (
-            <p>试试“录屏”“黑名单”或“容量预警”</p>
+            <p>{t("试试“录屏”“黑名单”或“容量预警”")}</p>
           )}
         </div>
       )}

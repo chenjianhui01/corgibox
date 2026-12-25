@@ -1,3 +1,5 @@
+import { locale, setInterfaceLanguage } from "../lib/i18n";
+import { searchSettings } from "../lib/settingsSearch";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsView } from "./SettingsView";
@@ -166,6 +168,36 @@ describe("设置页", () => {
       ...config,
       apiKeyConfigured: true,
     }));
+  });
+
+  it("界面语言只在保存成功后切换，支持搜索并切回中文", async () => {
+    const { unmount } = render(<SettingsView />);
+    try {
+      const select = await screen.findByRole("combobox", { name: "界面语言" });
+      expect(select).toHaveValue("zh-CN");
+      fireEvent.change(select, { target: { value: "en" } });
+      expect(locale()).toBe("zh-CN");
+      api.updateAppSettings.mockRejectedValueOnce("无法保存设置");
+      fireEvent.click(screen.getByText("保存设置"));
+      await screen.findByText(/无法保存设置/);
+      expect(locale()).toBe("zh-CN");
+      fireEvent.click(screen.getByText("保存设置"));
+      const english = await screen.findByRole("combobox", {
+        name: "Interface language",
+      });
+      expect(document.documentElement.lang).toBe("en");
+      expect(screen.getByText("General")).toBeVisible();
+      expect(
+        searchSettings("interface language", { diagnostics: false })[0].id,
+      ).toBe("ui-language");
+      expect(api.updateTranslationModelConfig).not.toHaveBeenCalled();
+      fireEvent.change(english, { target: { value: "zh-CN" } });
+      fireEvent.click(screen.getByText("Save settings"));
+      expect(await screen.findByText("界面语言")).toBeVisible();
+    } finally {
+      unmount();
+      setInterfaceLanguage("zh-CN");
+    }
   });
 
   it("保留截图主快捷键并移除截图备用项", async () => {

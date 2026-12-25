@@ -117,6 +117,10 @@ fn run_capture_from_region(
     };
     let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
     let output = Command::new(helper)
+        .env(
+            "CORGIBOX_UI_LANGUAGE",
+            crate::settings::language(app).pick("zh-CN", "en"),
+        )
         .env("CORGIBOX_PARENT_PID", std::process::id().to_string())
         .arg("--scroll-region")
         .arg(payload)

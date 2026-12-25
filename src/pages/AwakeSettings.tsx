@@ -1,3 +1,4 @@
+import { errorText, t } from "../lib/i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { Sun, Clock3, Square, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -8,10 +9,10 @@ import type { AwakeMode, AwakePreferences, AwakeStatus } from "../types";
 const labels = { display: "屏幕常亮", system: "仅保持 Mac 运行" };
 const durations = [15, 30, 60, 120, 0];
 function duration(minutes: number) {
-  if (!minutes) return "直到手动结束";
+  if (!minutes) return t("直到手动结束");
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return [hours && hours + " 小时", rest && rest + " 分钟"]
+  return [hours && hours + t(" 小时"), rest && rest + t(" 分钟")]
     .filter(Boolean)
     .join(" ");
 }
@@ -95,8 +96,8 @@ function ModeSelect({
       value={mode}
       onChange={(e) => change(e.target.value as AwakeMode)}
     >
-      <option value="display">屏幕常亮</option>
-      <option value="system">仅保持 Mac 运行</option>
+      <option value="display">{t("屏幕常亮")}</option>
+      <option value="system">{t("仅保持 Mac 运行")}</option>
     </Select>
   );
 }
@@ -173,7 +174,7 @@ export function AwakeSettings({
       .then((next) => {
         if (id === revision.current) setStatus(next);
       })
-      .catch((e) => setError("无法读取保持唤醒状态 · " + String(e)));
+      .catch((e) => setError(t("无法读取保持唤醒状态 · ") + errorText(e)));
     return () => {
       revision.current++;
     };
@@ -217,7 +218,7 @@ export function AwakeSettings({
       }
       close();
     } catch (e) {
-      setError(String(e));
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -225,12 +226,12 @@ export function AwakeSettings({
   function submit() {
     if (isClock) {
       if (!validClock) {
-        setError("请输入有效的结束时间，小时为 0–23，分钟为 0–59");
+        setError(t("请输入有效的结束时间，小时为 0–23，分钟为 0–59"));
         return;
       }
       if (!validTarget || deadline <= Date.now()) {
         setNow(Date.now());
-        setError("结束时间已过或无效，请重新选择");
+        setError(t("结束时间已过或无效，请重新选择"));
         return;
       }
       void run({
@@ -249,7 +250,7 @@ export function AwakeSettings({
       total < 1 ||
       total > 1440
     ) {
-      setError("请填写整数小时或分钟，总时长为 1 分钟至 24 小时");
+      setError(t("请填写整数小时或分钟，总时长为 1 分钟至 24 小时"));
       return;
     }
     void run({ type: "start", minutes: total, mode: current }, true);
@@ -266,10 +267,11 @@ export function AwakeSettings({
           <Sun size={18} />
         </span>
         <div>
-          <h2 id="awake-heading">保持唤醒</h2>
+          <h2 id="awake-heading">{t("保持唤醒")}</h2>
           <p>
-            让屏幕保持常亮，或允许熄屏并保持 Mac
-            运行。锁屏与合盖休眠由系统管理。
+            {t(
+              "让屏幕保持常亮，或允许熄屏并保持 Mac 运行。锁屏与合盖休眠由系统管理。",
+            )}
           </p>
         </div>
       </div>
@@ -279,21 +281,21 @@ export function AwakeSettings({
             <strong>
               <i className={active ? "on" : ""} />
               {active
-                ? labels[active]
+                ? t(labels[active])
                 : !status && !unsupported
-                  ? "正在读取状态…"
-                  : "未开启"}
+                  ? t("正在读取状态…")
+                  : t("未开启")}
             </strong>
             <small>
               {active
                 ? status?.secondsLeft == null
-                  ? "直到手动结束"
-                  : "剩余 " +
-                    duration(Math.max(1, Math.ceil(status.secondsLeft / 60))) +
-                    " · " +
-                    status.until +
-                    " 结束"
-                : labels[saved.mode] + " · " + duration(saved.minutes)}
+                  ? t("直到手动结束")
+                  : t(
+                      "剩余 {0} · {1} 结束",
+                      duration(Math.max(1, Math.ceil(status.secondsLeft / 60))),
+                      status.until,
+                    )
+                : t(labels[saved.mode]) + " · " + duration(saved.minutes)}
             </small>
           </div>
           {active ? (
@@ -304,7 +306,7 @@ export function AwakeSettings({
               onClick={() => void run({ type: "stop" })}
             >
               <Square size={12} />
-              结束保持唤醒
+              {t("结束保持唤醒")}
             </button>
           ) : (
             <button
@@ -320,7 +322,7 @@ export function AwakeSettings({
               }
             >
               <Play size={13} />
-              开启保持唤醒
+              {t("开启保持唤醒")}
             </button>
           )}
         </div>
@@ -335,14 +337,14 @@ export function AwakeSettings({
                       disabled={busy}
                       onClick={() => void run({ type: "extend", minutes: n })}
                     >
-                      延长 {duration(n)}
+                      {t("延长")} {duration(n)}
                     </button>
                   ))}
                   <button
                     disabled={busy}
                     onClick={() => void run({ type: "forever" })}
                   >
-                    直到手动结束
+                    {t("直到手动结束")}
                   </button>
                 </>
               )}
@@ -350,7 +352,8 @@ export function AwakeSettings({
                 disabled={busy}
                 onClick={() => void run({ type: "switch" })}
               >
-                切换为{labels[active === "display" ? "system" : "display"]}
+                {t("切换为")}
+                {t(labels[active === "display" ? "system" : "display"])}
               </button>
             </>
           )}
@@ -362,7 +365,7 @@ export function AwakeSettings({
               setError("");
             }}
           >
-            自定义时长
+            {t("自定义时长")}
           </button>
           <button
             aria-pressed={kind === "until"}
@@ -372,7 +375,7 @@ export function AwakeSettings({
               setError("");
             }}
           >
-            指定结束时间
+            {t("指定结束时间")}
           </button>
         </div>
         {kind && (
@@ -388,16 +391,20 @@ export function AwakeSettings({
               if (e.key === "Escape") close();
             }}
           >
-            <ModeSelect label="本次唤醒模式" mode={current} change={setMode} />
+            <ModeSelect
+              label={t("本次唤醒模式")}
+              mode={current}
+              change={setMode}
+            />
             <div
               className="awake-time"
               key={kind}
               role="group"
-              aria-label={isClock ? "结束时间" : "自定义时长"}
+              aria-label={isClock ? t("结束时间") : t("自定义时长")}
             >
               {isClock && (
                 <Select
-                  aria-label="结束日期"
+                  aria-label={t("结束日期")}
                   value={fixedDate}
                   onChange={(e) => {
                     setNow(Date.now());
@@ -405,14 +412,14 @@ export function AwakeSettings({
                     setChoice(clockChoice(time, e.target.value));
                   }}
                 >
-                  <option value="">自动</option>
-                  <option value={today}>今天</option>
-                  <option value={tomorrow}>明天</option>
+                  <option value="">{t("自动")}</option>
+                  <option value={today}>{t("今天")}</option>
+                  <option value={tomorrow}>{t("明天")}</option>
                   {fixedDate &&
                     fixedDate !== today &&
                     fixedDate !== tomorrow && (
                       <option disabled value={fixedDate}>
-                        已过期
+                        {t("已过期")}
                       </option>
                     )}
                 </Select>
@@ -426,11 +433,11 @@ export function AwakeSettings({
                       aria-label={
                         isClock
                           ? hours
-                            ? "结束小时"
-                            : "结束分钟"
+                            ? t("结束小时")
+                            : t("结束分钟")
                           : hours
-                            ? "自定义小时数"
-                            : "自定义分钟数"
+                            ? t("自定义小时数")
+                            : t("自定义分钟数")
                       }
                       inputMode="numeric"
                       placeholder={isClock ? "00" : "0"}
@@ -445,7 +452,13 @@ export function AwakeSettings({
                         } else setCustom(next);
                       }}
                     />
-                    {isClock ? (hours ? "时" : "分") : hours ? "小时" : "分钟"}
+                    {isClock
+                      ? hours
+                        ? t("时")
+                        : t("分")
+                      : hours
+                        ? t("小时")
+                        : t("分钟")}
                   </label>
                 );
               })}
@@ -456,7 +469,7 @@ export function AwakeSettings({
               onClick={submit}
             >
               <Clock3 size={14} />
-              {active ? "重新计时" : "立即开启"}
+              {active ? t("重新计时") : t("立即开启")}
             </button>
             <button
               className="text-button"
@@ -465,20 +478,21 @@ export function AwakeSettings({
                 setError("");
               }}
             >
-              取消
+              {t("取消")}
             </button>
             {isClock && validClock && !error && (
               <small className="awake-target" aria-live="polite">
                 {validTarget && !expired ? (
                   <>
-                    将于{" "}
+                    {t("将于")}{" "}
                     <strong>
-                      {date === today ? "今天" : "明天"} {date} {endTime}
+                      {date === today ? t("今天") : t("明天")} {date} {endTime}
                     </strong>{" "}
-                    结束 · 约 {duration(Math.ceil((deadline - now) / 60000))}
+                    {t("结束 · 约")}{" "}
+                    {duration(Math.ceil((deadline - now) / 60000))}
                   </>
                 ) : (
-                  "结束时间已过或无效，请重新选择"
+                  t("结束时间已过或无效，请重新选择")
                 )}
               </small>
             )}
@@ -486,31 +500,31 @@ export function AwakeSettings({
         )}
         {status?.batteryWarning && (
           <small className="awake-warning" role="note">
-            正在使用电池，不限时唤醒会增加耗电。
+            {t("正在使用电池，不限时唤醒会增加耗电。")}
           </small>
         )}
         {!active && status?.lastEnd && (
           <small className="awake-last">
-            上次结束 · {status.lastEnd.at} · {status.lastEnd.reason}
+            {t("上次结束 ·")} {status.lastEnd.at} · {t(status.lastEnd.reason)}
           </small>
         )}
         {(error || status?.error) && (
-          <FailureNotice message={error || status?.error || ""} />
+          <FailureNotice message={t(error || status?.error || "")} />
         )}
       </div>
       <div className="awake-defaults" data-setting="awake-defaults">
         <label>
-          默认唤醒模式
+          {t("默认唤醒模式")}
           <ModeSelect
-            label="默认唤醒模式"
+            label={t("默认唤醒模式")}
             mode={prefs.mode}
             change={(mode) => patch({ mode })}
           />
         </label>
         <label>
-          默认持续时间
+          {t("默认持续时间")}
           <Select
-            aria-label="默认持续时间"
+            aria-label={t("默认持续时间")}
             value={prefs.minutes}
             onChange={(e) => patch({ minutes: Number(e.target.value) })}
           >
@@ -522,17 +536,17 @@ export function AwakeSettings({
           </Select>
         </label>
         <label data-setting="awake-lock">
-          锁屏后
+          {t("锁屏后")}
           <Select
-            aria-label="锁屏后"
+            aria-label={t("锁屏后")}
             value={prefs.onLock}
             onChange={(e) =>
               patch({ onLock: e.target.value as AwakePreferences["onLock"] })
             }
           >
-            <option value="keep">保持当前模式</option>
-            <option value="system">仅保持 Mac 运行</option>
-            <option value="stop">结束保持唤醒</option>
+            <option value="keep">{t("保持当前模式")}</option>
+            <option value="system">{t("仅保持 Mac 运行")}</option>
+            <option value="stop">{t("结束保持唤醒")}</option>
           </Select>
         </label>
       </div>
@@ -543,7 +557,7 @@ export function AwakeSettings({
             checked={prefs.indicator}
             onChange={(e) => patch({ indicator: e.target.checked })}
           />
-          菜单栏唤醒标识
+          {t("菜单栏唤醒标识")}
         </label>
         <label data-setting="awake-remind">
           <input
@@ -551,7 +565,7 @@ export function AwakeSettings({
             checked={prefs.remind}
             onChange={(e) => patch({ remind: e.target.checked })}
           />
-          结束前 1 分钟提醒
+          {t("结束前 1 分钟提醒")}
         </label>
         <label data-setting="awake-expiry">
           <input
@@ -559,7 +573,7 @@ export function AwakeSettings({
             checked={prefs.notifyOnExpiry}
             onChange={(e) => patch({ notifyOnExpiry: e.target.checked })}
           />
-          自然到期后提醒
+          {t("自然到期后提醒")}
         </label>
         <label data-setting="awake-long">
           <input
@@ -567,7 +581,7 @@ export function AwakeSettings({
             checked={prefs.longReminder}
             onChange={(e) => patch({ longReminder: e.target.checked })}
           />
-          不限时唤醒满 4 小时提醒
+          {t("不限时唤醒满 4 小时提醒")}
         </label>
         <label data-setting="awake-unplug">
           <input
@@ -575,7 +589,7 @@ export function AwakeSettings({
             checked={prefs.stopOnUnplug}
             onChange={(e) => patch({ stopOnUnplug: e.target.checked })}
           />
-          断开电源后自动结束
+          {t("断开电源后自动结束")}
         </label>
         <div data-setting="awake-protect">
           <label>
@@ -584,10 +598,10 @@ export function AwakeSettings({
               checked={prefs.protect}
               onChange={(e) => patch({ protect: e.target.checked })}
             />
-            低电量保护
+            {t("低电量保护")}
           </label>
           <Select
-            aria-label="低电量阈值"
+            aria-label={t("低电量阈值")}
             disabled={!prefs.protect}
             value={prefs.threshold}
             onChange={(e) => patch({ threshold: Number(e.target.value) })}
@@ -601,7 +615,9 @@ export function AwakeSettings({
         </div>
       </div>
       <small>
-        默认模式和时长用于下次开启，其他选项保存后立即生效。低电量保护仅在使用电池时自动结束唤醒。
+        {t(
+          "默认模式和时长用于下次开启，其他选项保存后立即生效。低电量保护仅在使用电池时自动结束唤醒。",
+        )}
       </small>
     </section>
   );

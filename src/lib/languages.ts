@@ -1,8 +1,15 @@
+import { t, locale } from "./i18n";
 import catalog from "./languages.json";
 export type LanguageCode = keyof typeof catalog;
 export type LanguageChoice = LanguageCode | "auto";
 export const languages = (Object.keys(catalog) as LanguageCode[]).map(
-  (code) => ({ code, ...catalog[code] }),
+  (code) => ({
+    code,
+    ...catalog[code],
+    get label() {
+      return locale() === "en" ? catalog[code].english : catalog[code].label;
+    },
+  }),
 );
 
 export function languageCode(raw?: string | null): LanguageCode | undefined {
@@ -15,7 +22,11 @@ export function languageCode(raw?: string | null): LanguageCode | undefined {
 
 export function languageLabel(code?: string | null) {
   const key = languageCode(code);
-  return key ? catalog[key].label : code || "未确定";
+  return key
+    ? locale() === "en"
+      ? catalog[key].english
+      : catalog[key].label
+    : code || t("未确定");
 }
 
 export type LanguagePreferences = {

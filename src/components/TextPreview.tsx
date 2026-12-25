@@ -1,10 +1,11 @@
+import { t, locale } from "../lib/i18n";
 import { Copy } from "lucide-react";
 import { useMemo, useState, useRef } from "react";
 import type { ClipboardPreview } from "../types";
 import { LargeTextPreview, usePreviewText } from "./LargeTextPreview";
 export function TextPreview({
   preview,
-  copyLabel = "复制全部",
+  copyLabel = t("复制全部"),
   disabled = false,
   shortcut = true,
   onCopy,
@@ -25,10 +26,10 @@ export function TextPreview({
   const [selection, setSelection] = useState("");
   const gutter = useRef<HTMLDivElement>(null);
   const stats =
-    (preview.characters ?? characters).toLocaleString("zh-CN") +
-    " 个字符 · " +
-    (preview.lines ?? lines).toLocaleString("zh-CN") +
-    " 行";
+    (preview.characters ?? characters).toLocaleString(locale()) +
+    t(" 个字符 · ") +
+    (preview.lines ?? lines).toLocaleString(locale()) +
+    t(" 行");
   const gutterWidth = Math.max(2, String(lines).length) * 8 + 22;
   const numbers = useMemo(
     () =>
@@ -64,7 +65,7 @@ export function TextPreview({
               if (gutter.current)
                 gutter.current.scrollTop = currentTarget.scrollTop;
             }}
-            aria-label="剪贴板文本"
+            aria-label={t("剪贴板文本")}
             readOnly
             value={content}
             spellCheck={false}
@@ -83,7 +84,7 @@ export function TextPreview({
           disabled={disabled || !selection}
           onClick={() => void onCopy(selection)}
         >
-          复制选中
+          {t("复制选中")}
         </button>
         <button
           className="quick-copy"

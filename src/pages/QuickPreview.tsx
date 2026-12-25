@@ -1,3 +1,4 @@
+import { errorText, t } from "../lib/i18n";
 import { ArrowLeft, FileText, Image as ImageIcon, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getClipboardPreview } from "../lib/tauri";
@@ -37,7 +38,7 @@ export function QuickPreview({
         if (!stale) setPreview(result);
       })
       .catch((reason) => {
-        if (!stale) setFailure(String(reason));
+        if (!stale) setFailure(errorText(reason));
       });
     return () => {
       stale = true;
@@ -51,15 +52,15 @@ export function QuickPreview({
       <header>
         <button onClick={onBack}>
           <ArrowLeft size={16} />
-          返回列表
+          {t("返回列表")}
         </button>
         <span className="quick-heading">
           <Icon size={16} />
-          {image ? "图片预览" : "文本预览"}
+          {image ? t("图片预览") : t("文本预览")}
         </span>
         <span className="quick-source">{item.sourceAppName}</span>
         <PreviewNavigation index={index} total={total} onStep={onStep} />
-        <button aria-label="关闭快速面板" onClick={() => void onClose()}>
+        <button aria-label={t("关闭快速面板")} onClick={() => void onClose()}>
           <X size={17} />
         </button>
       </header>
@@ -78,7 +79,7 @@ export function QuickPreview({
         />
       ) : !preview ? (
         <p className="quick-message" role="status">
-          正在读取…
+          {t("正在读取…")}
         </p>
       ) : preview.imagePath ? (
         <ImagePreview path={preview.imagePath} onCopy={() => void onCopy()} />

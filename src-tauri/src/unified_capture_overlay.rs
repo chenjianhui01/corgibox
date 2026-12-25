@@ -1191,9 +1191,12 @@ fn save_capture_file(app: &AppHandle, record: &CaptureRecord) -> Result<(), Stri
     let Some(path) = app
         .dialog()
         .file()
-        .set_title("另存截图")
+        .set_title(crate::settings::language(app).pick("另存截图", "Save Screenshot As"))
         .set_file_name(file_name)
-        .add_filter("PNG 图片", &["png"])
+        .add_filter(
+            crate::settings::language(app).pick("PNG 图片", "PNG Image"),
+            &["png"],
+        )
         .blocking_save_file()
     else {
         return Ok(());

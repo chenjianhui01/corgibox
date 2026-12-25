@@ -1,3 +1,4 @@
+import { errorText, t, locale } from "../lib/i18n";
 import { Pagination, usePageSize } from "../components/Pagination";
 import { Select, FailureNotice } from "../components/Controls";
 import {
@@ -133,7 +134,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
         } catch (e) {
           if (seq === request.current) {
             setLogs([]);
-            setFailure("读取日志失败 · " + String(e));
+            setFailure(t("读取日志失败 · ") + errorText(e));
           }
         } finally {
           done = true;
@@ -172,7 +173,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
       setPage(next);
       if (list.current) list.current.scrollTop = 0;
     } catch (e) {
-      if (seq === request.current) setFailure("翻页失败 · " + String(e));
+      if (seq === request.current) setFailure(t("翻页失败 · ") + errorText(e));
     } finally {
       if (seq === request.current) setBusy(false);
     }
@@ -181,9 +182,9 @@ export function LogsView({ initialLogs }: LogsViewProps) {
   const handleExport = async () => {
     try {
       const path = await exportDiagnostics();
-      setStatus(`诊断包已导出：${path}`);
+      setStatus(t("诊断包已导出：{0}", path));
     } catch (error) {
-      setStatus(`导出失败：${String(error)}`);
+      setStatus(t("导出失败：{0}", errorText(error)));
     }
   };
 
@@ -191,8 +192,8 @@ export function LogsView({ initialLogs }: LogsViewProps) {
     try {
       if (
         !(await confirmAction(
-          "确认清空本地日志？此操作不会删除截图和剪贴板历史。",
-          "清空日志",
+          t("确认清空本地日志？此操作不会删除截图和剪贴板历史。"),
+          t("清空日志"),
         ))
       ) {
         return;
@@ -206,9 +207,9 @@ export function LogsView({ initialLogs }: LogsViewProps) {
       setLogs([]);
       setTotal(0);
       restart();
-      setStatus("日志已清空");
+      setStatus(t("日志已清空"));
     } catch (error) {
-      setStatus(`清空失败：${String(error)}`);
+      setStatus(t("清空失败：{0}", errorText(error)));
     } finally {
       setClearing(false);
     }
@@ -219,8 +220,8 @@ export function LogsView({ initialLogs }: LogsViewProps) {
       <header className="page-header">
         <div className="title-group">
           <p className="eyebrow">DIAGNOSTICS</p>
-          <h1>日志与诊断</h1>
-          <p>只记录模块、耗时和错误摘要，不记录正文与密钥。</p>
+          <h1>{t("日志与诊断")}</h1>
+          <p>{t("只记录模块、耗时和错误摘要，不记录正文与密钥。")}</p>
         </div>
         <div className="header-actions">
           <button
@@ -230,19 +231,19 @@ export function LogsView({ initialLogs }: LogsViewProps) {
             onClick={restart}
           >
             <RefreshCcw size={16} />
-            刷新
+            {t("刷新")}
           </button>
           <button
             data-setting="log-folder"
             className="icon-text-button"
             onClick={() =>
               void openLogsFolder().catch((e) =>
-                setStatus("打开日志目录失败：" + String(e)),
+                setStatus(t("打开日志目录失败：") + errorText(e)),
               )
             }
           >
             <FolderOpen size={16} />
-            日志目录
+            {t("日志目录")}
           </button>
           <button
             data-setting="log-clear"
@@ -251,7 +252,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
             onClick={() => void handleClear()}
           >
             <Trash2 size={16} />
-            清空
+            {t("清空")}
           </button>
           <button
             data-setting="log-export"
@@ -259,7 +260,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
             onClick={() => void handleExport()}
           >
             <Download size={16} />
-            导出诊断包
+            {t("导出诊断包")}
           </button>
         </div>
       </header>
@@ -267,10 +268,10 @@ export function LogsView({ initialLogs }: LogsViewProps) {
       <div className="filter-bar log-filters">
         <label data-setting="log-search" className="search-field">
           <Search size={16} />
-          <span className="sr-only">搜索日志</span>
+          <span className="sr-only">{t("搜索日志")}</span>
           <input
             type="search"
-            placeholder="搜索模块或日志内容"
+            placeholder={t("搜索模块或日志内容")}
             value={query}
             onChange={(event) => {
               resetPage();
@@ -279,10 +280,10 @@ export function LogsView({ initialLogs }: LogsViewProps) {
           />
         </label>
         <label data-setting="log-module">
-          <span>按模块筛选</span>
+          <span>{t("按模块筛选")}</span>
           <Select
             className="icon-text-button"
-            aria-label="按模块筛选"
+            aria-label={t("按模块筛选")}
             value={moduleFilter}
             onChange={(event) => {
               resetPage();
@@ -291,26 +292,26 @@ export function LogsView({ initialLogs }: LogsViewProps) {
           >
             {options.map(([value, label]) => (
               <option key={value} value={value}>
-                {label}
+                {t(label)}
               </option>
             ))}
           </Select>
         </label>
         <label data-setting="log-level">
-          <span>按级别筛选</span>
+          <span>{t("按级别筛选")}</span>
           <Select
             className="icon-text-button"
-            aria-label="按级别筛选"
+            aria-label={t("按级别筛选")}
             value={levelFilter}
             onChange={(event) => {
               resetPage();
               setLevelFilter(event.target.value);
             }}
           >
-            <option value="all">全部级别</option>
-            <option value="info">信息</option>
-            <option value="warn">警告</option>
-            <option value="error">错误</option>
+            <option value="all">{t("全部级别")}</option>
+            <option value="info">{t("信息")}</option>
+            <option value="warn">{t("警告")}</option>
+            <option value="error">{t("错误")}</option>
           </Select>
         </label>
       </div>
@@ -321,7 +322,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
       <section
         ref={list}
         className="log-panel"
-        aria-label="日志列表"
+        aria-label={t("日志列表")}
         aria-busy={busy}
       >
         {filteredLogs.length === 0 ? (
@@ -329,12 +330,14 @@ export function LogsView({ initialLogs }: LogsViewProps) {
             <ScrollText size={24} />
             <strong>
               {busy
-                ? "正在查询日志…"
+                ? t("正在查询日志…")
                 : failure
-                  ? "暂时无法显示日志"
-                  : "没有匹配的日志"}
+                  ? t("暂时无法显示日志")
+                  : t("没有匹配的日志")}
             </strong>
-            {!busy && !failure && <span>调整筛选条件或刷新后重试。</span>}
+            {!busy && !failure && (
+              <span>{t("调整筛选条件或刷新后重试。")}</span>
+            )}
           </div>
         ) : (
           <ul>
@@ -344,7 +347,9 @@ export function LogsView({ initialLogs }: LogsViewProps) {
                 className={`log-row ${entry.level}`}
               >
                 <span className="log-level">{entry.level.toUpperCase()}</span>
-                <time>{new Date(entry.timestamp).toLocaleString("zh-CN")}</time>
+                <time>
+                  {new Date(entry.timestamp).toLocaleString(locale())}
+                </time>
                 <span className="log-module">{entry.module}</span>
                 <span className="log-message">{entry.message}</span>
               </li>
@@ -353,7 +358,7 @@ export function LogsView({ initialLogs }: LogsViewProps) {
         )}
       </section>
       <Pagination
-        label="日志分页"
+        label={t("日志分页")}
         settingId="log-pages"
         showTotal
         page={page}

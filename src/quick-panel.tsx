@@ -1,3 +1,4 @@
+import "./lib/initLanguage";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QuickPanel } from "./pages/QuickPanel";

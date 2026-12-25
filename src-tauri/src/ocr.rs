@@ -520,7 +520,11 @@ pub fn start_background_capture_ocr(app: AppHandle, capture_id: String, auto_tra
             let _ = store.append(LogLevel::Warn, "ocr", &error);
             let _ = crate::windows::show_capture_toast(
                 &app,
-                format!("OCR 识别失败：{error}；截图已保留在历史记录"),
+                if crate::settings::language(&app) == crate::settings::UiLanguage::English {
+                    format!("OCR failed. Screenshot saved in History. {error}")
+                } else {
+                    format!("OCR 识别失败：{error}；截图已保留在历史记录")
+                },
                 "error",
                 5_200,
                 Some("打开历史"),

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 // Only full-width strips are rasterized. PNG scanlines share one zlib stream across IDAT chunks.
 const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
   let v = index;
@@ -59,7 +60,8 @@ export async function exportStrips(
       }
       const rows = Math.min(height - y, block);
       const data = read(y, rows);
-      if (data.length !== rows * stride) throw new Error("分块图像尺寸不匹配");
+      if (data.length !== rows * stride)
+        throw new Error(t("分块图像尺寸不匹配"));
       const filtered = new Uint8Array(rows * (stride + 1));
       for (let row = 0; row < rows; row++) {
         // Filter 0. Reset at each row, including the first row after a strip boundary.

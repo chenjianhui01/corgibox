@@ -1,3 +1,4 @@
+import { errorText, t, locale, useInterfaceLanguage } from "../lib/i18n";
 import { useSearchHighlight } from "../components/SearchHighlight";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -35,10 +36,11 @@ import type { ActivityRecord } from "../types";
 import { FailureNotice, Select } from "../components/Controls";
 import { QuickPreview } from "./QuickPreview";
 
-const timestamp = new Intl.DateTimeFormat("zh-CN", {
-  dateStyle: "short",
-  timeStyle: "medium",
-});
+const timestamp = () =>
+  new Intl.DateTimeFormat(locale(), {
+    dateStyle: "short",
+    timeStyle: "medium",
+  });
 
 const tabs = [
   ["all", "全部", Clipboard],
@@ -48,6 +50,7 @@ const tabs = [
 ] as const;
 
 export function QuickPanel() {
+  useInterfaceLanguage();
   const [sources, setSources] = useState<string[]>([]);
   const [source, setSource] = useState("");
   const [page, setPage] = useState(0);
@@ -121,7 +124,7 @@ export function QuickPanel() {
           setSource((old) => (old && !names.includes(old.slice(1)) ? "" : old));
         }
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(errorText(e)));
     return () => {
       stale = true;
     };
@@ -207,7 +210,7 @@ export function QuickPanel() {
           .catch((e) => {
             if (!stale) {
               if (!preserve) setItems([]);
-              setError(String(e));
+              setError(errorText(e));
             }
           })
           .finally(() => {
@@ -267,7 +270,7 @@ export function QuickPanel() {
       await getCurrentWindow().close();
     } catch (e) {
       copying.current = false;
-      setError("关闭快速面板失败：" + String(e));
+      setError(t("关闭快速面板失败：") + errorText(e));
     }
   };
   const copy = async (item?: ActivityRecord, selection?: string) => {
@@ -279,7 +282,7 @@ export function QuickPanel() {
       await close();
     } catch (e) {
       copying.current = false;
-      setError(String(e));
+      setError(errorText(e));
     }
   };
 
@@ -291,7 +294,7 @@ export function QuickPanel() {
       await action();
     } catch (e) {
       dismiss();
-      setError(String(e));
+      setError(errorText(e));
       list.current?.scrollTo?.(0, 0);
     } finally {
       setBusy(false);
@@ -358,8 +361,8 @@ export function QuickPanel() {
           <input
             ref={input}
             autoFocus
-            aria-label="搜索剪贴板"
-            placeholder="搜索剪贴板内容或来源应用"
+            aria-label={t("搜索剪贴板")}
+            placeholder={t("搜索剪贴板内容或来源应用")}
             value={query}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
@@ -372,25 +375,25 @@ export function QuickPanel() {
           />
           <Select
             className="icon-text-button"
-            aria-label="来源应用"
+            aria-label={t("来源应用")}
             value={source}
             onChange={(e) => {
               setSource(e.target.value);
               setPage(0);
             }}
           >
-            <option value="">全部来源</option>
+            <option value="">{t("全部来源")}</option>
             {sources.map((name) => (
               <option key={name} value={"@" + name}>
-                {name || "未知来源"}
+                {name || t("未知来源")}
               </option>
             ))}
           </Select>
-          <button aria-label="关闭快速面板" onClick={() => void close()}>
+          <button aria-label={t("关闭快速面板")} onClick={() => void close()}>
             <X size={17} />
           </button>
         </header>
-        <nav aria-label="剪贴板分类">
+        <nav aria-label={t("剪贴板分类")}>
           {tabs.map(([key, label, Icon]) => (
             <button
               key={key}
@@ -402,7 +405,7 @@ export function QuickPanel() {
               }}
             >
               <Icon size={14} />
-              {label}
+              {t(label)}
             </button>
           ))}
           {current && !loading && (
@@ -410,7 +413,7 @@ export function QuickPanel() {
               className="quick-preview"
               onClick={() => openPreview(index)}
             >
-              <Eye size={15} /> 预览
+              <Eye size={15} /> {t("预览")}
             </button>
           )}
         </nav>
@@ -422,9 +425,9 @@ export function QuickPanel() {
             />
           )}
           {loading ? (
-            <p>正在搜索…</p>
+            <p>{t("正在搜索…")}</p>
           ) : items.length === 0 && !error ? (
-            <p>{query ? "未找到匹配记录" : "暂无剪贴板记录"}</p>
+            <p>{query ? t("未找到匹配记录") : t("暂无剪贴板记录")}</p>
           ) : (
             items.map((item, i) => (
               <div
@@ -447,7 +450,7 @@ export function QuickPanel() {
                   id={"clip-" + i}
                   className="quick-record"
                   aria-current={index === i}
-                  title="单击复制"
+                  title={t("单击复制")}
                   onClick={() => void copy(item)}
                 >
                   <span className="quick-icon">
@@ -466,14 +469,14 @@ export function QuickPanel() {
                   <span>
                     <strong>
                       {marked.includes(item.id) && "✓ "}
-                      {item.pinned && "置顶 · "}
+                      {item.pinned && t("置顶 · ")}
                       {highlight(
                         item.matchPreview?.trim() || item.text || item.title,
                       )}
                     </strong>
                     <small>
-                      {highlight(item.sourceAppName || "剪贴板")} ·{" "}
-                      {timestamp.format(new Date(item.createdAt))}
+                      {highlight(item.sourceAppName || t("剪贴板"))} ·{" "}
+                      {timestamp().format(new Date(item.createdAt))}
                     </small>
                   </span>
                   {item.favorite && <Heart size={13} fill="currentColor" />}
@@ -481,21 +484,21 @@ export function QuickPanel() {
                 {i < 9 && <kbd>⌘{i + 1}</kbd>}
                 <div className="quick-row-actions">
                   <button
-                    title="预览"
-                    aria-label={`预览第 ${i + 1} 条`}
+                    title={t("预览")}
+                    aria-label={t("预览第 {0} 条", i + 1)}
                     onClick={() => openPreview(i)}
                   >
                     <Eye size={16} />
                   </button>
                   <button
-                    title="复制"
-                    aria-label={`复制第 ${i + 1} 条`}
+                    title={t("复制")}
+                    aria-label={t("复制第 {0} 条", i + 1)}
                     onClick={() => void copy(item)}
                   >
                     <Copy size={15} />
                   </button>
                   <button
-                    aria-label={"更多操作第 " + (i + 1) + " 条"}
+                    aria-label={t("更多操作第 ") + (i + 1) + t(" 条")}
                     onClick={() => {
                       setIndex(i);
                       setMenu(item);
@@ -520,15 +523,15 @@ export function QuickPanel() {
                   })
                 }
               >
-                合并复制 {marked.length} 条
+                {t("合并复制")} {marked.length} {t("条")}
               </button>
-              <button onClick={() => setMarked([])}>清空选择</button>
+              <button onClick={() => setMarked([])}>{t("清空选择")}</button>
             </>
           ) : (
             <>
-              <span>↑ ↓ 选择</span>
-              <span>{query ? "点击预览" : "空格 预览"}</span>
-              <span>Esc 关闭</span>
+              <span>{t("↑ ↓ 选择")}</span>
+              <span>{query ? t("点击预览") : t("空格 预览")}</span>
+              <span>{t("Esc 关闭")}</span>
             </>
           )}
           {(page > 0 || more) && (
@@ -537,14 +540,14 @@ export function QuickPanel() {
                 disabled={!page || loading}
                 onClick={() => setPage(page - 1)}
               >
-                上一页
+                {t("上一页")}
               </button>
               {page + 1}
               <button
                 disabled={!more || loading}
                 onClick={() => setPage(page + 1)}
               >
-                下一页
+                {t("下一页")}
               </button>
             </>
           )}
@@ -554,7 +557,8 @@ export function QuickPanel() {
             onClick={() => void copy(current)}
           >
             <Copy size={14} />
-            复制<kbd>↵</kbd>
+            {t("复制")}
+            <kbd>↵</kbd>
           </button>
         </footer>
       </div>
@@ -584,21 +588,21 @@ export function QuickPanel() {
             role="dialog"
             tabIndex={-1}
             aria-modal="true"
-            aria-label="记录操作"
+            aria-label={t("记录操作")}
             className="quick-tools"
           >
             <b>
-              {menu.sourceAppName || "剪贴板"} ·{" "}
-              {timestamp.format(new Date(menu.createdAt))}
+              {menu.sourceAppName || t("剪贴板")} ·{" "}
+              {timestamp().format(new Date(menu.createdAt))}
             </b>
             {busy ? (
-              <span>正在处理…</span>
+              <span>{t("正在处理…")}</span>
             ) : result !== null ? (
               <>
                 <textarea
                   autoFocus
                   readOnly
-                  aria-label="处理结果"
+                  aria-label={t("处理结果")}
                   value={result}
                 />
                 <button
@@ -609,29 +613,34 @@ export function QuickPanel() {
                     })
                   }
                 >
-                  复制结果
+                  {t("复制结果")}
                 </button>
               </>
             ) : confirm === "setup" ? (
               <>
-                <span>尚未配置翻译服务。{setupHint}</span>
+                <span>
+                  {t("尚未配置翻译服务。")}
+                  {setupHint}
+                </span>
                 <button
                   onClick={() => void perform(() => showWindow("translation"))}
                 >
-                  前往配置
+                  {t("前往配置")}
                 </button>
               </>
             ) : confirm === "accessibility" ? (
               <>
                 <span>
-                  已复制。自动粘贴需要辅助功能权限，也可以返回原应用按 ⌘V 粘贴。
+                  {t(
+                    "已复制。自动粘贴需要辅助功能权限，也可以返回原应用按 ⌘V 粘贴。",
+                  )}
                 </span>
                 <button
                   onClick={() =>
                     void perform(() => openScreenCaptureSettings(true))
                   }
                 >
-                  打开辅助功能设置
+                  {t("打开辅助功能设置")}
                 </button>
               </>
             ) : confirm === "delete" ? (
@@ -644,11 +653,13 @@ export function QuickPanel() {
                   })
                 }
               >
-                确认删除这条记录
+                {t("确认删除这条记录")}
               </button>
             ) : confirm ? (
               <>
-                <span>将完整文本发送至 {confirm}</span>
+                <span>
+                  {t("将完整文本发送至")} {confirm}
+                </span>
                 <button
                   onClick={() =>
                     void perform(async () =>
@@ -656,7 +667,7 @@ export function QuickPanel() {
                     )
                   }
                 >
-                  确认翻译
+                  {t("确认翻译")}
                 </button>
               </>
             ) : (
@@ -670,7 +681,7 @@ export function QuickPanel() {
                     })
                   }
                 >
-                  复制并粘贴到原应用
+                  {t("复制并粘贴到原应用")}
                 </button>
                 <button
                   onClick={() =>
@@ -681,7 +692,7 @@ export function QuickPanel() {
                     })
                   }
                 >
-                  {menu.favorite ? "取消收藏" : "收藏记录"}
+                  {menu.favorite ? t("取消收藏") : t("收藏记录")}
                 </button>
                 <button
                   onClick={() =>
@@ -692,7 +703,7 @@ export function QuickPanel() {
                     })
                   }
                 >
-                  {menu.pinned ? "取消置顶" : "置顶"}
+                  {menu.pinned ? t("取消置顶") : t("置顶")}
                 </button>
                 {menu.text ? (
                   <>
@@ -702,7 +713,9 @@ export function QuickPanel() {
                         dismiss();
                       }}
                     >
-                      {marked.includes(menu.id) ? "取消合并" : "加入合并复制"}
+                      {marked.includes(menu.id)
+                        ? t("取消合并")
+                        : t("加入合并复制")}
                     </button>
                     <button
                       onClick={() =>
@@ -710,7 +723,7 @@ export function QuickPanel() {
                           const cfg = await getTranslationModelConfig();
                           const missing = missingTranslationSetting(cfg);
                           if (missing) {
-                            setSetupHint(setupHints[missing]);
+                            setSetupHint(t(setupHints[missing]));
                             setConfirm("setup");
                             return;
                           }
@@ -718,7 +731,7 @@ export function QuickPanel() {
                         })
                       }
                     >
-                      翻译文本
+                      {t("翻译文本")}
                     </button>
                   </>
                 ) : (
@@ -729,13 +742,15 @@ export function QuickPanel() {
                       )
                     }
                   >
-                    识别图片文字
+                    {t("识别图片文字")}
                   </button>
                 )}
-                <button onClick={() => setConfirm("delete")}>删除</button>
+                <button onClick={() => setConfirm("delete")}>
+                  {t("删除")}
+                </button>
               </>
             )}
-            {!busy && <button onClick={dismiss}>返回</button>}
+            {!busy && <button onClick={dismiss}>{t("返回")}</button>}
           </div>
         </div>
       )}

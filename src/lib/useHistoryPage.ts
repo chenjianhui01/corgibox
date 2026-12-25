@@ -1,3 +1,4 @@
+import { errorText, t } from "./i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { activitySources, isTauri, listActivityPage } from "./tauri";
 import { useAppEvent } from "./useAppEvent";
@@ -36,7 +37,7 @@ export function useHistoryPage(
       }
     } catch (e) {
       if (seq === sourceSequence.current)
-        setSourceError("读取来源失败：" + String(e));
+        setSourceError(t("读取来源失败：") + errorText(e));
     }
   }, []);
   const loadActivities = useCallback(
@@ -50,7 +51,7 @@ export function useHistoryPage(
         setActivities([]);
         setTotal(0);
         setLoading(false);
-        setLoadError("开始日期不能晚于结束日期");
+        setLoadError(t("开始日期不能晚于结束日期"));
         return;
       }
       const old =
@@ -65,7 +66,7 @@ export function useHistoryPage(
         const rows =
           result.order?.map((id) => {
             const row = records.get(id);
-            if (!row) throw Error("记录已变化，请刷新");
+            if (!row) throw Error(t("记录已变化，请刷新"));
             return row;
           }) ?? result.items;
         return rows;
@@ -100,7 +101,7 @@ export function useHistoryPage(
       } catch (e) {
         if (request === sequence.current) {
           cache.current = null;
-          setLoadError("读取历史失败：" + String(e));
+          setLoadError(t("读取历史失败：") + errorText(e));
         }
       } finally {
         completed = true;

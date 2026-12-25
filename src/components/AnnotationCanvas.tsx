@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import {
   forwardRef,
   useCallback,
@@ -86,7 +87,7 @@ function canvasPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) {
-        reject(new Error("无法生成当前图片"));
+        reject(new Error(t("无法生成当前图片")));
         return;
       }
       void blob
@@ -601,7 +602,8 @@ export const AnnotationCanvas = forwardRef<
   useEffect(() => {
     activeRef.current = active;
     if (!active) {
-      if (moveState.current) shapesRef.current = moveState.current.originalShapes;
+      if (moveState.current)
+        shapesRef.current = moveState.current.originalShapes;
       draft.current = null;
       moveState.current = null;
       selectedIndexRef.current = null;
@@ -678,7 +680,7 @@ export const AnnotationCanvas = forwardRef<
       ...redoStackRef.current,
       shapesRef.current,
     ]);
-    callbacksRef.current.onStatus?.("已撤销上一步标注");
+    callbacksRef.current.onStatus?.(t("已撤销上一步标注"));
   };
 
   const redo = () => {
@@ -692,7 +694,7 @@ export const AnnotationCanvas = forwardRef<
       [...undoStackRef.current, shapesRef.current],
       redoStackRef.current.slice(0, -1),
     );
-    callbacksRef.current.onStatus?.("已重做标注");
+    callbacksRef.current.onStatus?.(t("已重做标注"));
   };
 
   const deleteSelected = useCallback(() => {
@@ -704,7 +706,7 @@ export const AnnotationCanvas = forwardRef<
     const nextShapes = previous.filter((_, shapeIndex) => shapeIndex !== index);
     selectShape(null);
     commitChange(previous, nextShapes);
-    callbacksRef.current.onStatus?.("已删除选中标注");
+    callbacksRef.current.onStatus?.(t("已删除选中标注"));
   }, [commitChange, selectShape]);
 
   const paintShape = (
@@ -944,7 +946,7 @@ export const AnnotationCanvas = forwardRef<
       });
     };
     image.onerror = () => {
-      callbacksRef.current.onLoadError?.("截图加载失败");
+      callbacksRef.current.onLoadError?.(t("截图加载失败"));
     };
     image.src = source.imageSource;
     return () => {
@@ -1022,14 +1024,14 @@ export const AnnotationCanvas = forwardRef<
       deleteSelected,
       async exportPng(write) {
         if (draft.current || moveState.current)
-          throw new Error("请先完成当前标注");
+          throw new Error(t("请先完成当前标注"));
         const base = baseCanvas.current;
         if (base instanceof HTMLImageElement) {
           const strip = document.createElement("canvas");
           strip.width = base.naturalWidth;
           const committed = shapesRef.current;
           try {
-            if (!write) throw new Error("缺少长图输出目标");
+            if (!write) throw new Error(t("缺少长图输出目标"));
             await exportStrips(
               base.naturalWidth,
               base.naturalHeight,
@@ -1038,12 +1040,12 @@ export const AnnotationCanvas = forwardRef<
                   base !== baseCanvas.current ||
                   committed !== shapesRef.current
                 )
-                  throw new Error("图片已变更");
+                  throw new Error(t("图片已变更"));
                 strip.height = rows;
                 const ctx = strip.getContext("2d", {
                   willReadFrequently: true,
                 });
-                if (!ctx) throw new Error("无法生成长图");
+                if (!ctx) throw new Error(t("无法生成长图"));
                 ctx.translate(0, -top);
                 ctx.drawImage(base, 0, 0);
                 for (const shape of committed) paintShape(ctx, shape);
@@ -1059,7 +1061,7 @@ export const AnnotationCanvas = forwardRef<
         redraw(null, false);
         const canvas = canvasRef.current;
         if (!canvas) {
-          throw new Error("截图画布尚未准备完成");
+          throw new Error(t("截图画布尚未准备完成"));
         }
         try {
           return await canvasPngBytes(canvas);
@@ -1119,7 +1121,7 @@ export const AnnotationCanvas = forwardRef<
         originalShapes: cloneShapes(shapesRef.current),
       };
       paintGesture();
-      onStatus?.("拖动可移动选中标注");
+      onStatus?.(t("拖动可移动选中标注"));
       return;
     }
     if (tool === "number") {
@@ -1204,7 +1206,7 @@ export const AnnotationCanvas = forwardRef<
         value: "",
         editingIndex: null,
       });
-      onStatus?.("输入文字后按回车");
+      onStatus?.(t("输入文字后按回车"));
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1298,7 +1300,10 @@ export const AnnotationCanvas = forwardRef<
     draft.current = null;
     if (completed.tool === "highlight") updateDrawing(completed, event);
     // 双击会先收到两次按下和松开，不把原地点击记为标注。
-    if (onBlankDoubleClick && completed.points.every((p) => pointDistance(p, completed.points[0]) < 1)) {
+    if (
+      onBlankDoubleClick &&
+      completed.points.every((p) => pointDistance(p, completed.points[0]) < 1)
+    ) {
       redraw();
       return;
     }
@@ -1335,10 +1340,14 @@ export const AnnotationCanvas = forwardRef<
   };
 
   const handleDoubleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    if (event.button !== 0 || textDraft || draft.current || moveState.current) return;
+    if (event.button !== 0 || textDraft || draft.current || moveState.current)
+      return;
     const point = pointFromEvent(event);
-    if (onBlankDoubleClick && (!active || (tool !== "number" && tool !== "text")) &&
-        topmostShapeIndex(shapesRef.current, point) === null) {
+    if (
+      onBlankDoubleClick &&
+      (!active || (tool !== "number" && tool !== "text")) &&
+      topmostShapeIndex(shapesRef.current, point) === null
+    ) {
       onBlankDoubleClick();
       return;
     }
@@ -1391,7 +1400,7 @@ export const AnnotationCanvas = forwardRef<
         value: shape.text ?? "",
         editingIndex: index,
       });
-      onStatus?.("编辑文字后按回车");
+      onStatus?.(t("编辑文字后按回车"));
       return;
     }
     selectShape(null);
@@ -1439,7 +1448,7 @@ export const AnnotationCanvas = forwardRef<
       <canvas
         ref={canvasRef}
         tabIndex={0}
-        aria-label="截图编辑画布"
+        aria-label={t("截图编辑画布")}
         className={
           tool === "move"
             ? "move-cursor"
@@ -1498,7 +1507,7 @@ export const AnnotationCanvas = forwardRef<
               commitTextDraft();
             }
           }}
-          placeholder="输入标注文字"
+          placeholder={t("输入标注文字")}
         />
       )}
     </div>

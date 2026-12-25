@@ -1,3 +1,4 @@
+import { errorText, t, locale } from "../lib/i18n";
 import {
   ArrowUpCircle,
   ExternalLink,
@@ -47,13 +48,13 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
     try {
       await openAboutLink(link);
     } catch (reason) {
-      setOpenError(String(reason));
+      setOpenError(errorText(reason));
     }
   };
   const isSkipped = !!result && skipped === result.latestVersion;
   const lastCheck =
     result &&
-    new Date(result.checkedAt).toLocaleString("zh-CN", { hour12: false });
+    new Date(result.checkedAt).toLocaleString(locale(), { hour12: false });
   return (
     <div className="settings-body about-settings">
       <section
@@ -65,15 +66,15 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
           <div className="settings-section-heading">
             <BrandLogo />
             <div>
-              <h2 id="version-settings">柯基盒 · CorgiBox</h2>
+              <h2 id="version-settings">{t("柯基盒 · CorgiBox")}</h2>
               <p>
-                当前版本{" "}
+                {t("当前版本")}{" "}
                 <strong>
                   {currentVersion
-                    ? currentVersion === "未知"
-                      ? "未知"
+                    ? currentVersion === t("未知")
+                      ? t("未知")
                       : `v${currentVersion}`
-                    : "正在读取…"}
+                    : t("正在读取…")}
                 </strong>
               </p>
             </div>
@@ -86,21 +87,21 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             onClick={() => void checkForUpdates()}
           >
             <RefreshCw size={15} />
-            {checking ? "正在检查…" : "检查更新"}
+            {checking ? t("正在检查…") : t("检查更新")}
           </button>
         </div>
         <div className="update-status" role="status">
           {checking ? (
-            "正在查询 GitHub Releases…"
+            t("正在查询 GitHub Releases…")
           ) : error ? (
             <>
-              <span className="about-error">{error}</span>
+              <span className="about-error">{errorText(error)}</span>
               <button
                 type="button"
                 className="release-action"
                 onClick={() => void open("releases")}
               >
-                在浏览器查看版本 <ExternalLink size={12} />
+                {t("在浏览器查看版本")} <ExternalLink size={12} />
               </button>
             </>
           ) : (
@@ -108,26 +109,31 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             !result.available &&
             (result.checkedAt === attemptedAt &&
             Date.now() - result.checkedAt < 86400000
-              ? "当前已是最新版本"
-              : "上次检查时已是最新版本")
+              ? t("当前已是最新版本")
+              : t("上次检查时已是最新版本"))
           )}
           {!checking && !error && result?.retryAt && (
             <small>
-              已通过 GitHub 发布页核对版本号。API 限流，
-              {new Date(result.retryAt * 1000).toLocaleString("zh-CN", {
+              {t("已通过 GitHub 发布页核对版本号。API 限流，")}
+              {new Date(result.retryAt * 1000).toLocaleString(locale(), {
                 hour12: false,
               })}
-              后可重试获取详情。
+              {t("后可重试获取详情。")}
             </small>
           )}
-          {lastCheck && <small>上次成功检查 {lastCheck}</small>}
+          {lastCheck && (
+            <small>
+              {t("上次成功检查")} {lastCheck}
+            </small>
+          )}
         </div>
         {result?.available && (
           <div className="update-release">
             <div className="version-summary">
               <strong>
                 <ArrowUpCircle size={16} />
-                发现新版本 v{result.latestVersion}
+                {t("发现新版本 v")}
+                {result.latestVersion}
               </strong>
               <button
                 type="button"
@@ -135,13 +141,14 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
                 disabled={checking}
                 onClick={() => setSkipped(!isSkipped)}
               >
-                {isSkipped ? "恢复提醒" : "跳过此版本"}
+                {isSkipped ? t("恢复提醒") : t("跳过此版本")}
               </button>
             </div>
             <div className="release-meta">
               {result.publishedAt && (
                 <span>
-                  {new Date(result.publishedAt).toLocaleDateString("zh-CN")} 发布
+                  {new Date(result.publishedAt).toLocaleDateString(locale())}{" "}
+                  {t("发布")}
                 </span>
               )}
               <span>
@@ -154,7 +161,7 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
               )}
             </div>
             {isSkipped && (
-              <small>已关闭此版本的侧栏提醒，后续版本仍会提示。</small>
+              <small>{t("已关闭此版本的侧栏提醒，后续版本仍会提示。")}</small>
             )}
             {result.notes && (
               <p className="release-notes">{summary(result.notes)}</p>
@@ -165,7 +172,7 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
                 className="release-action"
                 onClick={() => void open("download")}
               >
-                完整更新日志 <ExternalLink size={12} />
+                {t("完整更新日志")} <ExternalLink size={12} />
               </button>
             )}
             <div className="release-download">
@@ -173,15 +180,15 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
                 {result.package
                   ? result.package.name
                   : result.retryAt
-                    ? "请在发布页选择对应芯片的 DMG 安装包。"
-                    : "暂未找到适合这台 Mac 的安装包，请查看发布说明。"}
+                    ? t("请在发布页选择对应芯片的 DMG 安装包。")
+                    : t("暂未找到适合这台 Mac 的安装包，请查看发布说明。")}
               </span>
               <button
                 type="button"
                 className="icon-text-button"
                 onClick={() => void open("download")}
               >
-                {result.package ? "前往 GitHub 下载" : "查看完整发布说明"}{" "}
+                {result.package ? t("前往 GitHub 下载") : t("查看完整发布说明")}{" "}
                 <ExternalLink size={14} />
               </button>
             </div>
@@ -189,21 +196,23 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
         )}
         <div className="clipboard-pause-setting" data-setting="auto-update">
           <div>
-            <strong>自动检查更新</strong>
+            <strong>{t("自动检查更新")}</strong>
             <span>
-              每 24 小时查询 GitHub，发现新版时在侧栏提示。不会自动下载或安装。
+              {t(
+                "每 24 小时查询 GitHub，发现新版时在侧栏提示。不会自动下载或安装。",
+              )}
             </span>
           </div>
           <button
             type="button"
             role="switch"
-            aria-label="自动检查更新"
+            aria-label={t("自动检查更新")}
             aria-checked={automatic}
             className={automatic ? "active" : ""}
             onClick={() => setAutomatic(!automatic)}
           >
             <Power size={15} />
-            {automatic ? "已开启" : "已关闭"}
+            {automatic ? t("已开启") : t("已关闭")}
           </button>
         </div>
         <div className="about-links">
@@ -213,7 +222,7 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             data-setting="project"
             onClick={() => void open("project")}
           >
-            <Github size={15} /> GitHub 项目主页
+            <Github size={15} /> {t("GitHub 项目主页")}
           </button>
           <button
             type="button"
@@ -221,16 +230,16 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             data-setting="releases"
             onClick={() => void open("releases")}
           >
-            <ExternalLink size={14} /> 版本发布页
+            <ExternalLink size={14} /> {t("版本发布页")}
           </button>
           <button
             type="button"
             className="icon-text-button"
             data-setting="licenses"
-            title="使用文本编辑打开随应用附带的许可和源码获取说明"
+            title={t("使用文本编辑打开随应用附带的许可和源码获取说明")}
             onClick={() => void open("licenses")}
           >
-            <ScrollText size={15} /> 第三方开源许可
+            <ScrollText size={15} /> {t("第三方开源许可")}
           </button>
         </div>
       </section>
@@ -244,9 +253,9 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             <MessageSquare size={18} />
           </span>
           <div>
-            <h2 id="feedback-title">问题反馈</h2>
+            <h2 id="feedback-title">{t("问题反馈")}</h2>
             <p>
-              可在 GitHub 提交问题，也可发邮件至{" "}
+              {t("可在 GitHub 提交问题，也可发邮件至")}{" "}
               <span className="feedback-address">hicorgihome@163.com</span>。
             </p>
           </div>
@@ -265,7 +274,7 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             className="icon-text-button"
             onClick={() => void open("feedback")}
           >
-            <Mail size={15} /> 写邮件反馈
+            <Mail size={15} /> {t("写邮件反馈")}
           </button>
         </div>
       </section>

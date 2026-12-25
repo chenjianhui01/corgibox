@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import {
   ChevronFirst,
   ChevronLast,
@@ -70,22 +71,22 @@ export function Pagination({
     >
       {showTotal && (
         <span aria-live="polite">
-          {counting ? "正在统计…" : "共 " + total + " 条"}
+          {counting ? t("正在统计…") : t("共 ") + total + t(" 条")}
         </span>
       )}
       <label>
-        每页
+        {t("每页")}
         <Select
           wrapperClass="page-size-select"
           className="icon-text-button"
-          aria-label="每页记录数"
+          aria-label={t("每页记录数")}
           value={size}
           disabled={busy}
           onChange={(e) => onSize(Number(e.target.value))}
         >
           {sizes.map((n) => (
             <option key={n} value={n}>
-              {n} 条
+              {n} {t("条")}
             </option>
           ))}
         </Select>
@@ -93,8 +94,8 @@ export function Pagination({
       <div>
         <button
           type="button"
-          aria-label="首页"
-          title="首页"
+          aria-label={t("首页")}
+          title={t("首页")}
           className="icon-text-button page-edge"
           disabled={disabled || page <= 1}
           onClick={() => go(1)}
@@ -108,7 +109,7 @@ export function Pagination({
           onClick={() => go(page - 1)}
         >
           <ChevronLeft size={15} />
-          上一页
+          {t("上一页")}
         </button>
         <form
           className="page-jump"
@@ -117,11 +118,11 @@ export function Pagination({
             go(Number(draft ?? page));
           }}
         >
-          第
+          {t("第")}
           <input
             type="number"
-            aria-label="跳转页码"
-            title="输入页码，按回车跳转"
+            aria-label={t("跳转页码")}
+            title={t("输入页码，按回车跳转")}
             disabled={disabled || last === 1}
             min={1}
             max={last}
@@ -136,7 +137,7 @@ export function Pagination({
               }
             }}
           />
-          / {counting ? "…" : last} 页
+          / {counting ? "…" : last} {t("页")}
         </form>
         <button
           type="button"
@@ -144,13 +145,13 @@ export function Pagination({
           disabled={disabled || page >= last}
           onClick={() => go(page + 1)}
         >
-          下一页
+          {t("下一页")}
           <ChevronRight size={15} />
         </button>
         <button
           type="button"
-          aria-label="末页"
-          title="末页"
+          aria-label={t("末页")}
+          title={t("末页")}
           className="icon-text-button page-edge"
           disabled={disabled || page >= last}
           onClick={() => go(last)}

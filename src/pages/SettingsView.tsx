@@ -1,3 +1,9 @@
+import {
+  errorText,
+  t,
+  setInterfaceLanguage,
+  useInterfaceLanguage,
+} from "../lib/i18n";
 import { LanguageOptions } from "../components/LanguageOptions";
 import type { LanguageCode, LanguageChoice } from "../lib/languages";
 import {
@@ -70,14 +76,14 @@ type ShortcutKey = keyof ShortcutSettings;
 
 function formatShortcut(value: string) {
   if (!value) {
-    return "未设置";
+    return t("未设置");
   }
   return value
     .replace(/\bControl\b/g, "⌃")
     .replace(/\bAlt\b/g, "⌥")
     .replace(/\bShift\b/g, "⇧")
     .replace(/\bCommand\b/g, "⌘")
-    .replace("Space", "空格")
+    .replace("Space", t("空格"))
     .replaceAll("+", " + ");
 }
 
@@ -118,7 +124,7 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
 }
 
 const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
-  general: ["trayClick", "trayHiddenItems"],
+  general: ["uiLanguage", "trayClick", "trayHiddenItems"],
   awake: ["keepAwake"],
   capture: ["capturePrewarm", "windowSnap", "captureCopy", "ocrCopy"],
   clipboard: [
@@ -164,6 +170,7 @@ export function SettingsView({
   onTabChange?: (next: SettingsTab) => void;
   active?: boolean;
 } = {}) {
+  useInterfaceLanguage();
   const [localTab, setTab] = useState<SettingsTab>("general");
   const tab = controlled ?? localTab;
   const { root, navigate } = useSettingsNavigation(
@@ -281,7 +288,7 @@ export function SettingsView({
     try {
       syncPaused(await toggleClipboardMonitor());
     } catch (error) {
-      setStatus({ message: String(error), error: true });
+      setStatus({ message: errorText(error), error: true });
     } finally {
       setPauseBusy(false);
     }
@@ -296,7 +303,7 @@ export function SettingsView({
       })
       .catch(() => {
         if (!disposed) {
-          setCurrentVersion("未知");
+          setCurrentVersion(t("未知"));
         }
       });
     return () => {
@@ -316,7 +323,7 @@ export function SettingsView({
         if (!disposed) {
           setAutostartEnabledState(false);
           setStatus({
-            message: `读取开机自启状态失败：${String(error)}`,
+            message: t("读取开机自启状态失败：{0}", errorText(error)),
             error: true,
           });
         }
@@ -339,7 +346,7 @@ export function SettingsView({
       })
       .catch((error) => {
         if (!disposed) {
-          setTranslationError("读取翻译模型配置失败 · " + String(error));
+          setTranslationError(t("读取翻译模型配置失败 · ") + errorText(error));
         }
       });
     return () => {
@@ -360,7 +367,7 @@ export function SettingsView({
       })
       .catch((error) => {
         if (!disposed) {
-          setLoadError("读取设置失败 · " + String(error));
+          setLoadError(t("读取设置失败 · ") + errorText(error));
         }
       });
     return () => {
@@ -411,8 +418,8 @@ export function SettingsView({
       ) {
         setStatus({
           message: conflict
-            ? "该快捷键已用于" + conflict.label
-            : "请添加修饰键，或单独使用 F1–F24",
+            ? t("该快捷键已用于") + t(conflict.label)
+            : t("请添加修饰键，或单独使用 F1–F24"),
           error: true,
         });
         return;
@@ -430,7 +437,7 @@ export function SettingsView({
       );
       setRecording(null);
       setStatus({
-        message: "快捷键已录入，点击保存后生效",
+        message: t("快捷键已录入，点击保存后生效"),
         error: false,
       });
     };
@@ -443,7 +450,7 @@ export function SettingsView({
       current ? { ...current, clipboardIntervalMs } : current,
     );
     setStatus({
-      message: "监控频率已修改，点击保存后生效",
+      message: t("监控频率已修改，点击保存后生效"),
       error: false,
     });
   };
@@ -461,7 +468,7 @@ export function SettingsView({
   ) => {
     setSettings((current) => (current ? { ...current, ...patch } : current));
     setStatus({
-      message: "历史自动维护设置已修改，点击保存后生效",
+      message: t("历史自动维护设置已修改，点击保存后生效"),
       error: false,
     });
   };
@@ -476,13 +483,13 @@ export function SettingsView({
       setAutostartEnabledState(applied);
       setStatus({
         message: applied
-          ? "开机自启已开启，下次登录 macOS 时生效"
-          : "开机自启已关闭",
+          ? t("开机自启已开启，下次登录 macOS 时生效")
+          : t("开机自启已关闭"),
         error: false,
       });
     } catch (error) {
       setStatus({
-        message: `更新开机自启失败：${String(error)}`,
+        message: t("更新开机自启失败：{0}", errorText(error)),
         error: true,
       });
     } finally {
@@ -521,7 +528,7 @@ export function SettingsView({
       current ? { ...current, ...patch } : current,
     );
     setStatus({
-      message: "翻译配置已修改，点击保存后生效",
+      message: t("翻译配置已修改，点击保存后生效"),
       error: false,
     });
   };
@@ -571,13 +578,19 @@ export function SettingsView({
             settings.historyPreservePinned,
           );
           const rules = [
-            settings.historyPreserveFavorites ? "保留收藏" : "不保护收藏",
-            settings.historyPreservePinned ? "保留置顶" : "不保护置顶",
+            settings.historyPreserveFavorites ? t("保留收藏") : t("不保护收藏"),
+            settings.historyPreservePinned ? t("保留置顶") : t("不保护置顶"),
           ].join("，");
           if (
             !(await confirmAction(
-              `清理早于 ${days} 天的全部历史，${rules}。按当前数据预计删除 ${preview.activityCount} 条，释放 ${formatBytes(preview.estimatedBytes)}。保存时不会删除记录，下一次启动时将按当时的记录执行，之后每 24 小时执行一次。删除后无法撤销。`,
-              "确认自动清理策略",
+              t(
+                "清理早于 {0} 天的全部历史，{1}。按当前数据预计删除 {2} 条，释放 {3}。保存时不会删除记录，下一次启动时将按当时的记录执行，之后每 24 小时执行一次。删除后无法撤销。",
+                days,
+                rules,
+                preview.activityCount,
+                formatBytes(preview.estimatedBytes),
+              ),
+              t("确认自动清理策略"),
             ))
           )
             return;
@@ -585,16 +598,20 @@ export function SettingsView({
         const saved = await updateAppSettings(
           mergeGroup(persisted, settings, tab),
         );
+        if (tab === "general") setInterfaceLanguage(saved.uiLanguage);
         setPersisted(saved);
         setSettings((current) => current && mergeGroup(current, saved, tab));
         if (tab === "storage") setStorageSaved((n) => n + 1);
       }
       setStatus({
-        message: "已保存" + tabs.find(([id]) => id === tab)?.[1] + "设置",
+        message: t(
+          "已保存{0}设置",
+          t(tabs.find(([id]) => id === tab)?.[1] ?? ""),
+        ),
         error: false,
       });
     } catch (error) {
-      setStatus({ message: "保存失败 · " + String(error), error: true });
+      setStatus({ message: t("保存失败 · ") + errorText(error), error: true });
     } finally {
       setSaving(false);
     }
@@ -613,7 +630,7 @@ export function SettingsView({
       );
     }
     setRecording(null);
-    setStatus({ message: "已载入本页默认值，保存后生效", error: false });
+    setStatus({ message: t("已载入本页默认值，保存后生效"), error: false });
   };
   const testTranslation = async () => {
     if (translationBusy || dirty || !translationConfig?.apiKeyConfigured) {
@@ -623,12 +640,12 @@ export function SettingsView({
     try {
       const result = await translateTestConnection();
       setStatus({
-        message: `模型连接成功：${result}`,
+        message: t("模型连接成功：{0}", result),
         error: false,
       });
     } catch (error) {
       setStatus({
-        message: `模型连接失败：${String(error)}`,
+        message: t("模型连接失败：{0}", errorText(error)),
         error: true,
       });
     } finally {
@@ -642,7 +659,7 @@ export function SettingsView({
     <div className="page settings-page" ref={root}>
       <header className="page-header">
         <div className="title-group">
-          <h1>设置</h1>
+          <h1>{t("设置")}</h1>
         </div>
         <SettingsSearch
           active={active}
@@ -661,7 +678,7 @@ export function SettingsView({
           onSelect={navigate}
         />
       </header>
-      <nav className="settings-tabs" aria-label="设置分类">
+      <nav className="settings-tabs" aria-label={t("设置分类")}>
         {tabs.map(([id, label]) => (
           <button
             key={id}
@@ -670,8 +687,8 @@ export function SettingsView({
             aria-pressed={id === tab}
             onClick={() => (onTabChange ?? setTab)(id)}
           >
-            {label}
-            {changed(id) && <i aria-label="未保存" />}
+            {t(label)}
+            {changed(id) && <i aria-label={t("未保存")} />}
           </button>
         ))}
       </nav>
@@ -695,17 +712,41 @@ export function SettingsView({
               className="icon-text-button"
               onClick={() => setRetry((n) => n + 1)}
             >
-              重试
+              {t("重试")}
             </button>
           </div>
         ) : (
-          <div className="settings-loading">正在读取设置…</div>
+          <div className="settings-loading">{t("正在读取设置…")}</div>
         )
       ) : (
         <>
           <div className="settings-body" data-tab={tab} inert={saving}>
             {tab === "general" && settings && (
               <>
+                <section
+                  className="settings-section language-setting"
+                  data-setting="ui-language"
+                  aria-labelledby="language-title"
+                >
+                  <div>
+                    <h2 id="language-title">{t("界面语言")}</h2>
+                    <p>{t("保存后切换界面语言，不影响文字识别和翻译设置。")}</p>
+                  </div>
+                  <Select
+                    aria-labelledby="language-title"
+                    value={settings.uiLanguage ?? "zh-CN"}
+                    onChange={(event) =>
+                      setSettings({
+                        ...settings,
+                        uiLanguage:
+                          event.target.value === "en" ? "en" : "zh-CN",
+                      })
+                    }
+                  >
+                    <option value="zh-CN">简体中文</option>
+                    <option value="en">English</option>
+                  </Select>
+                </section>
                 <section
                   className="settings-section"
                   aria-labelledby="startup-settings"
@@ -716,21 +757,23 @@ export function SettingsView({
                       <Power size={18} />
                     </span>
                     <div>
-                      <h2 id="startup-settings">启动与运行</h2>
-                      <p>控制柯基盒是否在登录 macOS 后自动启动。</p>
+                      <h2 id="startup-settings">{t("启动与运行")}</h2>
+                      <p>{t("控制柯基盒是否在登录 macOS 后自动启动。")}</p>
                     </div>
                   </div>
                   <div className="clipboard-pause-setting">
                     <div>
                       <strong>
                         {autostartEnabled === null
-                          ? "正在读取开机自启状态"
+                          ? t("正在读取开机自启状态")
                           : autostartEnabled
-                            ? "登录时自动启动"
-                            : "当前不会自动启动"}
+                            ? t("登录时自动启动")
+                            : t("当前不会自动启动")}
                       </strong>
                       <span>
-                        开关立即生效。开启后，登录 macOS 时在菜单栏后台运行。
+                        {t(
+                          "开关立即生效。开启后，登录 macOS 时在菜单栏后台运行。",
+                        )}
                       </span>
                     </div>
                     <button
@@ -738,7 +781,7 @@ export function SettingsView({
                       role="switch"
                       aria-checked={autostartEnabled ?? false}
                       aria-label={
-                        autostartEnabled ? "关闭开机自启" : "开启开机自启"
+                        autostartEnabled ? t("关闭开机自启") : t("开启开机自启")
                       }
                       className={autostartEnabled ? "active" : ""}
                       disabled={autostartEnabled === null || autostartBusy}
@@ -748,10 +791,10 @@ export function SettingsView({
                     >
                       <Power size={15} />
                       {autostartBusy
-                        ? "正在更新…"
+                        ? t("正在更新…")
                         : autostartEnabled
-                          ? "已开启"
-                          : "开启自启"}
+                          ? t("已开启")
+                          : t("开启自启")}
                     </button>
                   </div>
                 </section>
@@ -763,15 +806,15 @@ export function SettingsView({
                       <Settings2 size={18} />
                     </span>
                     <div>
-                      <h2>菜单栏</h2>
-                      <p>选择左键单击柯基盒图标时的操作。</p>
+                      <h2>{t("菜单栏")}</h2>
+                      <p>{t("选择左键单击柯基盒图标时的操作。")}</p>
                     </div>
                   </div>
                   <div
                     className="tray-options"
                     data-setting="tray-left"
                     role="radiogroup"
-                    aria-label="菜单栏左键操作"
+                    aria-label={t("菜单栏左键操作")}
                   >
                     {trayClickItems.map(([key, label]) => (
                       <button
@@ -783,7 +826,7 @@ export function SettingsView({
                           setSettings({ ...settings, trayClick: key })
                         }
                       >
-                        {label}
+                        {t(label)}
                       </button>
                     ))}
                   </div>
@@ -811,7 +854,7 @@ export function SettingsView({
             )}
             {(tab === "capture" || tab === "clipboard") && settings && (
               <section className="settings-section">
-                <h2>{tab === "capture" ? "截图与识别" : "记录内容"}</h2>
+                <h2>{tab === "capture" ? t("截图与识别") : t("记录内容")}</h2>
                 {choices[tab].map(([key, label, detail]) => (
                   <label
                     data-setting={key}
@@ -819,11 +862,11 @@ export function SettingsView({
                     key={key}
                   >
                     <span>
-                      {label}
-                      <small>{detail}</small>
+                      {t(label)}
+                      <small>{t(detail)}</small>
                     </span>
                     <input
-                      aria-label={label}
+                      aria-label={t(label)}
                       type="checkbox"
                       checked={settings[key] ?? key !== "recordOcrCopies"}
                       onChange={(e) =>
@@ -844,9 +887,11 @@ export function SettingsView({
                     <Clipboard size={18} />
                   </span>
                   <div>
-                    <h2 id="clipboard-settings">剪贴板监控</h2>
+                    <h2 id="clipboard-settings">{t("剪贴板监控")}</h2>
                     <p>
-                      频率越高，复制内容进入历史的速度越快，资源占用也会略有增加。
+                      {t(
+                        "频率越高，复制内容进入历史的速度越快，资源占用也会略有增加。",
+                      )}
                     </p>
                   </div>
                 </div>
@@ -854,7 +899,7 @@ export function SettingsView({
                   className="interval-options"
                   data-setting="interval"
                   role="radiogroup"
-                  aria-label="剪贴板监控间隔"
+                  aria-label={t("剪贴板监控间隔")}
                 >
                   {intervalOptions.map((option) => {
                     const selected =
@@ -869,8 +914,8 @@ export function SettingsView({
                         onClick={() => updateInterval(option.value)}
                       >
                         <span>
-                          <strong>{option.label}</strong>
-                          <small>{option.detail}</small>
+                          <strong>{t(option.label)}</strong>
+                          <small>{t(option.detail)}</small>
                         </span>
                         {selected && <Check size={16} />}
                       </button>
@@ -881,11 +926,13 @@ export function SettingsView({
                   <div>
                     <strong>
                       {settings.clipboardPaused
-                        ? "监听已暂停"
-                        : "正在监听剪贴板"}
+                        ? t("监听已暂停")
+                        : t("正在监听剪贴板")}
                     </strong>
                     <span>
-                      暂停后不会采集新的文本或图片，已有历史记录不受影响。
+                      {t(
+                        "暂停后不会采集新的文本或图片，已有历史记录不受影响。",
+                      )}
                     </span>
                   </div>
                   <button
@@ -894,8 +941,8 @@ export function SettingsView({
                     aria-checked={settings.clipboardPaused}
                     aria-label={
                       settings.clipboardPaused
-                        ? "恢复剪贴板监听"
-                        : "暂停剪贴板监听"
+                        ? t("恢复剪贴板监听")
+                        : t("暂停剪贴板监听")
                     }
                     className={settings.clipboardPaused ? "active" : ""}
                     disabled={pauseBusy}
@@ -906,23 +953,24 @@ export function SettingsView({
                     ) : (
                       <Pause size={15} />
                     )}
-                    {settings.clipboardPaused ? "恢复监听" : "暂停监听"}
+                    {settings.clipboardPaused ? t("恢复监听") : t("暂停监听")}
                   </button>
                 </div>
                 <label
                   className="clipboard-exclusions"
                   data-setting="exclusions"
                 >
-                  <strong>来源应用黑名单</strong>
+                  <strong>{t("来源应用黑名单")}</strong>
                   <span>
-                    每行填写一个应用名称或 Bundle
-                    ID，保存后不再记录来自这些应用的新内容。未声明来源时按复制时检测到的前台应用判断。
+                    {t(
+                      "每行填写一个应用名称或 Bundle ID，保存后不再记录来自这些应用的新内容。未声明来源时按复制时检测到的前台应用判断。",
+                    )}
                   </span>
                   <textarea
-                    aria-label="来源应用黑名单"
+                    aria-label={t("来源应用黑名单")}
                     spellCheck={false}
                     rows={3}
-                    placeholder={"例如：1Password\ncom.apple.Passwords"}
+                    placeholder={t("例如：1Password\ncom.apple.Passwords")}
                     value={(settings.clipboardExcludedApps ?? []).join("\n")}
                     onChange={(event) =>
                       setSettings({
@@ -933,7 +981,9 @@ export function SettingsView({
                     }
                   />
                   <span>
-                    自动跳过带有隐藏、临时或自动生成标记的剪贴板内容。已有历史记录不受影响。
+                    {t(
+                      "自动跳过带有隐藏、临时或自动生成标记的剪贴板内容。已有历史记录不受影响。",
+                    )}
                   </span>
                 </label>
               </section>
@@ -948,11 +998,11 @@ export function SettingsView({
                     <Languages size={18} />
                   </span>
                   <div>
-                    <h2 id="translation-settings">截图翻译</h2>
+                    <h2 id="translation-settings">{t("截图翻译")}</h2>
                     <p>
-                      OCR
-                      在本机进行。翻译时会向所选服务发送原文、术语表和翻译指令，不发送截图。API
-                      Key 加密保存在本机。
+                      {t(
+                        "OCR 在本机进行。翻译时会向所选服务发送原文、术语表和翻译指令，不发送截图。API Key 加密保存在本机。",
+                      )}
                     </p>
                   </div>
                 </div>
@@ -972,7 +1022,7 @@ export function SettingsView({
                     />
                   </label>
                   <label data-setting="model">
-                    <span>模型</span>
+                    <span>{t("模型")}</span>
                     <input
                       type="text"
                       value={translationConfig.model}
@@ -983,9 +1033,9 @@ export function SettingsView({
                   </label>
                   <div className="translation-languages">
                     <label data-setting="language">
-                      <span>默认目标语言</span>
+                      <span>{t("默认目标语言")}</span>
                       <Select
-                        aria-label="默认目标语言"
+                        aria-label={t("默认目标语言")}
                         value={translationConfig.targetLanguage}
                         onChange={(e) =>
                           updateTranslationConfig({
@@ -993,14 +1043,14 @@ export function SettingsView({
                           })
                         }
                       >
-                        <option value="auto">智能翻译</option>
+                        <option value="auto">{t("智能翻译")}</option>
                         <LanguageOptions native />
                       </Select>
                     </label>
                     {(
                       [
-                        ["chineseTarget", "中文原文译为"],
-                        ["foreignTarget", "外文原文译为"],
+                        ["chineseTarget", t("中文原文译为")],
+                        ["foreignTarget", t("外文原文译为")],
                       ] as const
                     ).map(([key, title]) => (
                       <label data-setting={key} key={key}>
@@ -1021,21 +1071,25 @@ export function SettingsView({
                     ))}
                     <p>
                       {translationConfig.targetLanguage === "auto"
-                        ? "智能翻译会根据原文选择目标语言。无法确定原文语言时使用外文规则。"
-                        : "已固定目标语言。选择“智能翻译”可分别设置中文和外文的翻译偏好。"}
+                        ? t(
+                            "智能翻译会根据原文选择目标语言。无法确定原文语言时使用外文规则。",
+                          )
+                        : t(
+                            "已固定目标语言。选择“智能翻译”可分别设置中文和外文的翻译偏好。",
+                          )}
                     </p>
                   </div>
                   <label
                     className="translation-glossary"
                     data-setting="glossary"
                   >
-                    <span>术语表</span>
+                    <span>{t("术语表")}</span>
                     <textarea
                       rows={4}
                       value={translationConfig.glossary}
-                      placeholder={
-                        "每行一个映射，例如：\nCorgiBox=柯基盒\nOCR=文字识别"
-                      }
+                      placeholder={t(
+                        "每行一个映射，例如：\nCorgiBox=柯基盒\nOCR=文字识别",
+                      )}
                       onChange={(event) =>
                         updateTranslationConfig({
                           glossary: event.target.value,
@@ -1054,8 +1108,8 @@ export function SettingsView({
                       value={apiKey}
                       placeholder={
                         translationConfig.apiKeyConfigured
-                          ? "已保存，输入新值可覆盖"
-                          : "尚未配置"
+                          ? t("已保存，输入新值可覆盖")
+                          : t("尚未配置")
                       }
                       onChange={(event) => {
                         setClearKey(false);
@@ -1074,8 +1128,8 @@ export function SettingsView({
                   {/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(
                     translationConfig.baseUrl,
                   )
-                    ? "本地服务"
-                    : "在线服务"}{" "}
+                    ? t("本地服务")
+                    : t("在线服务")}{" "}
                   ·{" "}
                   {translationConfig.baseUrl
                     .split(/[?#]/)[0]
@@ -1083,8 +1137,9 @@ export function SettingsView({
                   {changedService && !apiKey.trim() && (
                     <strong>
                       {" "}
-                      ·
-                      更换服务后不会沿用旧密钥，请重新填写。留空保存会清除原密钥。
+                      {t(
+                        "· 更换服务后不会沿用旧密钥，请重新填写。留空保存会清除原密钥。",
+                      )}
                     </strong>
                   )}
                 </p>
@@ -1099,7 +1154,7 @@ export function SettingsView({
                         setClearKey(!clearKey);
                       }}
                     >
-                      {clearKey ? "撤销清除" : "清除密钥"}
+                      {clearKey ? t("撤销清除") : t("清除密钥")}
                     </button>
                   )}
                   <button
@@ -1111,21 +1166,23 @@ export function SettingsView({
                       translationBusy ||
                       saving
                     }
-                    title={dirty ? "请先保存模型设置" : "发送一次测试翻译"}
+                    title={
+                      dirty ? t("请先保存模型设置") : t("发送一次测试翻译")
+                    }
                     data-setting="connection"
                     onClick={() => void testTranslation()}
                   >
                     <Languages size={15} />
-                    {translationBusy ? "请稍候…" : "测试连接"}
+                    {translationBusy ? t("请稍候…") : t("测试连接")}
                   </button>
                   <span className="translation-key-status">
                     {clearKey
-                      ? "保存后清除"
+                      ? t("保存后清除")
                       : changedService && !apiKey
-                        ? "新服务未配置"
+                        ? t("新服务未配置")
                         : translationConfig.apiKeyConfigured
-                          ? "API Key 已配置"
-                          : "API Key 未配置"}
+                          ? t("API Key 已配置")
+                          : t("API Key 未配置")}
                   </span>
                 </div>
               </section>
@@ -1144,19 +1201,24 @@ export function SettingsView({
                   </span>
                   <div>
                     <div className="setting-name">
-                      <h2 id="shortcut-settings">全局快捷键</h2>
+                      <h2 id="shortcut-settings">{t("全局快捷键")}</h2>
                       {showDiagnostics && (
                         <CheckResult
                           state={shortcuts}
                           summary={
                             failedShortcuts.length
-                              ? `${failedShortcuts.length} 项未注册`
-                              : `已注册 ${shortcuts.value?.shortcuts.length ?? 0} 项`
+                              ? t("{0} 项未注册", failedShortcuts.length)
+                              : t(
+                                  "已注册 {0} 项",
+                                  shortcuts.value?.shortcuts.length ?? 0,
+                                )
                           }
                         />
                       )}
                     </div>
-                    <p>点击快捷键后直接按下新的组合键。按 Esc 取消录入。</p>
+                    <p>
+                      {t("点击快捷键后直接按下新的组合键。按 Esc 取消录入。")}
+                    </p>
                   </div>
                   {showDiagnostics && <CheckButton state={shortcuts} />}
                 </div>
@@ -1167,17 +1229,21 @@ export function SettingsView({
                   <div className="shortcut-issues">
                     <div>
                       <strong>
-                        {failedShortcuts.length} 个已保存的快捷键未注册
+                        {failedShortcuts.length} {t("个已保存的快捷键未注册")}
                       </strong>
                       <small>
                         {dirty
-                          ? "请先保存修改，再检查注册状态。"
-                          : "请检查组合键是否被其他应用占用，或录入新的组合键。"}
+                          ? t("请先保存修改，再检查注册状态。")
+                          : t(
+                              "请检查组合键是否被其他应用占用，或录入新的组合键。",
+                            )}
                       </small>
                       {failedShortcuts.map(
                         (item) =>
                           item.error && (
-                            <small key={item.accelerator}>{item.error}</small>
+                            <small key={item.accelerator}>
+                              {errorText(item.error)}
+                            </small>
                           ),
                       )}
                     </div>
@@ -1187,7 +1253,7 @@ export function SettingsView({
                       data-setting="retry-shortcuts"
                       onClick={() => void shortcuts.check("retry")}
                     >
-                      重试未注册项
+                      {t("重试未注册项")}
                     </button>
                   </div>
                 )}
@@ -1205,7 +1271,7 @@ export function SettingsView({
                       >
                         <div className="shortcut-copy">
                           <div className="setting-name">
-                            <strong>{row.label}</strong>
+                            <strong>{t(row.label)}</strong>
                             {showDiagnostics && persisted && (
                               <ShortcutStatus
                                 state={shortcuts}
@@ -1214,13 +1280,17 @@ export function SettingsView({
                               />
                             )}
                           </div>
-                          <small>{row.detail}</small>
+                          <small>{t(row.detail)}</small>
                         </div>
                         <div className="shortcut-control">
                           <button
                             type="button"
                             className={`shortcut-recorder ${isRecording ? "recording" : ""}`}
-                            aria-label={`修改${row.label}快捷键，当前${formatShortcut(value)}`}
+                            aria-label={t(
+                              "修改{0}快捷键，当前{1}",
+                              t(row.label),
+                              formatShortcut(value),
+                            )}
                             onClick={() =>
                               setRecording((current) =>
                                 current === row.key ? null : row.key,
@@ -1228,15 +1298,15 @@ export function SettingsView({
                             }
                           >
                             {isRecording
-                              ? "请按下新的快捷键…"
+                              ? t("请按下新的快捷键…")
                               : formatShortcut(value)}
                           </button>
                           {value && (
                             <button
                               type="button"
                               className="shortcut-clear"
-                              aria-label={`清除${row.label}快捷键`}
-                              title="清除快捷键"
+                              aria-label={t("清除{0}快捷键", t(row.label))}
+                              title={t("清除快捷键")}
                               onClick={() => updateShortcut(row.key, "")}
                             >
                               <X size={14} />
@@ -1248,8 +1318,9 @@ export function SettingsView({
                   })}
                 </div>
                 <p className="shortcut-note">
-                  普通按键必须搭配 Control、Alt、Shift 或 Command。F1–F24
-                  可以单独使用。
+                  {t(
+                    "普通按键必须搭配 Control、Alt、Shift 或 Command。F1–F24 可以单独使用。",
+                  )}
                 </p>
               </section>
             )}
@@ -1269,7 +1340,7 @@ export function SettingsView({
               onClick={restoreDefaults}
             >
               <RotateCcw size={16} />
-              恢复本页默认
+              {t("恢复本页默认")}
             </button>
             <button
               type="button"
@@ -1278,7 +1349,7 @@ export function SettingsView({
               onClick={() => void save()}
             >
               <Save size={16} />
-              {saving ? "正在保存…" : "保存设置"}
+              {saving ? t("正在保存…") : t("保存设置")}
             </button>
           </footer>
         </>

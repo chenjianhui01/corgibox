@@ -84,7 +84,7 @@ pub fn show_application_window(app: &AppHandle, label: &str) -> Result<(), Strin
         window
     } else if label == "main" {
         WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-            .title("柯基盒")
+            .title(crate::settings::language(app).pick("柯基盒", "CorgiBox"))
             .inner_size(1120.0, 760.0)
             .min_inner_size(880.0, 600.0)
             .center()
@@ -123,7 +123,7 @@ pub fn show_capture_editor(
             "editor",
             WebviewUrl::App("index.html?window=editor".into()),
         )
-        .title("截图标注")
+        .title(crate::settings::language(app).pick("截图标注", "Annotate Screenshot"))
         .inner_size(display_width, display_height)
         .min_inner_size(64.0, 48.0)
         .resizable(true)
@@ -195,7 +195,7 @@ pub fn show_capture_toast(
             "capture-toast",
             WebviewUrl::App("index.html?window=capture-toast".into()),
         )
-        .title("柯基盒操作提示")
+        .title(crate::settings::language(app).pick("柯基盒操作提示", "CorgiBox Notification"))
         .inner_size(380.0, 92.0)
         .resizable(false)
         .decorations(false)
@@ -248,9 +248,17 @@ pub fn show_ocr_result(
 ) -> Result<OcrResultPayload, String> {
     let translation_mode = payload.result_mode == "translation";
     let (display_width, display_height, title) = if translation_mode {
-        (1040.0, 700.0, "截图翻译")
+        (
+            1040.0,
+            700.0,
+            crate::settings::language(app).pick("截图翻译", "Screenshot Translation"),
+        )
     } else {
-        (820.0, 620.0, "OCR 结果")
+        (
+            820.0,
+            620.0,
+            crate::settings::language(app).pick("OCR 结果", "OCR Results"),
+        )
     };
 
     *app.state::<OcrResultSession>().0.lock().unwrap() = Some(payload.clone());
@@ -328,7 +336,7 @@ pub fn show_pinned_capture(
     let (pin_width, pin_height) =
         pinned_window_size(width, height, monitor_width, monitor_height, scale_factor);
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App(url.into()))
-        .title("柯基盒贴图")
+        .title(crate::settings::language(app).pick("柯基盒贴图", "Pinned Image"))
         .inner_size(pin_width, pin_height)
         .decorations(false)
         .transparent(true)
@@ -502,7 +510,13 @@ pub fn toggle_quick_panel(app: &AppHandle) {
     if let Err(error) = open_quick_panel(app) {
         use tauri_plugin_dialog::DialogExt;
         app.dialog()
-            .message(format!("打开剪贴板快速面板失败：{error}"))
+            .message(format!(
+                "{} {error}",
+                crate::settings::language(app).pick(
+                    "打开剪贴板快速面板失败：",
+                    "Could not open the clipboard panel."
+                )
+            ))
             .show(|_| {});
     }
 }
@@ -519,7 +533,7 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
         "quick-panel",
         WebviewUrl::App("quick-panel.html".into()),
     )
-    .title("剪贴板快速面板")
+    .title(crate::settings::language(app).pick("剪贴板快速面板", "Clipboard Panel"))
     .inner_size(610.0, 488.0)
     .min_inner_size(580., 390.)
     .visible(false)
@@ -671,4 +685,32 @@ pub fn paste_previous(
         Ok(())
     });
     Ok(PasteOutcome::Scheduled)
+}
+
+pub fn refresh_titles(app: &AppHandle, lang: crate::settings::UiLanguage) {
+    for (label, window) in app.webview_windows() {
+        let title = match label.as_str() {
+            "main" => lang.pick("柯基盒", "CorgiBox"),
+            "editor" => lang.pick("截图标注", "Annotate Screenshot"),
+            "quick-panel" => lang.pick("剪贴板快速面板", "Clipboard Panel"),
+            "capture-toast" => lang.pick("柯基盒操作提示", "CorgiBox Notification"),
+            "ocr-result" => {
+                let translation = app
+                    .state::<OcrResultSession>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|p| p.result_mode == "translation");
+                if translation {
+                    lang.pick("截图翻译", "Screenshot Translation")
+                } else {
+                    lang.pick("OCR 结果", "OCR Results")
+                }
+            }
+            id if id.starts_with("pin-") => lang.pick("柯基盒贴图", "Pinned Image"),
+            _ => continue,
+        };
+        let _ = window.set_title(title);
+    }
 }
