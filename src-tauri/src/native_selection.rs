@@ -41,9 +41,11 @@ pub(crate) fn find_helper() -> Option<PathBuf> {
         }
     }
     let names = [
-        "screen-capture-selection",
+        #[cfg(target_arch = "aarch64")]
         "screen-capture-selection-aarch64-apple-darwin",
+        #[cfg(target_arch = "x86_64")]
         "screen-capture-selection-x86_64-apple-darwin",
+        "screen-capture-selection",
     ];
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe() {

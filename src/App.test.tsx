@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import App from "./App";
 
@@ -12,11 +12,12 @@ describe("应用外壳", () => {
     render(<App />);
     act(() => events.get("navigate")?.("translation"));
     const input = await screen.findByPlaceholderText("尚未配置");
-    expect(input).toHaveFocus();
+    await waitFor(() => expect(input).toHaveFocus());
     fireEvent.change(input, { target: { value: "draft" } });
     fireEvent.click(screen.getByRole("button", { name: "通用" }));
     act(() => events.get("navigate")?.("translation"));
-    expect(await screen.findByDisplayValue("draft")).toHaveFocus();
+    const draft = await screen.findByDisplayValue("draft");
+    await waitFor(() => expect(draft).toHaveFocus());
   });
   it("保持唤醒菜单能分别定位自定义时长和指定时刻", async () => {
     render(<App />);

@@ -45,15 +45,23 @@ def release_context():
 
 def verify(version, commit, with_site):
     tag = "v" + version
-    name = f"CorgiBox-{tag}-macos-arm64.dmg"
+    # 已发布至 v0.2.18 的版本只有 arm64，继续按原归档验证。
+    legacy = tuple(map(int, version.split("."))) <= (0, 2, 18)
     directory = ROOT.parent / "corgibox-release"
-    dmg = directory / name
-    checksum = directory / (name + ".sha256")
-    if not dmg.stat().st_size:
-        raise ValueError("本地 DMG 为空")
-    digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
-    if checksum.read_text().split() != [digest, name]:
-        raise ValueError("本地安装包与校验文件不匹配")
+    built = ROOT / "src-tauri/target/installers"
+    if not legacy and (built / f"CorgiBox-{tag}-macos-arm64.dmg").exists():
+        directory = built
+    files = []
+    for arch in (("arm64",) if legacy else ("arm64", "x86_64")):
+        name = f"CorgiBox-{tag}-macos-{arch}.dmg"
+        dmg = directory / name
+        checksum = directory / (name + ".sha256")
+        if not dmg.stat().st_size:
+            raise ValueError(f"本地安装包为空，{name}")
+        digest = hashlib.sha256(dmg.read_bytes()).hexdigest()
+        if checksum.read_text().split() != [digest, name]:
+            raise ValueError(f"本地安装包与校验文件不匹配，{name}")
+        files.extend([(dmg, digest), (checksum, hashlib.sha256(checksum.read_bytes()).hexdigest())])
 
     release = json.loads(get(f"{API}/releases/tags/{tag}"))
     if (release["tag_name"] != tag or release["draft"] or release["prerelease"]
@@ -63,7 +71,7 @@ def verify(version, commit, with_site):
         if json.loads(get(f"{API}/commits/{ref}"))["sha"] != commit:
             raise ValueError(f"远端 {ref} 与本地提交不一致")
     assets = {a["name"]: a for a in release["assets"]}
-    for file, sha in [(dmg, digest), (checksum, hashlib.sha256(checksum.read_bytes()).hexdigest())]:
+    for file, sha in files:
         asset = assets.get(file.name)
         if (not asset or asset["state"] != "uploaded" or asset["size"] != file.stat().st_size
                 or asset["digest"] != "sha256:" + sha):
@@ -71,8 +79,9 @@ def verify(version, commit, with_site):
     if with_site:
         if json.loads(get(f"{SITE}/latest.json"))["version"] != version:
             raise ValueError("官网版本尚未同步")
-        if get(f"{SITE}/downloads/{checksum.name}") != checksum.read_bytes():
-            raise ValueError("官网校验文件不匹配")
+        for checksum, _ in files[1::2]:
+            if get(f"{SITE}/downloads/{checksum.name}") != checksum.read_bytes():
+                raise ValueError("官网校验文件不匹配")
 
 
 def finish(with_site, command):

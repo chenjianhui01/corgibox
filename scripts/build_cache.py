@@ -10,7 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = Path("src-tauri/target")
-PROFILES = (TARGET / "debug", TARGET / "release")
+PROFILES = tuple(base / profile
+                 for base in (TARGET, TARGET / "aarch64-apple-darwin", TARGET / "x86_64-apple-darwin")
+                 for profile in ("debug", "release"))
 LIMIT_KIB = 8 * 1024 * 1024
 INTERMEDIATES = ("incremental", "deps", "build", ".fingerprint", "examples")
 GENERATED = ("dist", "src-tauri/gen/schemas", "node_modules/.vite",
@@ -43,7 +45,7 @@ def clean(mode, root=ROOT, limit=LIMIT_KIB):
     if mode == "prune" and sum(sizes) < limit:
         return
 
-    # 超限时只回收较大一侧的编译中间文件，保留应用包和另一侧的热缓存。
+    # 超限时从最大的编译目录开始回收，保留应用包和其他目标的热缓存。
     selected = profiles
     if mode == "prune":
         selected = []

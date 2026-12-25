@@ -276,9 +276,11 @@ fn find_helper() -> Option<PathBuf> {
     }
 
     let names = [
-        "vision-ocr",
+        #[cfg(target_arch = "aarch64")]
         "vision-ocr-aarch64-apple-darwin",
+        #[cfg(target_arch = "x86_64")]
         "vision-ocr-x86_64-apple-darwin",
+        "vision-ocr",
     ];
     let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe() {

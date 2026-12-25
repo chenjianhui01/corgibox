@@ -1,7 +1,7 @@
 {
   "name": "corgibox",
   "private": true,
-  "version": "0.2.18",
+  "version": "0.2.19",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "test": "python3 scripts/build_cache.py prune && vitest run",
     "test:watch": "vitest",
     "tauri": "python3 scripts/build_cache.py prune && tauri",
+    "package:macos": "python3 -B scripts/package_macos.py",
     "cache:status": "python3 scripts/build_cache.py status",
     "cache:clean": "python3 scripts/build_cache.py clean",
     "cache:test": "python3 -B -m unittest discover -s scripts -p 'test_*.py'",

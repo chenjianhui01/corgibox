@@ -50,6 +50,18 @@ class CacheTests(unittest.TestCase):
         self.assertFalse(any(p.exists() for p in (vite, schemas, self.debug, self.optimized, self.dist)))
         self.assertTrue(all(p.read_bytes() == b"sample" for p in self.kept))
 
+    def test_cross_target_lock_cache_and_installers(self):
+        cross = self.file("src-tauri/target/x86_64-apple-darwin/release/deps/x")
+        keep = self.file("src-tauri/target/installers/Intel.dmg")
+        with (cross.parent.parent / ".cargo-lock").open("wb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                build_cache.clean("clean", self.root)
+            self.assertTrue(cross.exists() and self.debug.exists())
+        build_cache.clean("clean", self.root)
+        self.assertFalse(cross.exists())
+        self.assertTrue(keep.exists())
+
     def test_locked_build_retains_both_profiles(self):
         with (self.optimized.parent.parent / ".cargo-lock").open("wb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -88,6 +100,13 @@ class ReleaseTests(unittest.TestCase):
                        digest="sha256:" + hashlib.sha256(f.read_bytes()).hexdigest())
                   for f in (dmg, self.checksum)]
         self.info = dict(tag_name="v1.2.3", draft=False, prerelease=False, published_at="today", assets=assets)
+        intel = folder / "CorgiBox-v1.2.3-macos-x86_64.dmg"
+        intel.write_bytes(b"intel test dmg")
+        self.intel_sum = folder / (intel.name + ".sha256")
+        self.intel_sum.write_text(hashlib.sha256(intel.read_bytes()).hexdigest() + "  " + intel.name + "\n")
+        for f in (intel, self.intel_sum):
+            assets.append(dict(name=f.name, state="uploaded", size=f.stat().st_size,
+                               digest="sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()))
         self.site_version = "1.2.3"
         self.commit = "abc"
         self.cleanup = self.mock("clean")
@@ -106,7 +125,7 @@ class ReleaseTests(unittest.TestCase):
         if url.endswith("latest.json"):
             return json.dumps({"version": self.site_version})
         if url.endswith(".sha256"):
-            return self.checksum.read_bytes()
+            return (self.intel_sum if "x86_64" in url else self.checksum).read_bytes()
         return json.dumps(self.info)
 
     def test_publish_then_automatic_cleanup(self):
@@ -122,6 +141,11 @@ class ReleaseTests(unittest.TestCase):
         for update in (dict(draft=True), dict(prerelease=True), dict(assets=[])):
             with patch.dict(self.info, update), self.assertRaises(ValueError):
                 release.finish(False, [])
+        self.cleanup.assert_not_called()
+
+    def test_missing_intel_package_retains_cache(self):
+        with patch.dict(self.info, assets=self.info["assets"][:2]), self.assertRaises(ValueError):
+            release.finish(False, [])
         self.cleanup.assert_not_called()
 
     def test_wrong_digest_or_commit_retains_cache(self):

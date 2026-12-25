@@ -3,15 +3,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-HOST_TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
+source scripts/macos_target.sh
 SOURCE="src-tauri/native/macos/VisionOcr.swift"
 OUTPUT_DIR="src-tauri/binaries"
 OUTPUT="${OUTPUT_DIR}/vision-ocr"
-TAURI_OUTPUT="${OUTPUT_DIR}/vision-ocr-${HOST_TRIPLE}"
+TAURI_OUTPUT="${OUTPUT_DIR}/vision-ocr-${TARGET_TRIPLE}"
 
 mkdir -p "${OUTPUT_DIR}"
 
 xcrun swiftc \
+  -target "$SWIFT_TARGET" \
   -O \
   -swift-version 5 \
   -framework Vision \
@@ -19,7 +20,9 @@ xcrun swiftc \
   -framework NaturalLanguage \
   -framework CoreGraphics \
   "${SOURCE}" \
-  -o "${OUTPUT}"
+  -o "${TAURI_OUTPUT}"
 
-cp "${OUTPUT}" "${TAURI_OUTPUT}"
-chmod +x "${OUTPUT}" "${TAURI_OUTPUT}"
+chmod +x "${TAURI_OUTPUT}"
+if [[ "$TARGET_TRIPLE" == "$HOST_TRIPLE" ]]; then
+  cp "${TAURI_OUTPUT}" "${OUTPUT}"
+fi

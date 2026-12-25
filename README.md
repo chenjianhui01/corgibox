@@ -4,6 +4,8 @@
 
 ## 当前进度
 
+- [v0.2.19](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.19) 提供 Apple Silicon 和 Intel 两款安装包及各自的 SHA-256 校验文件。主程序、截图与 OCR 工具统一以 macOS 14.0 为最低版本。新增 Intel 构建与安装前系统、芯片检查。已在 macOS 15.7.3 的 M1 Pro 上核验两份 DMG、安装器预检、解包后的应用启动、双屏截图与退出及 OCR。Intel 版通过 Rosetta 测试，低版本系统拦截通过模拟验证。尚未覆盖写入应用程序目录的完整安装，后续需在 macOS 14 和 Intel 真机上验证安装及核心功能。
+
 - [v0.2.18](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.18) 新增保持唤醒，修复截图常驻进程影响空闲休眠的问题。Apple Silicon 安装包及 SHA-256 校验文件随 GitHub Release 提供。
 
 - 已接入「保持唤醒」并修复截图常驻进程长期阻止系统空闲休眠的问题。右键菜单可开启「屏幕常亮」或「仅保持 Mac 运行」，选择 15/30/60/120 分钟、直到手动结束，或跳转到「保持唤醒」页分别填写小时和分钟（合计 1 分钟至 24 小时），也可按 24 小时制指定结束时刻。可自动推算或手动选择今天、明天，预览具体日期、时间和预计时长。自定义时长会在成功开启后记忆，下次按小时和分钟回填。提交前若时间已过、时区与预览不符或本地时刻有歧义，需要重新选择。支持延长 30/60 分钟、切换模式、重新计时和提前结束。
@@ -83,6 +85,13 @@
 - Vite
 - SQLite
 
+## macOS 安装与打包
+
+- macOS 14.0 及以上。可在“关于本机”查看芯片和系统版本。Apple 芯片选 `arm64`，Intel 处理器选 `x86_64`。
+- 打开 DMG，双击其中的 PKG。系统安装器会在写入应用前检查芯片、系统版本及目标卷版本，安装位置为 `/Applications/CorgiBox.app`。安装前请退出正在运行的柯基盒。本地应用沿用项目签名，PKG 未签名，未进行 Apple 公证，系统可能拦截。
+- 准备好 Xcode 工具链和项目依赖后，首次构建两个架构需执行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。运行 `pnpm package:macos` 生成两套 DMG 和配套的 SHA-256 文件，输出到 `src-tauri/target/installers/`。单独构建可用 `pnpm package:macos arm64` 或 `pnpm package:macos x86_64`。
+- 最低系统版本由 `src-tauri/tauri.conf.json` 中的 `bundle.macOS.minimumSystemVersion` 控制。打包时核验应用声明以及三个可执行文件的架构、最低版本和签名。仅重打包已有应用时可加 `--built`，此选项不会重新编译代码。
+
 ## 构建缓存与正式发布
 
 Rust 开发和测试构建关闭增量编译，保留回溯所需的行号。这样可以减少磁盘占用，代价是修改 Rust 代码后重新编译会慢一些。
@@ -99,13 +108,12 @@ Rust 开发和测试构建关闭增量编译，保留回溯所需的行号。这
 
 ### 正式发布后自动清理
 
-分支 `release/vX.Y.Z` 和对应标签推送后，用 `pnpm release:publish -- <命令及参数>` 包装实际的发布命令。该命令应在上传并发布 GitHub 正式版后退出。同步官网时，在 `--` 前加入 `--with-site`，发布命令应在官网版本文件更新后退出。命令成功后，脚本会校验发布结果并自动清理。
+分支 `release/vX.Y.Z` 和对应标签推送后，用 `pnpm release:publish -- <命令及参数>` 包装实际的发布命令。该命令应在上传并发布 GitHub 正式版后退出。命令成功后，脚本会校验发布结果并自动清理。
 
-分步发布或重试时，最后执行 `pnpm release:verify` 或 `pnpm release:verify --with-site`。这两个入口只读取远端状态，校验成功后自动回收本地缓存。直接在 GitHub 网页发布不会触发本机脚本。
+分步发布或重试时，最后执行 `pnpm release:verify`。该入口只读取远端状态，校验成功后自动回收本地缓存。直接在 GitHub 网页发布不会触发本机脚本。
 
 1. 检查项目版本、本地分支和标签与远端提交是否一致。GitHub 接口使用环境变量 `GITHUB_TOKEN` 或本地 `github-token.txt`。
-2. 检查正式 Release 及附件状态，比较 GitHub 和 `../corgibox-release/` 中 DMG 与同名校验文件的大小、SHA-256。
-3. 指定 `--with-site` 时同时核对官网版本及校验文件。
+2. 检查正式 Release 及附件状态，核对两种架构的 DMG 和配套校验文件的大小、SHA-256。优先使用 `src-tauri/target/installers/` 中的产物，兼容 `../corgibox-release/` 归档。已发布的 v0.2.18 及更早版本沿用原有的 arm64 校验。
 
 发布失败、草稿版、预发布版和校验失败都会保留缓存。如果清理时正有其他编译任务，等任务结束后重试发布校验即可。
 
