@@ -15,10 +15,10 @@
 | Apple M 系列芯片 | `-macos-arm64.dmg` |
 | Intel 处理器 | `-macos-x86_64.dmg` |
 
-在下载目录执行校验。将下面的文件名替换为下载的校验文件名。
+在下载目录执行校验。以下以 v0.2.20 的 Apple Silicon 安装包为例，其他版本或架构请替换文件名。
 
 ```sh
-shasum -a 256 -c CorgiBox-vX.Y.Z-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.20-macos-arm64.dmg.sha256
 ```
 
 确认来源和校验结果后退出旧版，打开 DMG，双击 PKG。安装器会检查系统和芯片，应用安装在 `/Applications/CorgiBox.app`。当前安装包未使用 Apple Developer ID 签名和公证，macOS 可能拦截安装。请勿关闭系统安全保护。
@@ -41,8 +41,8 @@ shasum -a 256 -c CorgiBox-vX.Y.Z-macos-arm64.dmg.sha256
 ## 当前进度
 
 - `main` 是开发主线。已完成 Git 历史邮箱脱敏、签名构建路径重映射和双架构打包检查。历史标签对应当时的源码，与当前开发版可能不同。
-- 开发版通过 GitHub Releases 检查更新，可手动检查或开启每日自动检查。仓库私有或尚无正式版时，应用无法匿名获取最新版本。v0.2.19 及更早版本使用的官网已停用，升级时请手动安装新版。
-- 下一步将发布适用于两种架构的安装包。仍需补充 Intel 真机和 macOS 14 下的完整安装测试，并在公开前复核素材授权。
+- 从 [v0.2.20](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.20) 起，应用通过 GitHub Releases 检查更新，可手动检查或开启每日自动检查。仓库私有或尚无正式版时，应用无法匿名获取最新版本。v0.2.19 及更早版本使用的官网已停用，升级时请手动安装新版。
+- v0.2.20 提供 Apple Silicon 和 Intel 两种架构的安装包及独立的 SHA-256 校验文件。仍需补充 Intel 真机和 macOS 14 下的完整安装测试，并在公开前复核素材授权。
 
 ## 反馈与参与
 
