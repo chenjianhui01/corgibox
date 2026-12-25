@@ -3727,7 +3727,7 @@ mod tests {
                 chinese_target: "ko".into(),
                 foreign_target: "ja".into(),
                 glossary: "CorgiBox=柯基盒".into(),
-                api_key: "test-key".into(),
+                api_key: "fixture-only".into(),
                 updated_at: "2026-11-16T09:00:00Z".into(),
             })
             .unwrap();
@@ -3737,7 +3737,7 @@ mod tests {
         assert_eq!(saved.glossary, "CorgiBox=柯基盒");
         assert_eq!(
             db.get_translation_model_config().unwrap().api_key,
-            "test-key"
+            "fixture-only"
         );
     }
 

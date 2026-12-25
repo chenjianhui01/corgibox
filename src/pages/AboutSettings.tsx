@@ -1,7 +1,9 @@
 import {
   ArrowUpCircle,
   ExternalLink,
+  Github,
   Mail,
+  MessageSquare,
   Power,
   RefreshCw,
 } from "lucide-react";
@@ -11,11 +13,33 @@ import {
   checkForUpdates,
   openAboutLink,
   setAutomatic,
+  setSkipped,
   useUpdates,
 } from "../lib/updates";
 
+// 仅显示纯文本摘要。完整排版和外链留在 GitHub 发布页。
+function summary(notes: string = "") {
+  const lines = notes.split(/\r?\n/).map((line) => line.trim());
+  const changes = lines.filter((line) => /^[-*+]\s/.test(line));
+  return (
+    changes.length
+      ? changes
+      : lines.filter((line) => line && !/^(\||#|\x60\x60\x60)/.test(line))
+  )
+    .slice(0, 5)
+    .map((line) =>
+      line
+        .replace(/^[-*+]\s/, "• ")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/\*\*|\x60/g, ""),
+    )
+    .join("\n")
+    .slice(0, 500);
+}
+
 export function AboutSettings({ currentVersion }: { currentVersion: string }) {
-  const { automatic, checking, result, attemptedAt, error } = useUpdates();
+  const { automatic, checking, result, attemptedAt, error, skipped } =
+    useUpdates();
   const [openError, setOpenError] = useState("");
   const open = async (link: Parameters<typeof openAboutLink>[0]) => {
     setOpenError("");
@@ -25,7 +49,10 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
       setOpenError(String(reason));
     }
   };
-
+  const isSkipped = !!result && skipped === result.latestVersion;
+  const lastCheck =
+    result &&
+    new Date(result.checkedAt).toLocaleString("zh-CN", { hour12: false });
   return (
     <div className="settings-body about-settings">
       <section
@@ -50,70 +77,98 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
               </p>
             </div>
           </div>
-          <div className="about-links">
-            <button
-              type="button"
-              className="icon-text-button"
-              data-setting="website"
-              onClick={() => void open("website")}
-            >
-              <ExternalLink size={14} /> 官方网站
-            </button>
-            <button
-              type="button"
-              className="primary-button"
-              data-setting="check-update"
-              disabled={checking}
-              onClick={() => void checkForUpdates()}
-            >
-              <RefreshCw size={15} />
-              {checking ? "正在检查…" : "检查更新"}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="primary-button"
+            data-setting="check-update"
+            disabled={checking}
+            onClick={() => void checkForUpdates()}
+          >
+            <RefreshCw size={15} />
+            {checking ? "正在检查…" : "检查更新"}
+          </button>
         </div>
         <div className="update-status" role="status">
           {checking ? (
-            "正在获取官网版本信息…"
+            "正在查询 GitHub Releases…"
           ) : error ? (
             <span className="about-error">{error}</span>
-          ) : result &&
+          ) : (
+            result &&
             !result.available &&
-            result.checkedAt === attemptedAt ? (
-            Date.now() - result.checkedAt < 86400000 ? (
-              "当前已是最新版本"
-            ) : (
-              "上次检查时已是最新版本"
-            )
-          ) : null}
-          {result && (
-            <small>
-              上次成功检查{" "}
-              {new Date(result.checkedAt).toLocaleString("zh-CN", {
-                hour12: false,
-              })}
-            </small>
+            (result.checkedAt === attemptedAt &&
+            Date.now() - result.checkedAt < 86400000
+              ? "当前已是最新版本"
+              : "上次检查时已是最新版本")
           )}
+          {lastCheck && <small>上次成功检查 {lastCheck}</small>}
         </div>
         {result?.available && (
-          <div className="version-summary update-release">
-            <strong>
-              <ArrowUpCircle size={16} />
-              发现新版本 v{result.latestVersion}
-            </strong>
-            <button
-              className="icon-text-button"
-              onClick={() => void open("download")}
-            >
-              前往官网下载 <ExternalLink size={14} />
-            </button>
+          <div className="update-release">
+            <div className="version-summary">
+              <strong>
+                <ArrowUpCircle size={16} />
+                发现新版本 v{result.latestVersion}
+              </strong>
+              <button
+                type="button"
+                className="release-action"
+                disabled={checking}
+                onClick={() => setSkipped(!isSkipped)}
+              >
+                {isSkipped ? "恢复提醒" : "跳过此版本"}
+              </button>
+            </div>
+            <div className="release-meta">
+              <span>
+                {new Date(result.publishedAt).toLocaleDateString("zh-CN")} 发布
+              </span>
+              <span>
+                {result.arch === "arm64"
+                  ? "Apple Silicon（arm64）"
+                  : "Intel（x86_64）"}
+              </span>
+              {result.package && (
+                <span>{(result.package.size / 1048576).toFixed(1)} MB</span>
+              )}
+            </div>
+            {isSkipped && (
+              <small>已关闭此版本的侧栏提醒，后续版本仍会提示。</small>
+            )}
+            {result.notes && (
+              <p className="release-notes">{summary(result.notes)}</p>
+            )}
+            {result.package && (
+              <button
+                type="button"
+                className="release-action"
+                onClick={() => void open("download")}
+              >
+                完整更新日志 <ExternalLink size={12} />
+              </button>
+            )}
+            <div className="release-download">
+              <span>
+                {result.package
+                  ? result.package.name
+                  : "暂未找到适合这台 Mac 的安装包，请查看发布说明。"}
+              </span>
+              <button
+                type="button"
+                className="icon-text-button"
+                onClick={() => void open("download")}
+              >
+                {result.package ? "前往 GitHub 下载" : "查看完整发布说明"}{" "}
+                <ExternalLink size={14} />
+              </button>
+            </div>
           </div>
         )}
         <div className="clipboard-pause-setting" data-setting="auto-update">
           <div>
             <strong>自动检查更新</strong>
             <span>
-              开启后每 24
-              小时检查一次，发现新版时在侧栏提示。不会自动下载或安装。
+              每 24 小时查询 GitHub，发现新版时在侧栏提示。不会自动下载或安装。
             </span>
           </div>
           <button
@@ -128,24 +183,53 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             {automatic ? "已开启" : "已关闭"}
           </button>
         </div>
+        <div className="about-links">
+          <button
+            type="button"
+            className="icon-text-button"
+            data-setting="project"
+            onClick={() => void open("project")}
+          >
+            <Github size={15} /> GitHub 项目主页
+          </button>
+          <button
+            type="button"
+            className="icon-text-button"
+            data-setting="releases"
+            onClick={() => void open("releases")}
+          >
+            <ExternalLink size={14} /> 版本发布页
+          </button>
+        </div>
       </section>
       <section
         className="settings-section"
         aria-labelledby="feedback-title"
         data-setting="feedback"
       >
-        <div className="version-summary">
-          <div className="settings-section-heading">
-            <span className="settings-section-icon">
-              <Mail size={18} />
-            </span>
-            <div>
-              <h2 id="feedback-title">问题反馈</h2>
-              <p>遇到问题或有改进建议，欢迎来信。</p>
-              <span className="feedback-address">hicorgihome@163.com</span>
-            </div>
+        <div className="settings-section-heading">
+          <span className="settings-section-icon">
+            <MessageSquare size={18} />
+          </span>
+          <div>
+            <h2 id="feedback-title">问题反馈</h2>
+            <p>
+              可在 GitHub 提交问题，也可发邮件至{" "}
+              <span className="feedback-address">hicorgihome@163.com</span>。
+            </p>
           </div>
+        </div>
+        <div className="about-links">
           <button
+            type="button"
+            className="icon-text-button"
+            data-setting="issues"
+            onClick={() => void open("issues")}
+          >
+            <Github size={15} /> GitHub Issues
+          </button>
+          <button
+            type="button"
             className="icon-text-button"
             onClick={() => void open("feedback")}
           >

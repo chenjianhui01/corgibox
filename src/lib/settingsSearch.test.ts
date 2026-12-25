@@ -28,6 +28,9 @@ it("所有分类和可见选项均有唯一目标，可以通过完整标题查�
 });
 
 it.each([
+  ["GitHub 项目主页","project"],
+  ["更新日志","releases"],
+  ["GitHub Issues","issues"],
   ["防休眠","awake"],
   ["Amphetamine","awake"],
   ["低电量","awake-protect"],

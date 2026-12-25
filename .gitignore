@@ -15,7 +15,41 @@ src-tauri/gen/
 .env
 .env.*
 !.env.example
+
+# Local release credentials, including the legacy filename
+github-token
 github-token.txt
+github-token.txt.*
+signing-keychain-password
+*.keychain
+*.keychain-db
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+id_rsa
+id_ed25519
+.netrc
+.git-credentials
+
+# Local handoffs and user data
+HANDOFF.md
+*.sqlite
+*.sqlite3
+*.db
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-journal
+*.sqlite3-journal
 
 # IDE
 .idea/

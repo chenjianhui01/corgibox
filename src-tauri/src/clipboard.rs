@@ -466,18 +466,27 @@ mod tests {
 
     #[test]
     fn ignores_private_keys_and_common_tokens() {
-        assert!(should_ignore_text(
-            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----"
-        ));
-        assert!(should_ignore_text(
-            "ghp_abcdefghijklmnopqrstuvwxyzABCDE1234567890"
-        ));
-        assert!(should_ignore_text(
-            "sk-proj-abcdefghijklmnopqrstuvwxyzABCDE1234567890"
-        ));
-        assert!(should_ignore_text(
-            "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature"
-        ));
+        // 用重复字符验证识别边界，不在源码中保存完整的令牌或私钥样本。
+        let key_type = "OPENSSH";
+        assert!(should_ignore_text(&format!(
+            "-----BEGIN {key_type} PRIVATE KEY-----"
+        )));
+        for (prefix, minimum) in [
+            ("ghp_", 30),
+            ("github_pat_", 30),
+            ("sk-", 24),
+            ("xoxb-", 20),
+            ("AKIA", 16),
+        ] {
+            let sample = |length| format!("{prefix}{}", "X".repeat(length));
+            assert!(should_ignore_text(&sample(minimum)), "{prefix}");
+            assert!(!should_ignore_text(&sample(minimum - 1)), "{prefix}");
+        }
+        let part = "X".repeat(8);
+        assert!(should_ignore_text(&format!(
+            "Authorization: Bearer eyJ{part}.{part}.{part}"
+        )));
+        assert!(should_ignore_text(&format!("sk-proj-{}", "X".repeat(24))));
     }
 
     #[test]

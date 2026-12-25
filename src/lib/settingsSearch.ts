@@ -538,7 +538,7 @@ export const entries: readonly Entry[] = [
     tab: "about",
     id: "check-update",
     label: "检查更新",
-    aliases: "手动检查更新 版本更新 新版本 升级 官网下载",
+    aliases: "手动检查更新 版本更新 新版本 升级 跳过此版本 恢复提醒",
   },
   {
     tab: "about",
@@ -548,9 +548,21 @@ export const entries: readonly Entry[] = [
   },
   {
     tab: "about",
-    id: "website",
-    label: "官方网站",
-    aliases: "官网 主页 安装指南 官网下载",
+    id: "project",
+    label: "GitHub 项目主页",
+    aliases: "项目地址 仓库 源码",
+  },
+  {
+    tab: "about",
+    id: "releases",
+    label: "版本发布页",
+    aliases: "GitHub Releases 安装包 下载 更新日志 发布记录",
+  },
+  {
+    tab: "about",
+    id: "issues",
+    label: "GitHub Issues",
+    aliases: "提交问题 反馈 建议 Bug",
   },
   {
     tab: "about",

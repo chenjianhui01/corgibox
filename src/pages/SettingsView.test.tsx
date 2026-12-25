@@ -437,7 +437,7 @@ describe("设置页", () => {
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
 
     const input = await screen.findByPlaceholderText("尚未配置");
-    fireEvent.change(input, { target: { value: "test-key" } });
+    fireEvent.change(input, { target: { value: "fixture-only" } });
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() => {
@@ -450,7 +450,7 @@ describe("设置页", () => {
           foreignTarget: "zh-Hans",
           glossary: "",
         },
-        "test-key",
+        "fixture-only",
       );
     });
     expect(screen.getByText("API Key 已配置")).toBeInTheDocument();

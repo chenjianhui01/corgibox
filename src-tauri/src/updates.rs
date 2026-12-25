@@ -1,14 +1,29 @@
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-const MANIFEST: &str = "https://www.corgi2hub.cn/corgibox/latest.json";
+const REPO: &str = "https://github.com/chenjianhui01/corgibox";
+const LATEST: &str = "https://api.github.com/repos/chenjianhui01/corgibox/releases/latest";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const INVALID: &str = "官网返回的版本信息无效，请稍后重试";
-const LIMIT: usize = 4096;
+const INVALID: &str = "GitHub 返回的版本信息无效，请查看发布页";
+const LIMIT: usize = 512 * 1024;
 
 #[derive(Deserialize)]
 struct Release {
-    version: String,
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    published_at: chrono::DateTime<chrono::Utc>,
+    body: Option<String>,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+    size: u64,
 }
 
 #[derive(Serialize, Debug)]
@@ -16,18 +31,69 @@ struct Release {
 pub struct UpdateInfo {
     latest_version: String,
     available: bool,
+    published_at: chrono::DateTime<chrono::Utc>,
+    notes: String,
+    arch: &'static str,
+    package: Option<Package>,
 }
 
-fn compare_release(current: &str, data: &[u8]) -> Result<UpdateInfo, String> {
-    let release: Release = serde_json::from_slice(data).map_err(|_| INVALID)?;
-    let version = semver::Version::parse(&release.version).map_err(|_| INVALID)?;
+#[derive(Serialize, Debug)]
+pub struct Package {
+    name: String,
+    size: u64,
+}
+
+fn native_arch() -> &'static str {
+    // 在 Apple 芯片上运行 Intel 版时，仍推荐原生 arm64 安装包。
+    if cfg!(target_arch = "aarch64")
+        || std::process::Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.optional.arm64"])
+            .output()
+            .is_ok_and(|r| r.status.success() && r.stdout.trim_ascii() == b"1")
+    {
+        "arm64"
+    } else {
+        "x86_64"
+    }
+}
+
+fn stable_version(raw: &str) -> Result<semver::Version, String> {
+    let version = semver::Version::parse(raw).map_err(|_| INVALID)?;
     if !version.pre.is_empty() || !version.build.is_empty() {
         return Err(INVALID.into());
     }
+    Ok(version)
+}
+
+fn compare_release(current: &str, data: &[u8], arch: &'static str) -> Result<UpdateInfo, String> {
+    let release: Release = serde_json::from_slice(data).map_err(|_| INVALID)?;
+    if release.draft || release.prerelease {
+        return Err(INVALID.into());
+    }
+    let version = stable_version(release.tag_name.strip_prefix('v').ok_or(INVALID)?)?;
     let installed = semver::Version::parse(current).map_err(|_| "无法读取当前应用版本")?;
+    let name = format!("CorgiBox-v{version}-macos-{arch}.dmg");
+    let package = release
+        .assets
+        .into_iter()
+        .find(|a| a.state == "uploaded" && a.name == name && a.size > 0)
+        .map(|a| Package {
+            name: a.name,
+            size: a.size,
+        });
     Ok(UpdateInfo {
         available: version.cmp_precedence(&installed).is_gt(),
-        latest_version: release.version,
+        latest_version: version.to_string(),
+        published_at: release.published_at,
+        notes: release
+            .body
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(4000)
+            .collect(),
+        arch,
+        package,
     })
 }
 
@@ -35,24 +101,46 @@ fn network_error(error: reqwest::Error) -> String {
     if error.is_timeout() {
         "检查更新超时，请稍后重试".into()
     } else {
-        "无法连接柯基盒官网，请检查网络后重试".into()
+        "无法连接 GitHub，请检查网络后重试".into()
+    }
+}
+
+fn response_error(status: StatusCode, headers: &reqwest::header::HeaderMap) -> &'static str {
+    match status {
+        StatusCode::TOO_MANY_REQUESTS => "GitHub 请求已达上限，请稍后重试",
+        StatusCode::FORBIDDEN
+            if headers.contains_key("retry-after")
+                || headers
+                    .get("x-ratelimit-remaining")
+                    .is_some_and(|v| v == "0") =>
+        {
+            "GitHub 请求已达上限，请稍后重试"
+        }
+        StatusCode::NOT_FOUND => {
+            "未找到公开发行版，仓库可能尚未公开。可在浏览器中登录 GitHub 后查看"
+        }
+        StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => {
+            "GitHub 拒绝访问，请确认仓库权限或稍后重试"
+        }
+        _ => "GitHub 更新服务暂时不可用，请稍后重试",
     }
 }
 
 #[tauri::command]
 pub async fn check_for_updates() -> Result<UpdateInfo, String> {
     let mut response = reqwest::Client::builder()
+        .user_agent("CorgiBox")
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(network_error)?
-        .get(MANIFEST)
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
+        .get(LATEST)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
         .await
         .map_err(network_error)?;
-    if response.status() != reqwest::StatusCode::OK {
-        return Err("更新服务暂时不可用，请稍后重试".into());
+    if response.status() != StatusCode::OK {
+        return Err(response_error(response.status(), response.headers()).into());
     }
     let mut data = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(network_error)? {
@@ -61,88 +149,169 @@ pub async fn check_for_updates() -> Result<UpdateInfo, String> {
         }
         data.extend_from_slice(&chunk);
     }
-    compare_release(CURRENT, &data)
+    compare_release(CURRENT, &data, native_arch())
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AboutLink {
-    Website,
+    Project,
+    Releases,
     Download,
+    Issues,
     Feedback,
 }
 
 impl AboutLink {
-    // 只打开固定目标。服务器和前端都不能指定外部 URL。
-    fn url(&self) -> String {
-        match self {
-            Self::Website => "https://www.corgi2hub.cn/corgibox/".into(),
-            Self::Download => "https://www.corgi2hub.cn/corgibox/#install".into(),
+    // 仅拼接固定仓库和已校验的正式版本，忽略 API 返回的所有外部 URL。
+    fn url(&self, version: Option<&str>) -> Result<String, String> {
+        Ok(match self {
+            Self::Project => REPO.into(),
+            Self::Releases => format!("{REPO}/releases/latest"),
+            Self::Download => format!("{REPO}/releases/tag/v{}",stable_version(version.ok_or(INVALID)?)?),
+            Self::Issues => format!("{REPO}/issues"),
             Self::Feedback => format!("mailto:hicorgihome@163.com?subject=CorgiBox%20v{CURRENT}%20%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88"),
-        }
+        })
     }
 }
 
 #[tauri::command]
-pub async fn open_about_link(link: AboutLink) -> Result<(), String> {
+pub async fn open_about_link(link: AboutLink, version: Option<String>) -> Result<(), String> {
+    let url = link.url(version.as_deref())?;
     tauri::async_runtime::spawn_blocking(move || {
         let ok = std::process::Command::new("/usr/bin/open")
-            .arg(link.url())
+            .arg(&url)
             .status()
             .is_ok_and(|s| s.success());
         if ok {
             Ok(())
         } else {
             Err(match link {
-                AboutLink::Feedback => "无法打开邮件客户端，请将反馈发送至 hicorgihome@163.com",
-                AboutLink::Website | AboutLink::Download => {
-                    "无法打开浏览器，请访问 www.corgi2hub.cn/corgibox/"
+                AboutLink::Feedback => {
+                    "无法打开邮件客户端，请将反馈发送至 hicorgihome@163.com".to_owned()
                 }
-            }
-            .to_owned())
+                _ => format!("无法打开浏览器，请访问 {url}"),
+            })
         }
     })
     .await
-    .map_err(|_| "无法打开链接，请重试")?
+    .map_err(|_| "无法打开链接，请稍后重试".to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
 
-    #[test]
-    fn only_newer_stable_versions_are_offered() {
-        for (version, available) in [
-            ("0.2.9", false),
-            ("0.2.15", false),
-            ("0.2.16", true),
-            ("0.10.0", true),
-            ("1.0.0", true),
-        ] {
-            let body =
-                serde_json::json!({"version":version,"url":"file:///tmp/ignored"}).to_string();
-            let info = compare_release("0.2.15", body.as_bytes()).unwrap();
-            assert_eq!(info.available, available);
-            assert_eq!(info.latest_version, version);
-        }
-        for version in ["1.0", "v1.0.0", "1.0.0-rc.1", "1.0.0+dev", ""] {
-            let body = serde_json::json!({"version":version}).to_string();
-            assert!(compare_release("0.2.15", body.as_bytes()).is_err());
-        }
-        assert!(compare_release(CURRENT, b"<html/>").is_err());
-        assert!(AboutLink::Feedback
-            .url()
-            .starts_with("mailto:hicorgihome@163.com?subject="));
-        assert!(AboutLink::Feedback.url().contains(CURRENT));
+    fn sample() -> Value {
+        json!({
+            "tag_name":"v0.10.0","draft":false,"prerelease":false,
+            "published_at":"2026-01-01T00:00:00Z","body":"## 改动\n- 支持 Intel",
+            "html_url":"file:///tmp/ignored",
+            "assets":[
+                {"name":"CorgiBox-v0.10.0-macos-arm64.dmg.sha256","state":"uploaded","size":99},
+                {"name":"CorgiBox-v0.10.0-macos-arm64.dmg","state":"uploaded","size":23000},
+                {"name":"CorgiBox-v0.10.0-macos-x86_64.dmg","state":"uploaded","size":54000}
+            ]
+        })
     }
 
     #[test]
-    #[ignore = "手动联网验证官网版本文件"]
-    fn live_manifest() {
-        let result = tauri::async_runtime::block_on(check_for_updates()).unwrap();
-        println!(
-            "官网最新版本 {}，有可用更新 {}",
-            result.latest_version, result.available
+    fn release_metadata_matches_exact_native_asset() {
+        let data = sample().to_string();
+        for (arch, size) in [("arm64", 23000), ("x86_64", 54000)] {
+            let result = compare_release("0.2.19", data.as_bytes(), arch).unwrap();
+            assert!(result.available);
+            assert_eq!(result.latest_version, "0.10.0");
+            assert_eq!(result.package.unwrap().size, size);
+            assert!(result.notes.contains("支持 Intel"));
+        }
+        for current in ["0.10.0", "1.0.0"] {
+            assert!(
+                !compare_release(current, data.as_bytes(), "arm64")
+                    .unwrap()
+                    .available
+            );
+        }
+    }
+
+    #[test]
+    fn missing_or_incomplete_asset_still_offers_release_page() {
+        let mut release = sample();
+        for (field, value) in [
+            ("state", json!("starter")),
+            ("size", json!(0)),
+            ("name", json!("CorgiBox-v0.9.0-macos-arm64.dmg")),
+        ] {
+            release["assets"][1][field] = value;
+            let info = compare_release("0.2.19", release.to_string().as_bytes(), "arm64").unwrap();
+            assert!(info.available && info.package.is_none());
+            release = sample();
+        }
+    }
+
+    #[test]
+    fn only_stable_official_tags_and_fixed_links() {
+        for invalid in [
+            "0.2.20",
+            "v1.0",
+            "v1.0.0-rc.1",
+            "v1.0.0+dev",
+            "v1.0.0/../../evil",
+            "",
+        ] {
+            let mut release = sample();
+            release["tag_name"] = json!(invalid);
+            assert!(compare_release(CURRENT, release.to_string().as_bytes(), "arm64").is_err());
+        }
+        for flag in ["draft", "prerelease"] {
+            let mut release = sample();
+            release[flag] = json!(true);
+            assert!(compare_release(CURRENT, release.to_string().as_bytes(), "arm64").is_err());
+        }
+        assert!(compare_release(CURRENT, b"<html/>", "arm64").is_err());
+        assert!(AboutLink::Download.url(Some("1.0.0/../evil")).is_err());
+        assert_eq!(
+            AboutLink::Download.url(Some("0.2.20")).unwrap(),
+            format!("{REPO}/releases/tag/v0.2.20")
         );
+        assert_eq!(AboutLink::Project.url(None).unwrap(), REPO);
+        assert_eq!(
+            AboutLink::Releases.url(None).unwrap(),
+            format!("{REPO}/releases/latest")
+        );
+        assert_eq!(
+            AboutLink::Issues.url(None).unwrap(),
+            format!("{REPO}/issues")
+        );
+        assert!(AboutLink::Feedback.url(None).unwrap().contains(&format!(
+            "mailto:hicorgihome@163.com?subject=CorgiBox%20v{CURRENT}"
+        )));
+    }
+
+    #[test]
+    fn unavailable_is_not_up_to_date() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert!(response_error(StatusCode::NOT_FOUND, &headers).contains("公开"));
+        assert!(response_error(StatusCode::FORBIDDEN, &headers).contains("权限"));
+        headers.insert("x-ratelimit-remaining", "0".parse().unwrap());
+        for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::FORBIDDEN] {
+            assert!(response_error(status, &headers).contains("上限"));
+        }
+    }
+
+    #[test]
+    #[ignore = "用本地 GitHub Release 响应验证两个架构"]
+    fn release_fixture() {
+        let data = std::fs::read(std::env::var("CORGIBOX_RELEASE_FIXTURE").unwrap()).unwrap();
+        for arch in ["arm64", "x86_64"] {
+            let release = compare_release("0.2.18", &data, arch).unwrap();
+            let package = release.package.unwrap();
+            println!(
+                "{} {} {}",
+                release.latest_version, package.name, package.size
+            );
+            assert!(release.available && package.size > 0);
+        }
     }
 }

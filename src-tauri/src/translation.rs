@@ -939,6 +939,9 @@ mod tests {
     use crate::storage::TranslationModelConfig;
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
+    const TEST_CREDENTIAL: &str = "fixture-only";
+    const TEST_ENDPOINT: &str = "https://model.example/v1";
+
     #[test]
     fn appends_anthropic_messages_path_once() {
         assert_eq!(
@@ -1020,7 +1023,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let config = TranslationModelConfig {
             base_url: format!("http://{}", listener.local_addr().unwrap()),
-            api_key: "synthetic".into(),
+            api_key: TEST_CREDENTIAL.into(),
             ..Default::default()
         };
         let server = std::thread::spawn(move || {
@@ -1149,29 +1152,31 @@ mod tests {
     fn preserves_existing_key_when_update_leaves_it_empty() {
         let updated = normalize_model_config(
             TranslationModelConfig {
-                api_key: "existing-key".into(),
+                base_url: TEST_ENDPOINT.into(),
+                api_key: TEST_CREDENTIAL.into(),
                 ..Default::default()
             },
-            "https://api.deepseek.com/anthropic".into(),
+            TEST_ENDPOINT.into(),
             "deepseek-flash".into(),
             "auto".into(),
             String::new(),
             None,
         )
         .unwrap();
-        assert_eq!(updated.api_key, "existing-key");
+        assert_eq!(updated.api_key, TEST_CREDENTIAL);
     }
 
     #[test]
     fn changing_endpoint_never_reuses_previous_key() {
         for url in [
-            "https://other.example",
-            "https://api.deepseek.com:8443/anthropic",
-            "https://api.deepseek.com/other",
+            "https://other.example/v1",
+            "https://model.example:8443/v1",
+            "https://model.example/other",
         ] {
             let config = normalize_model_config(
                 TranslationModelConfig {
-                    api_key: "existing".into(),
+                    base_url: TEST_ENDPOINT.into(),
+                    api_key: TEST_CREDENTIAL.into(),
                     ..Default::default()
                 },
                 url.into(),
@@ -1189,15 +1194,15 @@ mod tests {
     #[test]
     fn encrypts_and_decrypts_api_key() {
         let key = [7_u8; 32];
-        let encrypted = encrypt_api_key_with_key("secret-value", &key).unwrap();
+        let encrypted = encrypt_api_key_with_key(TEST_CREDENTIAL, &key).unwrap();
         assert!(encrypted.starts_with("v1:"));
-        assert!(!encrypted.contains("secret-value"));
+        assert!(!encrypted.contains(TEST_CREDENTIAL));
         let payload = STANDARD
             .decode(encrypted.strip_prefix("v1:").unwrap())
             .unwrap();
         assert_eq!(
             decrypt_api_key_with_key(&payload, &key).unwrap(),
-            "secret-value"
+            TEST_CREDENTIAL
         );
     }
 

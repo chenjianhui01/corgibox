@@ -2035,7 +2035,7 @@ select:focus-visible {
 .about-links {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 8px;
 }
@@ -2086,7 +2086,8 @@ select:focus-visible {
 }
 
 .update-release {
-  flex-wrap: wrap;
+  display: grid;
+  min-width: 0;
   gap: 8px;
   padding: 12px 15px;
   border-radius: 8px;
@@ -2103,6 +2104,61 @@ select:focus-visible {
   display: inline-flex;
   gap: 8px;
   align-items: center;
+}
+
+.update-release .version-summary,
+.release-download,
+.release-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+}
+
+.update-release .release-action {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  min-width: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.release-action:hover {
+  text-decoration: underline;
+}
+
+.release-meta,
+.release-download {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.release-download {
+  justify-content: space-between;
+}
+
+.release-download span,
+.release-notes,
+.about-error {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.release-notes {
+  margin: 4px 0;
+  white-space: pre-line;
+  color: var(--text);
+  line-height: 1.65;
+  font-size: 12px;
+}
+
+.about-settings .settings-status {
+  user-select: text;
 }
 
 .settings-actions {

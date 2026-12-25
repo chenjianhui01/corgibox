@@ -5,26 +5,51 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+from pathlib import Path
 
 from build_cache import ROOT, clean
 
 API = "https://api.github.com/repos/chenjianhui01/corgibox"
-SITE = "https://www.corgi2hub.cn/corgibox"
+TOKEN_FILE = Path.home() / ".config" / "corgibox-release" / "github-token"
+
+
+def github_token():
+    token = os.getenv("GITHUB_TOKEN")
+    if not token:
+        try:
+            # 不从工作区读取凭据，不跟随令牌文件的符号链接。
+            folder = TOKEN_FILE.parent.lstat()
+            if (not stat.S_ISDIR(folder.st_mode) or folder.st_uid != os.getuid()
+                    or folder.st_mode & 0o077):
+                raise ValueError("发布凭据目录须由当前用户独占，请检查权限 0700")
+            fd = os.open(TOKEN_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or info.st_mode & 0o077 or info.st_nlink != 1):
+                    raise ValueError("GitHub 凭据须为当前用户独占的普通文件，请检查权限 0600")
+                token = stream.read().decode("ascii").rstrip("\r\n")
+        except FileNotFoundError:
+            raise ValueError("请设置 GITHUB_TOKEN 或配置 ~/.config/corgibox-release/github-token") from None
+        except (OSError, UnicodeDecodeError):
+            raise ValueError("无法读取 GitHub 发布凭据，请检查文件类型、权限和编码") from None
+    if not token or not token.isascii() or not token.isprintable() or " " in token:
+        raise ValueError("GitHub 凭据不可用")
+    return token
 
 
 def get(url):
-    # 不把凭据放入命令行，也不向官网或重定向地址发送 GitHub 凭据。
+    # 凭据仅通过标准输入传给固定仓库的 GitHub API，禁止重定向。
     args = ["curl", "-q", "-fsS", "--http1.1", "--connect-timeout", "8",
             "--max-time", "30", "--retry", "2"]
-    headers = b""
-    if url.startswith(API + "/"):
-        token = os.getenv("GITHUB_TOKEN") or (ROOT / "github-token.txt").read_text().strip()
-        if not token or "\n" in token or "\r" in token:
-            raise ValueError("GitHub 凭据不可用")
-        args.extend(["-H", "@-"])
-        headers = f"Authorization: Bearer {token}\n".encode()
+    if not url.startswith(API + "/"):
+        raise ValueError("只允许访问当前仓库的 GitHub API")
+    token = github_token()
+    args.extend(["-H", "@-"])
+    headers = f"Authorization: Bearer {token}\n".encode()
     return subprocess.check_output([*args, url], input=headers)
 
 
@@ -43,7 +68,7 @@ def release_context():
     return version, commit
 
 
-def verify(version, commit, with_site):
+def verify(version, commit):
     tag = "v" + version
     # 已发布至 v0.2.18 的版本只有 arm64，继续按原归档验证。
     legacy = tuple(map(int, version.split("."))) <= (0, 2, 18)
@@ -76,19 +101,13 @@ def verify(version, commit, with_site):
         if (not asset or asset["state"] != "uploaded" or asset["size"] != file.stat().st_size
                 or asset["digest"] != "sha256:" + sha):
             raise ValueError(f"GitHub 发布文件缺失或校验失败，{file.name}")
-    if with_site:
-        if json.loads(get(f"{SITE}/latest.json"))["version"] != version:
-            raise ValueError("官网版本尚未同步")
-        for checksum, _ in files[1::2]:
-            if get(f"{SITE}/downloads/{checksum.name}") != checksum.read_bytes():
-                raise ValueError("官网校验文件不匹配")
 
 
-def finish(with_site, command):
+def finish(command):
     version, commit = release_context()
     if command:
         subprocess.run(command, cwd=ROOT, check=True)
-    verify(version, commit, with_site)
+    verify(version, commit)
     if (version, commit) != release_context():
         raise ValueError("校验期间版本或提交发生变化")
     print(f"v{version} 正式发布校验通过，开始清理构建缓存。", flush=True)
@@ -98,7 +117,6 @@ def finish(with_site, command):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("publish", "verify"))
-    parser.add_argument("--with-site", action="store_true", help="同时核对官网版本和校验文件")
     argv = sys.argv[1:]
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -106,7 +124,7 @@ if __name__ == "__main__":
     if (args.mode == "publish") != bool(command):
         parser.error("publish 需要在 -- 后指定发布命令，verify 仅校验已发布版本")
     try:
-        finish(args.with_site, command)
+        finish(command)
     except subprocess.CalledProcessError as error:
         sys.exit(f"外部命令执行失败，退出码 {error.returncode}。请检查发布和清理状态。")
     except (OSError, ValueError, KeyError, TypeError) as error:

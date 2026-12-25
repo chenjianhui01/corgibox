@@ -510,12 +510,12 @@ mod tests {
 
     #[test]
     fn redacts_api_keys_and_bearer_tokens() {
-        let input = "Authorization: Bearer secret-token\napi_key=sk-abcdefghijklmnop";
-        let output = redact_sensitive(input);
-
-        assert!(!output.contains("secret-token"));
-        assert!(!output.contains("sk-abcdefghijklmnop"));
-        assert!(output.contains("[REDACTED]"));
+        let sample = "X".repeat(24);
+        let input = format!("Authorization: Bearer {sample}\napi_key={sample}\nsk-{sample}");
+        assert_eq!(
+            redact_sensitive(&input),
+            "Authorization: Bearer [REDACTED]\napi_key=[REDACTED]\n[REDACTED]"
+        );
     }
 
     #[test]

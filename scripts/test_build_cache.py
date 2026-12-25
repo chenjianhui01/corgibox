@@ -107,7 +107,6 @@ class ReleaseTests(unittest.TestCase):
         for f in (intel, self.intel_sum):
             assets.append(dict(name=f.name, state="uploaded", size=f.stat().st_size,
                                digest="sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()))
-        self.site_version = "1.2.3"
         self.commit = "abc"
         self.cleanup = self.mock("clean")
         self.mock("ROOT", new=root)
@@ -122,45 +121,39 @@ class ReleaseTests(unittest.TestCase):
     def get(self, url):
         if "/commits/" in url:
             return json.dumps({"sha": self.commit})
-        if url.endswith("latest.json"):
-            return json.dumps({"version": self.site_version})
-        if url.endswith(".sha256"):
-            return (self.intel_sum if "x86_64" in url else self.checksum).read_bytes()
         return json.dumps(self.info)
 
     def test_publish_then_automatic_cleanup(self):
-        release.finish(True, ["/usr/bin/true"])
+        release.finish(["/usr/bin/true"])
         self.cleanup.assert_called_once_with("clean")
 
     def test_failed_command_retains_cache(self):
         with self.assertRaises(subprocess.CalledProcessError):
-            release.finish(True, ["/usr/bin/false"])
+            release.finish(["/usr/bin/false"])
         self.cleanup.assert_not_called()
 
     def test_draft_prerelease_or_missing_asset_retains_cache(self):
         for update in (dict(draft=True), dict(prerelease=True), dict(assets=[])):
             with patch.dict(self.info, update), self.assertRaises(ValueError):
-                release.finish(False, [])
+                release.finish([])
         self.cleanup.assert_not_called()
 
     def test_missing_intel_package_retains_cache(self):
         with patch.dict(self.info, assets=self.info["assets"][:2]), self.assertRaises(ValueError):
-            release.finish(False, [])
+            release.finish([])
         self.cleanup.assert_not_called()
 
     def test_wrong_digest_or_commit_retains_cache(self):
         with patch.dict(self.info["assets"][0], digest="bad"), self.assertRaises(ValueError):
-            release.finish(False, [])
+            release.finish([])
         self.commit = "different"
         with self.assertRaises(ValueError):
-            release.finish(False, [])
+            release.finish([])
         self.cleanup.assert_not_called()
 
-    def test_incomplete_website_retains_cache_until_retry(self):
-        self.site_version = "1.2.2"
-        with self.assertRaises(ValueError):
-            release.finish(True, [])
+    def test_missing_intel_checksum_retains_cache_until_retry(self):
+        with patch.dict(self.info, assets=self.info["assets"][:-1]), self.assertRaises(ValueError):
+            release.finish([])
         self.cleanup.assert_not_called()
-        self.site_version = "1.2.3"
-        release.finish(True, [])
+        release.finish([])
         self.cleanup.assert_called_once_with("clean")

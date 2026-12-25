@@ -18,21 +18,21 @@ vi.mock("@tauri-apps/api/path", () => pathApi);
 vi.mock("@tauri-apps/plugin-dialog", () => dialogApi);
 
 describe("截图另存为路径", () => {
+  const downloads = "/fixture/Downloads";
+  const fileName = "20261116155640.png";
+  const savePath = `${downloads}/${fileName}`;
+
   beforeEach(() => {
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
       configurable: true,
       value: {},
     });
     pathApi.downloadDir.mockReset();
-    pathApi.downloadDir.mockResolvedValue("/Users/mac/Downloads");
+    pathApi.downloadDir.mockResolvedValue(downloads);
     pathApi.join.mockReset();
-    pathApi.join.mockResolvedValue(
-      "/Users/mac/Downloads/20261116155640.png",
-    );
+    pathApi.join.mockResolvedValue(savePath);
     dialogApi.save.mockReset();
-    dialogApi.save.mockResolvedValue(
-      "/Users/mac/Downloads/20261116155640.png",
-    );
+    dialogApi.save.mockResolvedValue(savePath);
   });
 
   it("使用本地时间生成 14 位时间戳文件名", () => {
@@ -42,17 +42,14 @@ describe("截图另存为路径", () => {
   });
 
   it("默认打开系统下载目录并允许选择其他目录", async () => {
-    const selected = await chooseCaptureSavePath("20261116155640.png");
+    const selected = await chooseCaptureSavePath(fileName);
 
     expect(pathApi.downloadDir).toHaveBeenCalledTimes(1);
-    expect(pathApi.join).toHaveBeenCalledWith(
-      "/Users/mac/Downloads",
-      "20261116155640.png",
-    );
+    expect(pathApi.join).toHaveBeenCalledWith(downloads, fileName);
     expect(dialogApi.save).toHaveBeenCalledWith({
-      defaultPath: "/Users/mac/Downloads/20261116155640.png",
+      defaultPath: savePath,
       filters: [{ name: "PNG 图片", extensions: ["png"] }],
     });
-    expect(selected).toBe("/Users/mac/Downloads/20261116155640.png");
+    expect(selected).toBe(savePath);
   });
 });
