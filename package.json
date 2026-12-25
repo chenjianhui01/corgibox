@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "pnpm notices:check && tsc --noEmit && vite build",
+    "notices:check": "python3 -B scripts/license_notices.py",
+    "notices:generate": "python3 -B scripts/license_notices.py --write",
     "test": "python3 scripts/build_cache.py prune && vitest run",
     "test:watch": "vitest",
     "tauri": "python3 scripts/build_cache.py prune && tauri",

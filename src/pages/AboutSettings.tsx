@@ -2,6 +2,7 @@ import {
   ArrowUpCircle,
   ExternalLink,
   Github,
+  ScrollText,
   Mail,
   MessageSquare,
   Power,
@@ -199,6 +200,15 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             onClick={() => void open("releases")}
           >
             <ExternalLink size={14} /> 版本发布页
+          </button>
+          <button
+            type="button"
+            className="icon-text-button"
+            data-setting="licenses"
+            title="使用文本编辑打开随应用附带的许可和源码获取说明"
+            onClick={() => void open("licenses")}
+          >
+            <ScrollText size={15} /> 第三方开源许可
           </button>
         </div>
       </section>

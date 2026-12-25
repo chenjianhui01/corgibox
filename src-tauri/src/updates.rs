@@ -175,6 +175,37 @@ impl AboutLink {
     }
 }
 
+// 只允许打开随安装包签名的固定文本，不接受前端提供的路径或程序名。
+#[tauri::command]
+pub async fn open_license_notices(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = app.path().resource_dir().map_err(|_| "无法定位应用资源目录")?;
+    let file = dir.join("THIRD_PARTY_NOTICES.txt");
+    #[cfg(debug_assertions)]
+    let file = if file.is_file() {
+        file
+    } else {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("THIRD_PARTY_NOTICES.txt")
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        if !file.is_file() {
+            return Err("找不到第三方许可文件，请重新安装柯基盒".to_owned());
+        }
+        let ok = std::process::Command::new("/usr/bin/open")
+            .args(["-b", "com.apple.TextEdit"])
+            .arg(file)
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            Ok(())
+        } else {
+            Err("无法打开第三方许可文件，可在应用包 Contents/Resources 中查看 THIRD_PARTY_NOTICES.txt".to_owned())
+        }
+    })
+    .await
+    .map_err(|_| "打开第三方许可文件失败，请重试".to_owned())?
+}
+
 #[tauri::command]
 pub async fn open_about_link(link: AboutLink, version: Option<String>) -> Result<(), String> {
     let url = link.url(version.as_deref())?;

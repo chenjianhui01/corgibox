@@ -93,6 +93,14 @@ it("检查期间防重入，发现新版可跳转，网络失败保留上次可�
   expect(screen.queryByText("前往 GitHub 下载")).toBeNull();
 });
 
+it("本机打开许可，不传路径或查询网络，失败时提示用户", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce("无法打开第三方许可文件");
+  render(<Screen />);
+  fireEvent.click(screen.getByRole("button", { name: "第三方开源许可" }));
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("open_license_notices");
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法打开第三方许可文件");
+});
+
 it("反馈入口只调用邮件动作，打开失败可手动使用邮箱", async () => {
   vi.mocked(invoke).mockRejectedValueOnce("无法打开邮件客户端");
   render(<Screen />);

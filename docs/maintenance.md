@@ -9,6 +9,12 @@
 - 准备好 Xcode 工具链和项目依赖后，首次构建两个架构需执行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`。运行 `pnpm package:macos` 生成两套 DMG 和配套的 SHA-256 文件，输出到 `src-tauri/target/installers/`。单独构建可用 `pnpm package:macos arm64` 或 `pnpm package:macos x86_64`。
 - 最低系统版本由 `src-tauri/tauri.conf.json` 中的 `bundle.macOS.minimumSystemVersion` 控制。打包时核验应用声明以及三个可执行文件的架构、最低版本和签名。仅重打包已有应用时可加 `--built`，此选项不会重新编译代码。
 
+## 分发许可与图像
+
+`pnpm build` 在编译前检查[素材清单](assets.md)、前端已安装依赖与锁文件、双架构 Rust 依赖、[第三方清单](third-party.md)和许可全文。需先执行 `pnpm install --frozen-lockfile`，首次解析 Rust 依赖可能需要联网。许可资源已纳入 Tauri 的 bundle 配置。
+
+应用包内的 `Contents/Resources/THIRD_PARTY_NOTICES.txt` 受签名保护。签名后、使用 `--built` 重打包及解开 PKG 后均须与仓库中对应文件逐字节一致。更换正式版时请同步更新首页的下载地址、校验命令与对应版本的许可链接。
+
 ## 签名和构建路径
 
 普通开发可用 `pnpm tauri dev`。本机签名构建需要名为 `CorgiBox Local Signing` 的本地签名身份。首次配置前请审阅 `scripts/setup_local_signing.sh`，该脚本会创建专用钥匙串并添加本机证书信任。不要上传证书私钥、口令或钥匙串。此方式只用于本地签名，不能替代 Apple Developer ID 和公证。

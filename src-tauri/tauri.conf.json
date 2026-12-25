@@ -34,6 +34,7 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "resources": ["THIRD_PARTY_NOTICES.txt"],
     "macOS": { "minimumSystemVersion": "14.0" },
     "externalBin": ["binaries/vision-ocr", "binaries/screen-capture-selection"],
     "icon": [

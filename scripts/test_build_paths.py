@@ -46,6 +46,9 @@ class BuildPathsTests(unittest.TestCase):
             app = Path(tmp) / "CorgiBox.app"
             parent = app / "Contents/MacOS"
             parent.mkdir(parents=True)
+            notices = parent.parent / "Resources/THIRD_PARTY_NOTICES.txt"
+            notices.parent.mkdir()
+            notices.write_bytes((package_macos.ROOT / "src-tauri" / notices.name).read_bytes())
             info = {"CFBundleIdentifier": package_macos.IDENTIFIER,
                     "CFBundleShortVersionString": package_macos.VERSION,
                     "LSMinimumSystemVersion": package_macos.MINIMUM}

@@ -147,8 +147,9 @@ export function useAutomaticUpdates() {
 }
 
 export function openAboutLink(
-  link: "feedback" | "download" | "project" | "issues" | "releases",
+  link: "feedback" | "download" | "project" | "issues" | "releases" | "licenses",
 ) {
+  if (link === "licenses") return invoke<void>("open_license_notices");
   return invoke<void>(
     "open_about_link",
     link === "download"

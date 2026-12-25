@@ -560,6 +560,12 @@ export const entries: readonly Entry[] = [
   },
   {
     tab: "about",
+    id: "licenses",
+    label: "第三方开源许可",
+    aliases: "许可证 版权声明 授权 第三方依赖 源码获取 MIT license notices",
+  },
+  {
+    tab: "about",
     id: "issues",
     label: "GitHub Issues",
     aliases: "提交问题 反馈 建议 Bug",

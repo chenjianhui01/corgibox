@@ -30,7 +30,15 @@ def read(*args):
     return subprocess.check_output(args, text=True, cwd=ROOT).strip()
 
 
+def verify_notices(app):
+    expected = ROOT / "src-tauri/THIRD_PARTY_NOTICES.txt"
+    bundled = app / "Contents/Resources" / expected.name
+    if not bundled.is_file() or not expected.stat().st_size or bundled.read_bytes() != expected.read_bytes():
+        raise ValueError("应用内第三方许可文件缺失或内容不一致")
+
+
 def verify_app(app, arch):
+    verify_notices(app)
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     for key, expected in (("CFBundleIdentifier", IDENTIFIER), ("CFBundleShortVersionString", VERSION),
                           ("LSMinimumSystemVersion", MINIMUM)):
@@ -122,6 +130,8 @@ def main():
             parser.error("--verify-app 需要指定架构")
         verify_app(args.verify_app.resolve(), args.arch)
         return
+    if args.built:
+        run("pnpm", "notices:check")
     host = re.search(r"^host: (.+)$", read("rustc", "-vV"), re.M).group(1)
     for arch in (TRIPLES if args.arch == "all" else [args.arch]):
         if not args.built:

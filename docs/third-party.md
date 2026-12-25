@@ -1,6 +1,6 @@
 # 第三方依赖许可清单
 
-此表列出当前锁文件在 macOS 两种架构下解析出的 Rust 依赖，以及前端生产依赖。Rust 列表包含构建工具和开发依赖，实际安装包中的组件可能更少。清单保留各包声明的许可表达式。分发时还需核对实际使用的组件、版权声明、许可文本和附带资料。
+此表列出当前锁文件在 macOS 两种架构下解析出的 Rust 依赖，以及前端生产依赖。Rust 列表包含构建工具和开发依赖，实际安装包中的组件可能更少。清单保留各包声明的许可表达式。[随包声明](../src-tauri/THIRD_PARTY_NOTICES.txt)列出组件索引、源码获取地址、版权及许可文本。多个组件的相同文本合并存放，通过编号引用。此清单也覆盖 v0.2.20 的锁定依赖。
 
 ## 前端生产依赖
 
@@ -390,3 +390,10 @@ pnpm licenses list --prod --json
 cargo metadata --locked --manifest-path src-tauri/Cargo.toml --format-version 1 --filter-platform aarch64-apple-darwin
 cargo metadata --locked --manifest-path src-tauri/Cargo.toml --format-version 1 --filter-platform x86_64-apple-darwin
 ```
+
+## 声明来源
+
+- 生成脚本从 pnpm 生产依赖及双架构 Cargo 解析结果中收集 LICENSE、NOTICE、COPYRIGHT 等文件，包含嵌套许可。带 MPL-2.0 声明的包提供版本固定的源码包链接和许可文本。参见 [Mozilla 指引](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)。
+- 部分 Rust 子包未附独立许可。objc2 系列依据[上游说明](https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md)保留[上游原文](licenses/objc2.md)，另附 [MIT 条款和项目署名](licenses/objc2-MIT.txt)。alloc-stdlib 复用同一上游项目 alloc-no-stdlib 的 BSD 文本，selectors 使用 cssparser 包含的 MPL 2.0 全文。
+- tauri-plugin 与前端 plugin-dialog 分别补入 Tauri 主包、同版本 Rust 对话框插件的许可。仅含许可表达式的构建辅助包 static_vcruntime 补入标准 Apache 2.0 条款。补充规则在 [生成脚本](../scripts/license_notices.py) 中维护。
+- 更新依赖时先复核许可、版权和源码要求，再更新上表并运行 `pnpm notices:generate`。复核生成差异后运行 `pnpm notices:check`。该检查验证版本、声明和文件一致性，新增组件仍需人工确认分发条件。

@@ -252,6 +252,7 @@ pub fn run() {
             commands::app_info,
             updates::check_for_updates,
             updates::open_about_link,
+            updates::open_license_notices,
             settings::runtime_diagnostics,
             commands::request_screen_capture_permission,
             commands::open_screen_capture_settings,
