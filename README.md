@@ -1,24 +1,29 @@
 # 柯基盒 · CorgiBox
 
-一款免费的 macOS 菜单栏工具。按 `F1` 截图，直接标注、提取文字或翻译。按 `⌃⌥空格` 搜索刚复制过的文本和图片。
+**macOS 14+** · Apple Silicon 与 Intel · 完全免费
+
+柯基盒是一款 macOS 菜单栏工具。按 `F1` 截图，直接标注、提取文字或翻译。按 `⌃⌥空格` 搜索刚复制过的文本和图片。
 
 [版本发布页](https://github.com/chenjianhui01/corgibox/releases) · [使用指南](docs/usage.md) · [开发与贡献](CONTRIBUTING.md) · [隐私与安全反馈](SECURITY.md)
 
 ## 安装
 
-需要 macOS 14 或更高版本。请从 [Releases](https://github.com/chenjianhui01/corgibox/releases) 选择包含安装包的正式版。若页面上只有源码标签，可按[贡献指南](CONTRIBUTING.md)从源码运行。
+当前正式版为 [v0.2.20](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.20)。也可按[贡献指南](CONTRIBUTING.md)从源码运行。
 
 在苹果菜单选择「关于本机」，按芯片类型下载同一版本的 DMG 和对应的 `.sha256` 文件。
 
-| 关于本机 | 安装包文件名结尾 |
-| --- | --- |
-| Apple M 系列芯片 | `-macos-arm64.dmg` |
-| Intel 处理器 | `-macos-x86_64.dmg` |
+| 关于本机 | 安装包 | 校验文件 |
+| --- | --- | --- |
+| Apple M 系列芯片 | [Apple Silicon · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-x86_64.dmg.sha256) |
 
-在下载目录执行校验。以下以 v0.2.20 的 Apple Silicon 安装包为例，其他版本或架构请替换文件名。
+在下载目录中，按芯片类型选择对应的一条命令，确认结果为 `OK`。
 
 ```sh
+# Apple Silicon
 shasum -a 256 -c CorgiBox-v0.2.20-macos-arm64.dmg.sha256
+# Intel
+shasum -a 256 -c CorgiBox-v0.2.20-macos-x86_64.dmg.sha256
 ```
 
 确认来源和校验结果后退出旧版，打开 DMG，双击 PKG。安装器会检查系统和芯片，应用安装在 `/Applications/CorgiBox.app`。当前安装包未使用 Apple Developer ID 签名和公证，macOS 可能拦截安装。请勿关闭系统安全保护。
@@ -38,11 +43,12 @@ shasum -a 256 -c CorgiBox-v0.2.20-macos-arm64.dmg.sha256
 
 **分享前请留意**，标注历史可能保留可编辑原图。请分享已遮挡的导出图，并重新打开检查。OCR 在本机运行，在线翻译会把待翻译文本发给你配置的服务商。处理敏感内容时可以暂停剪贴板监听。
 
-## 当前进度
+## 版本与更新
 
-- `main` 是开发主线。已完成 Git 历史邮箱脱敏、签名构建路径重映射和双架构打包检查。历史标签对应当时的源码，与当前开发版可能不同。
-- 从 [v0.2.20](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.20) 起，应用通过 GitHub Releases 检查更新，可手动检查或开启每日自动检查。仓库私有或尚无正式版时，应用无法匿名获取最新版本。v0.2.19 及更早版本使用的官网已停用，升级时请手动安装新版。
-- v0.2.20 提供 Apple Silicon 和 Intel 两种架构的安装包及独立的 SHA-256 校验文件。仍需补充 Intel 真机和 macOS 14 下的完整安装测试，并在公开前复核素材授权。
+- **v0.2.19 及更早版本**使用的官网已停用，请手动安装新版。
+- 从 v0.2.20 起，可在「设置 → 关于」手动检查 GitHub Releases，也可开启每日自动检查。自动检查默认关闭。仓库私有期间，下载需要登录有访问权限的 GitHub 账号，应用无法匿名查询版本。
+- `main` 为开发主线。当前开发版新增「设置 → 关于 → 第三方开源许可」，可离线查看。已发布的 v0.2.20 用户请直接查阅[该版本依赖的许可声明](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
+- Intel 版已在 Apple Silicon 上通过 Rosetta 验证，仍需补充 Intel 真机和 macOS 14 真机安装测试。
 
 ## 反馈与参与
 
@@ -55,4 +61,4 @@ shasum -a 256 -c CorgiBox-v0.2.20-macos-arm64.dmg.sha256
 
 ## 许可
 
-CorgiBox 的原创代码采用 [MIT 许可证](LICENSE)。分发时请保留版权和许可声明。第三方依赖遵循各自的许可，详情见[依赖清单](docs/third-party.md)。参考图片、图标和名称的使用需另行确认相关权利。
+柯基盒的原创代码采用 [MIT 许可证](LICENSE)，允许商用和修改，分发时请保留版权和许可声明。图像、图标和 Logo 的使用范围见[素材说明](docs/assets.md)。第三方组件适用各自的许可，详见[依赖清单](docs/third-party.md)及[完整声明与源码获取方式](src-tauri/THIRD_PARTY_NOTICES.txt)。
