@@ -1,66 +1,106 @@
-# 柯基盒 · CorgiBox
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="96" height="96" alt="柯基盒应用图标">
+</p>
 
-**macOS 14+** · Apple Silicon 与 Intel · 完全免费
+<h1 align="center">柯基盒 · CorgiBox</h1>
 
-柯基盒是一款 macOS 菜单栏工具。按 `F1` 截图，直接标注、提取文字或翻译。按 `⌃⌥空格` 搜索刚复制过的文本和图片。
+<p align="center">
+  常驻 Mac 菜单栏，帮你截长图、提取文字、找回复制过的内容。<br>
+  <strong>完全免费</strong> · macOS 14 及以上 · Apple Silicon 与 Intel
+</p>
 
-[版本发布页](https://github.com/chenjianhui01/corgibox/releases) · [使用指南](docs/usage.md) · [开发与贡献](CONTRIBUTING.md) · [隐私与安全反馈](SECURITY.md)
+<p align="center">
+  <a href="#下载与安装">下载安装</a> ·
+  <a href="docs/usage.md">使用指南</a> ·
+  <a href="https://github.com/chenjianhui01/corgibox/releases">版本记录</a> ·
+  <a href="https://github.com/chenjianhui01/corgibox/issues">问题反馈</a>
+</p>
 
-## 安装
+## 用柯基盒做什么
 
-当前正式版为 [v0.2.21](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.21)。也可按[贡献指南](CONTRIBUTING.md)从源码运行。
+| 场景 | 操作 |
+| --- | --- |
+| **截图与标注** | 按 `F1`，单击窗口或拖动框选。用箭头、自动序号和荧光笔标出重点，双击选区空白处即可复制。 |
+| **滚动长截图** | 按 `⌃⌥L` 框选网页或聊天记录，向上或向下滚动。首次拼接后锁定方向，可实时预览、暂停或撤销上一段。 |
+| **本地文字识别** | 按 `⌃⌥O` 框选图片中的文字，在本机识别。只想复制文字时，用 `⌃⌥⇧O` 启动静默 OCR。 |
+| **多语言翻译** | 在截图工具栏点击翻译，并排对照原文和译文。支持中文、英语、日语、韩语等 11 种语言选项，可自定义术语表。 |
+| **剪贴板历史** | 按 `⌃⌥空格` 搜索复制过的文字和图片。单击记录再次复制，悬停后点「预览」可选取部分文字或放大图片。 |
+| **桌面贴图** | 把截图贴在桌面上，边看边操作。滚轮缩放，双击恢复原始尺寸，右键可继续标注或识别文字。 |
+| **保持唤醒** | 演示时让屏幕常亮，下载时仅保持 Mac 运行。右键点击菜单栏图标，选择时长或指定结束时间。 |
 
-在苹果菜单选择「关于本机」，按芯片类型下载同一版本的 DMG 和对应的 `.sha256` 文件。
+`⌃` 是 Control，`⌥` 是 Option，`⇧` 是 Shift。快捷键可在「设置 → 快捷键」中修改。
 
-| 关于本机 | 安装包 | 校验文件 |
+## 下载与安装
+
+从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.21](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.21) 安装包和对应的校验文件。
+
+| 关于本机显示 | 下载安装包 | SHA-256 校验文件 |
 | --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg.sha256) |
+| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg.sha256) |
 
-在下载目录中，按芯片类型选择对应的一条命令，确认结果为 `OK`。
+<details>
+<summary>如何校验安装包？</summary>
+
+将 DMG 和对应的 `.sha256` 文件放在同一目录。在终端进入该目录，按芯片类型执行其中一条命令。
 
 ```sh
 # Apple Silicon
 shasum -a 256 -c CorgiBox-v0.2.21-macos-arm64.dmg.sha256
+
 # Intel
 shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 ```
 
-确认来源和校验结果后退出旧版，打开 DMG，双击 PKG。安装器会检查系统和芯片，应用安装在 `/Applications/CorgiBox.app`。当前安装包未使用 Apple Developer ID 签名和公证，macOS 可能拦截安装。请勿关闭系统安全保护。
+结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。
+
+</details>
+
+1. 确认下载来源和校验结果后，退出正在运行的旧版柯基盒。
+2. 打开 DMG，双击其中的 PKG。安装器会检查系统版本和芯片类型。
+3. 从「应用程序」打开 CorgiBox。首次截图时按系统提示授予屏幕录制权限。
+
+> **安装提示**　当前安装包尚未使用 Apple Developer ID 签名，也未经过 Apple 公证。macOS 可能拦截安装，请勿关闭系统安全保护。
+>
+> Intel 版已在 Apple Silicon 上通过 Rosetta 验证，尚未完成 Intel 真机和 macOS 14 真机安装测试。
 
 ## 第一次使用
 
-| 操作 | 默认快捷键或入口 |
-| --- | --- |
-| 框选、单击窗口、标注、贴图及本地 OCR | `F1`，功能键模式下可尝试 `fn + F1` |
-| 全屏截图 | `⌃⌥F` |
-| 长截图 | `⌃⌥L`，选区后向上或向下滚动，首次识别后锁定方向 |
-| 剪贴板快速面板 | `⌃⌥空格`，单击复制，悬停后可预览 |
-| 翻译 | 在「设置 → 翻译」配置模型服务，支持 11 种语言 |
-| 保持唤醒 | 右键点击菜单栏图标，选择屏幕常亮或仅保持 Mac 运行 |
+- **试试截图**　按 `F1` 框选，按 `⌃⌥F` 截取全屏。若 `F1` 只调节亮度，请试试 `fn + F1`。可在「设置 → 通用」重新检查权限。
+- **查找之前的内容**　在主窗口按 `⌘F` 搜索截图和剪贴板历史，可按来源应用、内容类型筛选。选中记录后按空格预览，按 `⌘C` 复制。
+- **配置翻译**　在「设置 → 翻译」填写服务地址、模型和 API Key。截图和本地 OCR 无需配置模型。在线翻译会将待翻译文本发送给所选服务商，服务商可能另行收费。
 
-首次截图时按系统提示授予屏幕录制权限。可在「设置 → 通用」重新检查权限，在「设置 → 快捷键」修改冲突的组合键。
+### 隐私与分享
 
-**分享前请留意**，标注历史可能保留可编辑原图。请分享已遮挡的导出图，并重新打开检查。OCR 在本机运行，在线翻译会把待翻译文本发给你配置的服务商。处理敏感内容时可以暂停剪贴板监听。
+截图、历史记录和 OCR 在本机处理。可在「设置 → 剪贴板」排除指定应用。由于来源识别可能有误，复制密码等敏感内容前，建议先从菜单栏暂停剪贴板监听。
 
-## 版本与更新
+分享前请用**实色遮挡**覆盖敏感区域，导出后重新打开确认。编辑历史可能保留未遮挡的原图，请只分享检查过的导出文件。
 
-- **v0.2.19 及更早版本**使用的官网已停用，请手动安装新版。
-- 从 v0.2.20 起，可在「设置 → 关于」手动检查 GitHub Releases，也可开启每日自动检查。自动检查默认关闭。仓库私有期间，下载需要登录有访问权限的 GitHub 账号，应用无法匿名查询版本。
-- 从 v0.2.21 起，打开「设置 → 关于 → 第三方开源许可」，可离线查看。已发布的 v0.2.20 用户请直接查阅[该版本依赖的许可声明](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
-- Intel 版已在 Apple Silicon 上通过 Rosetta 验证，仍需补充 Intel 真机和 macOS 14 真机安装测试。
+## 更新与反馈
 
-## 反馈与参与
+在「设置 → 关于」手动检查更新，也可开启每日自动检查。自动检查默认关闭，应用不会自动下载安装包。
 
-使用问题和功能建议可提交至 [GitHub Issues](https://github.com/chenjianhui01/corgibox/issues)。涉及隐私或安全的问题请先阅读 [安全反馈说明](SECURITY.md)。也可以从「设置 → 关于 → 问题反馈」撰写邮件。
+<details>
+<summary>检查更新失败，或正在使用较早版本？</summary>
 
-- 从 `main` 创建 `feature/*` 功能分支或 `fix/*` 修复分支，验证后合入主线。详见[贡献指南](CONTRIBUTING.md)。
-- [使用指南](docs/usage.md) 介绍完整操作、历史记录和当前限制。
-- [维护与发布](docs/maintenance.md) 介绍双架构打包、校验、发布后自动同步 `main` 和缓存管理。
-- [技术设计](docs/corgibox-design.md) · [决策记录](docs/decisions.md) · [参考项目](research/open-source-references.md) · [早期实施计划](docs/superpowers/plans/2026-11-11-foundation.md)
+- 遇到「GitHub 请求已达上限」时，可稍后重试，或直接访问[版本发布页](https://github.com/chenjianhui01/corgibox/releases)。
+- 仓库私有期间，应用的匿名请求无法读取发布信息。请在浏览器中登录有访问权限的 GitHub 账号后下载。
+- v0.2.19 及更早版本使用的官网已停用，请从本页手动下载并安装新版。
+
+</details>
+
+使用问题或功能建议可提交至 [GitHub Issues](https://github.com/chenjianhui01/corgibox/issues)，也可通过「设置 → 关于 → 问题反馈」发送邮件。涉及隐私或安全的问题，请按[安全反馈说明](SECURITY.md)私下联系。
+
+## 开发与贡献
+
+从源码运行或提交改动，请先阅读[贡献指南](CONTRIBUTING.md)。从 `main` 创建 `feature/*` 或 `fix/*` 分支，验证后合入主线。
+
+[维护与发布](docs/maintenance.md) · [技术设计](docs/corgibox-design.md) · [决策记录](docs/decisions.md) · [参考项目](research/open-source-references.md) · [早期实施计划](docs/superpowers/plans/2026-11-11-foundation.md)
 
 ## 许可
 
-当前主线的原创代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。再分发时请附上许可证，保留适用的版权和 [NOTICE](NOTICE) 声明，并在修改过的文件中注明变更。已发布版本的许可见各自的版本标签，例如 [v0.2.21](https://github.com/chenjianhui01/corgibox/blob/v0.2.21/LICENSE)。
+主线原创代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。再分发时请附上许可证，保留适用的版权和 [NOTICE](NOTICE) 声明，并在修改过的文件中注明变更。已发布版本以各自标签中的许可为准，例如 [v0.2.21 的 MIT 许可证](https://github.com/chenjianhui01/corgibox/blob/v0.2.21/LICENSE)。
 
-图像、图标和 Logo 的使用范围见[素材说明](docs/assets.md)。第三方组件适用各自的许可，详见[依赖清单](docs/third-party.md)及[完整声明与源码获取方式](src-tauri/THIRD_PARTY_NOTICES.txt)。
+图像、图标和 Logo 的使用范围见[素材说明](docs/assets.md)。第三方组件适用各自的许可，详见[依赖清单](docs/third-party.md)和[完整声明与源码获取方式](src-tauri/THIRD_PARTY_NOTICES.txt)。
+
+从 v0.2.21 起，可在「设置 → 关于 → 第三方开源许可」离线查看随包声明。v0.2.20 用户可查阅[该版本的第三方许可](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
