@@ -244,7 +244,32 @@ export interface TranslationDeltaEvent {
 
 export type ClipboardIntervalMs = 500 | 1000;
 
+export type AwakeMode = "display" | "system";
+export interface AwakePreferences {
+  mode: AwakeMode;
+  minutes: number;
+  indicator: boolean;
+  remind: boolean;
+  notifyOnExpiry: boolean;
+  protect: boolean;
+  threshold: number;
+  onLock: "keep" | "system" | "stop";
+  stopOnUnplug: boolean;
+  longReminder: boolean;
+}
+export interface AwakeStatus {
+  mode: AwakeMode | null;
+  selected: AwakeMode;
+  choice: AwakeMode | null;
+  lastEnd: {at:string;reason:string} | null;
+  batteryWarning: boolean;
+  secondsLeft: number | null;
+  until: string | null;
+  error: string | null;
+}
+
 export interface ShortcutSettings {
+  keepAwake: string;
   quickPanel: string;
   regionCapture: string;
   windowCapture: string;
@@ -286,6 +311,7 @@ export interface AppSettings {
   clipboardIntervalMs: ClipboardIntervalMs;
   trayClick: "main" | "capture" | "quickPanel";
   trayHiddenItems: string[];
+  keepAwake: AwakePreferences;
   clipboardPaused: boolean;
   clipboardExcludedApps?: string[];
   historyAutoCleanupDays: number;

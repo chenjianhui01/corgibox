@@ -18,6 +18,20 @@ describe("应用外壳", () => {
     act(() => events.get("navigate")?.("translation"));
     expect(await screen.findByDisplayValue("draft")).toHaveFocus();
   });
+  it("保持唤醒菜单能分别定位自定义时长和指定时刻", async () => {
+    render(<App />);
+    act(() => events.get("navigate")?.("awake-custom"));
+    expect(await screen.findByLabelText("自定义小时数")).toBeVisible();
+    expect(screen.getByLabelText("自定义分钟数")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "保持唤醒", pressed: true }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "通用" }));
+    act(() => events.get("navigate")?.("awake-until"));
+    expect(await screen.findByLabelText("结束小时")).toBeVisible();
+    expect(screen.getByLabelText("结束分钟")).toBeVisible();
+    expect(screen.queryByLabelText("自定义分钟数")).toBeNull();
+  });
   it("可以在活动列表和日志页面之间切换", async () => {
     render(<App />);
 

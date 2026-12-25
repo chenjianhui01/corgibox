@@ -8,12 +8,25 @@ const api = vi.hoisted(() => {
     clipboardIntervalMs: 1000,
     trayClick: "main",
     trayHiddenItems: [],
+    keepAwake: {
+      mode: "display",
+      minutes: 60,
+      indicator: true,
+      remind: false,
+      notifyOnExpiry: false,
+      protect: true,
+      threshold: 15,
+      onLock: "keep",
+      stopOnUnplug: false,
+      longReminder: true,
+    },
     clipboardPaused: false,
     historyAutoCleanupDays: 0,
     historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
     historyPreserveFavorites: true,
     historyPreservePinned: true,
     shortcuts: {
+      keepAwake: "",
       quickPanel: "Control+Alt+Space",
       regionCapture: "F1",
       windowCapture: "",
@@ -445,7 +458,7 @@ describe("设置页", () => {
 
   it("右键菜单默认全选，按菜单顺序保存隐藏项，保留左键行为与快捷键", async () => {
     render(<SettingsView />);
-    await screen.findByText("已选 12/12 项");
+    await screen.findByText("已选 13/13 项");
     const save = screen.getByRole("button", { name: "保存设置" });
     const capture = screen.getByRole("checkbox", { name: "截图" });
     const pins = screen.getByRole("checkbox", { name: "桌面贴图" });
@@ -453,7 +466,7 @@ describe("设置页", () => {
     expect(save).toBeDisabled();
     fireEvent.click(pins);
     fireEvent.click(capture);
-    expect(screen.getByText("已选 10/12 项")).toBeVisible();
+    expect(screen.getByText("已选 11/13 项")).toBeVisible();
     expect(api.updateAppSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("radio", { name: "截图" }));
     fireEvent.click(save);
@@ -478,14 +491,14 @@ describe("设置页", () => {
       trayHiddenItems: ["logs"],
     });
     render(<SettingsView />);
-    await screen.findByText("已选 11/12 项");
+    await screen.findByText("已选 12/13 项");
     expect(
       screen.getByRole("checkbox", { name: "日志与诊断" }),
     ).not.toBeChecked();
     fireEvent.click(screen.getByText("全部显示"));
     expect(screen.getByText("全部显示")).toBeDisabled();
     fireEvent.click(screen.getByText("全部隐藏"));
-    expect(screen.getByText("已选 0/12 项")).toBeVisible();
+    expect(screen.getByText("已选 0/13 项")).toBeVisible();
     expect(screen.getByText("全部隐藏")).toBeDisabled();
     api.updateAppSettings.mockRejectedValueOnce("无法更新菜单");
     const save = screen.getByRole("button", { name: "保存设置" });
@@ -507,11 +520,57 @@ describe("设置页", () => {
           "pins",
           "quick",
           "pause",
+          "awake",
           "logs",
           "about",
         ],
       }),
     );
+  });
+  it("保持唤醒单独保存和恢复默认，保留通用页菜单草稿", async () => {
+    render(<SettingsView />);
+    const tray = await screen.findByRole("checkbox", { name: "保持唤醒" });
+    expect(screen.queryByLabelText("默认持续时间")).toBeNull();
+    fireEvent.click(tray);
+    fireEvent.click(screen.getByRole("button", { name: "保持唤醒" }));
+    expect(screen.queryByText("启动与运行")).toBeNull();
+    const duration = screen.getByLabelText("默认持续时间");
+    fireEvent.change(duration, { target: { value: "120" } });
+    fireEvent.click(screen.getByText("恢复本页默认"));
+    expect(duration).toHaveValue("60");
+    fireEvent.change(duration, { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
+    await screen.findByText("已保存保持唤醒设置");
+    expect(api.updateAppSettings).toHaveBeenLastCalledWith({
+      ...api.defaultSettings,
+      keepAwake: { ...api.defaultSettings.keepAwake, minutes: 30 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /通用/ }));
+    expect(
+      screen.getByRole("checkbox", { name: "保持唤醒" }),
+    ).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "保存设置" })).toBeEnabled();
+  });
+  it("搜索低电量保护定位保持唤醒页，右键菜单搜索仍定位通用页", async () => {
+    render(<SettingsView />);
+    await screen.findByText("启动与运行");
+    const search = screen.getByLabelText("搜索设置");
+    fireEvent.change(search, { target: { value: "低电量保护" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(
+      screen.getByRole("button", { name: "保持唤醒", pressed: true }),
+    ).toBeVisible();
+    expect(
+      screen.getByLabelText("低电量阈值").closest("[data-setting]"),
+    ).toHaveClass("setting-located");
+    fireEvent.change(search, { target: { value: "右键 保持唤醒" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(
+      screen.getByRole("button", { name: "通用", pressed: true }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "保持唤醒" }).closest("label"),
+    ).toHaveClass("setting-located");
   });
   it("分类保存只应用当前页的值并保留其他草稿", async () => {
     render(<SettingsView />);

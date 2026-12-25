@@ -9,6 +9,10 @@ pub struct NativeSelectionState {
 }
 
 impl NativeSelectionState {
+    pub(crate) fn active(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
     pub(crate) fn try_begin(&self) -> bool {
         self.running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

@@ -433,6 +433,7 @@ pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
             intent.query_value()
         ),
     );
+    crate::keep_awake::hide_notice_for_capture(&app);
     let restore_main_window = hide_main_window(&app);
     let _ = store.append(
         LogLevel::Info,

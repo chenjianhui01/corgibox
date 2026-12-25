@@ -1017,7 +1017,7 @@ html.quick-panel-root,
   min-height: 58px;
 }
 @media (max-height: 720px) {
-  .settings-body:is([data-tab="general"], [data-tab="shortcuts"])
+  .settings-body:is([data-tab="general"], [data-tab="awake"], [data-tab="shortcuts"])
     .settings-section {
     padding: 14px 16px;
     gap: 10px;
@@ -1353,3 +1353,61 @@ html.quick-panel-root,
   height: 17px;
   flex-shrink: 0;
 }
+
+.awake-session {
+  background:var(--background);
+  border:1px solid var(--border);
+  border-radius:9px;
+  padding:14px 16px;
+  display:grid;
+  gap:12px;
+}
+.awake-row,.awake-editor,.awake-options,.awake-options>div,.awake-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+}
+.awake-row {justify-content:space-between}
+.awake-state {display:grid;gap:4px;}
+.awake-state strong {display:flex;align-items:center;gap:8px;font-size:13px}
+.awake-state i {width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.awake-state i.on {background:var(--success)}
+.awake small {font-size:11px;line-height:1.6;color:var(--muted)}
+.awake-state small {font-variant-numeric:tabular-nums}
+.awake-actions {border-top:1px solid var(--border);padding-top:10px;gap:4px 16px}
+.awake-actions button {padding:3px 0;border:0;background:none;color:var(--accent-strong);font-size:12px;font-weight:550}
+.awake-actions button:hover,.awake-actions button[aria-pressed=true]{text-decoration:underline}
+.awake-defaults {display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+.awake-defaults label {display:grid;gap:6px;font-size:12px;font-weight:550;color:var(--muted)}
+.awake-editor label,.awake-options label {display:flex;align-items:center;gap:6px;font-size:12px}
+.awake-options {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:850px){.awake-options {grid-template-columns:repeat(auto-fit,minmax(165px,1fr))}}
+.awake-target {flex-basis:100%;font-variant-numeric:tabular-nums}
+.awake-target strong {color:var(--text)}
+.awake .awake-warning {color:var(--accent-strong)}
+.awake-last {font-variant-numeric:tabular-nums}
+.awake-time .settings-select {width:76px}
+.awake-time .settings-select select {width:100%}
+.awake-options input[type=checkbox] {margin:0;accent-color:var(--accent)}
+.awake select,.awake-editor input {min-width:0;min-height:32px;padding:5px 9px;color:var(--text);font:inherit;font-size:12px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
+.awake .settings-select select {padding-right:30px}
+.awake-time {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+.awake-time input {
+  width: 56px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.awake-time input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.awake-defaults select {width:100%}
+.awake-options select:disabled {opacity:.55}
+.awake>small {margin-top:-8px}

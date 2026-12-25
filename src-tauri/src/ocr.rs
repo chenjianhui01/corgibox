@@ -14,6 +14,23 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const OCR_TIMEOUT: Duration = Duration::from_secs(12);
+static BACKGROUND_JOBS: AtomicU64 = AtomicU64::new(0);
+pub(crate) fn background_busy() -> bool {
+    BACKGROUND_JOBS.load(Ordering::Acquire) != 0
+}
+struct BackgroundJob;
+impl BackgroundJob {
+    fn begin() -> Self {
+        BACKGROUND_JOBS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+impl Drop for BackgroundJob {
+    fn drop(&mut self) {
+        BACKGROUND_JOBS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Default)]
 pub struct OcrService(Arc<Mutex<Option<VisionWorker>>>);
@@ -479,7 +496,9 @@ pub async fn ocr_recognize_capture(
 }
 
 pub fn start_background_capture_ocr(app: AppHandle, capture_id: String, auto_translate: bool) {
+    let job = BackgroundJob::begin();
     tauri::async_runtime::spawn(async move {
+        let _job = job;
         let store = app.state::<LogStore>().inner().clone();
         let database = app.state::<Database>().inner().clone();
         let service = app.state::<OcrService>().inner().clone();
@@ -646,7 +665,9 @@ fn present_ocr_result(
 }
 
 pub fn start_background_capture_ocr_silent(app: AppHandle, capture_id: String) {
+    let job = BackgroundJob::begin();
     tauri::async_runtime::spawn(async move {
+        let _job = job;
         let store = app.state::<LogStore>().inner().clone();
         let database = app.state::<Database>().inner().clone();
         let service = app.state::<OcrService>().inner().clone();

@@ -751,14 +751,16 @@ dependencies = [
 
 [[package]]
 name = "corgibox"
-version = "0.2.17"
+version = "0.2.18"
 dependencies = [
  "aes-gcm",
  "arboard",
  "base64 0.22.1",
  "blake3",
+ "block2",
  "chrono",
  "core-foundation 0.10.1",
+ "core-foundation-sys",
  "core-graphics",
  "futures-util",
  "image",

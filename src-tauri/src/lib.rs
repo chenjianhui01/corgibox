@@ -1,6 +1,7 @@
 mod capture;
 mod clipboard;
 mod commands;
+mod keep_awake;
 mod languages;
 mod logging;
 mod long_capture;
@@ -164,6 +165,7 @@ pub fn run() {
                 windows::history_deleted(&owner, ids)
             }));
             let settings = settings::SettingsStore::load(data_dir.clone());
+            let awake = keep_awake::Service::load(&data_dir);
             let history_maintenance = settings::HistoryMaintenanceStore::load(data_dir);
             let _ = store.append(logging::LogLevel::Info, "app", "application started");
             let current_settings = settings.snapshot();
@@ -209,6 +211,7 @@ pub fn run() {
             app.manage(history_maintenance);
             app.manage(database);
             app.manage(store);
+            app.manage(awake);
             menu::setup(app.handle())?;
             #[cfg(target_os = "macos")]
             if current_settings.capture_prewarm {
@@ -324,6 +327,8 @@ pub fn run() {
             translation::translation_test_connection,
             translation::translation_copy_text,
             settings::toggle_clipboard_monitor,
+            keep_awake::awake_action,
+            keep_awake::awake_status,
             settings::get_app_settings,
             settings::update_app_settings,
             settings::get_history_maintenance_status,
@@ -340,6 +345,7 @@ pub fn run() {
                 if let Some(service) = app_handle.try_state::<ocr::OcrService>() {
                     service.shutdown();
                 }
+                keep_awake::shutdown(app_handle);
                 unified_capture_overlay::cleanup_on_exit(app_handle);
             }
         });

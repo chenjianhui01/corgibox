@@ -1,14 +1,19 @@
 {
   "name": "corgibox",
   "private": true,
-  "version": "0.2.17",
+  "version": "0.2.18",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "python3 scripts/build_cache.py prune && vitest run",
     "test:watch": "vitest",
-    "tauri": "tauri"
+    "tauri": "python3 scripts/build_cache.py prune && tauri",
+    "cache:status": "python3 scripts/build_cache.py status",
+    "cache:clean": "python3 scripts/build_cache.py clean",
+    "cache:test": "python3 -B -m unittest discover -s scripts -p 'test_*.py'",
+    "release:publish": "python3 -B scripts/release.py publish",
+    "release:verify": "python3 -B scripts/release.py verify"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

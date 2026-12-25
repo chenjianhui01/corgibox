@@ -19,6 +19,7 @@ pub const CLIPBOARD_INTERVAL_FREQUENT_MS: u64 = 500;
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct ShortcutSettings {
+    pub keep_awake: String,
     pub quick_panel: String,
     pub region_capture: String,
     pub window_capture: String,
@@ -32,6 +33,7 @@ pub struct ShortcutSettings {
 impl Default for ShortcutSettings {
     fn default() -> Self {
         Self {
+            keep_awake: String::new(),
             quick_panel: "Control+Alt+Space".into(),
             region_capture: "F1".to_string(),
             window_capture: String::new(),
@@ -47,6 +49,7 @@ impl Default for ShortcutSettings {
 impl ShortcutSettings {
     fn normalize(&self) -> Result<Self, String> {
         let mut normalized = self.clone();
+        normalized.keep_awake = normalized.keep_awake.trim().to_string();
         normalized.quick_panel = normalized.quick_panel.trim().to_string();
         normalized.region_capture = normalized.region_capture.trim().to_string();
         normalized.window_capture = normalized.window_capture.trim().to_string();
@@ -90,6 +93,7 @@ impl ShortcutSettings {
 
     fn bindings(&self) -> Vec<(ShortcutAction, &'static str, &str)> {
         vec![
+            (ShortcutAction::KeepAwake, "保持唤醒", &self.keep_awake),
             (ShortcutAction::RegionCapture, "截图", &self.region_capture),
             (
                 ShortcutAction::RegionCapture,
@@ -160,6 +164,7 @@ fn is_function_key(key: Code) -> bool {
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct AppSettings {
+    pub keep_awake: crate::keep_awake::Preferences,
     pub tray_click: TrayClick,
     pub tray_hidden_items: Vec<String>,
     pub clipboard_interval_ms: u64,
@@ -191,6 +196,7 @@ pub enum TrayClick {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            keep_awake: Default::default(),
             tray_click: TrayClick::Main,
             tray_hidden_items: Vec::new(),
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
@@ -230,6 +236,7 @@ impl AppSettings {
             return Err("存储预警上限仅支持关闭、1GB、2GB 或 5GB".to_string());
         }
         Ok(Self {
+            keep_awake: self.keep_awake.validated()?,
             tray_click: self.tray_click,
             tray_hidden_items: self.tray_hidden_items.clone(),
             clipboard_interval_ms: self.clipboard_interval_ms,
@@ -272,8 +279,14 @@ impl SettingsStore {
         let path = app_data_dir.join("settings.json");
         let settings = fs::read_to_string(&path)
             .ok()
-            .and_then(|value| serde_json::from_str::<AppSettings>(&value).ok())
-            .and_then(|mut value| {
+            .and_then(|bytes| {
+                let json: serde_json::Value = serde_json::from_str(&bytes).ok()?;
+                let legacy = json.get("keepAwake").is_none();
+                let mut value: AppSettings = serde_json::from_value(json).ok()?;
+                // 老版本“全部隐藏”仍保持全部隐藏。
+                if legacy && crate::menu::all_legacy_hidden(&value) {
+                    value.tray_hidden_items.push("awake".into());
+                }
                 // 新增默认键与老用户的自定义键冲突时优先保留原配置。
                 if value.shortcuts.normalize().is_err() {
                     value.shortcuts.quick_panel.clear();
@@ -300,6 +313,7 @@ impl SettingsStore {
         next: AppSettings,
     ) -> Result<(), String> {
         let menu_changed = previous.tray_hidden_items != next.tray_hidden_items
+            || previous.keep_awake != next.keep_awake
             || previous.shortcuts != next.shortcuts
             || previous.clipboard_paused != next.clipboard_paused;
         if menu_changed {
@@ -382,6 +396,7 @@ impl HistoryMaintenanceStore {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ShortcutAction {
+    KeepAwake,
     QuickPanel,
     RegionCapture,
     FullscreenCapture,
@@ -507,6 +522,9 @@ fn register_shortcut(
 
 pub(crate) fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
     match action {
+        ShortcutAction::KeepAwake => {
+            crate::keep_awake::trigger(app, crate::keep_awake::Action::Toggle)
+        }
         ShortcutAction::QuickPanel => crate::windows::toggle_quick_panel(app),
         ShortcutAction::RegionCapture => crate::unified_capture_overlay::start_background(
             app.clone(),
@@ -589,6 +607,12 @@ pub async fn update_app_settings(
         return Err(error);
     }
 
+    if previous.keep_awake != normalized.keep_awake {
+        let main = app.clone();
+        let mode_changed = previous.keep_awake.mode != normalized.keep_awake.mode;
+        app.run_on_main_thread(move || crate::keep_awake::preferences_changed(&main, mode_changed))
+            .map_err(|e| format!("设置已保存，当前唤醒会话未能同步：{e}"))?;
+    }
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
     if normalized.clipboard_excluded_apps != previous.clipboard_excluded_apps
         || normalized.monitor_text != previous.monitor_text
@@ -978,5 +1002,21 @@ mod tests {
             .any(
                 |(action, _, key)| matches!(action, ShortcutAction::RegionCapture) && *key == "F9"
             ));
+    }
+
+    #[test]
+    fn awake_legacy_settings_and_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.json"),
+            r#"{"trayHiddenItems":["show","capture","full","long","ocr","silent","screenshots","pins","quick","pause","logs","about"]}"#).unwrap();
+        let s = SettingsStore::load(dir.path().to_owned()).snapshot();
+        assert!(s.tray_hidden_items.iter().any(|id| id == "awake"));
+        assert!(s.shortcuts.keep_awake.is_empty());
+        assert_eq!(s.keep_awake.minutes, 60);
+        let mut shortcuts = s.shortcuts;
+        shortcuts.keep_awake = "F1".into();
+        assert!(shortcuts.normalize().is_err());
+        shortcuts.keep_awake = "Control+Alt+K".into();
+        assert!(shortcuts.normalize().is_ok());
     }
 }

@@ -30,6 +30,7 @@ const modules = [
   ["app", "应用"],
   ["activity", "历史记录"],
   ["settings", "设置"],
+  ["keep-awake", "保持唤醒"],
   ["capture", "截图"],
   ["long_capture", "长截图"],
   ["ocr", "OCR"],

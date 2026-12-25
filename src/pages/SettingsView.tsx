@@ -22,6 +22,7 @@ import {
 import { Select, FailureNotice } from "../components/Controls";
 import { AboutSettings } from "./AboutSettings";
 import { LogsView } from "./LogsView";
+import { AwakeSettings } from "./AwakeSettings";
 import { TrayMenuSettings } from "./TrayMenuSettings";
 import { StorageSettings, formatBytes } from "./StorageSettings";
 import { useAppEvent } from "../lib/useAppEvent";
@@ -118,6 +119,7 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
 
 const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
   general: ["trayClick", "trayHiddenItems"],
+  awake: ["keepAwake"],
   capture: ["capturePrewarm", "windowSnap", "captureCopy", "ocrCopy"],
   clipboard: [
     "monitorText",
@@ -150,11 +152,13 @@ function mergeGroup(
 }
 
 export function SettingsView({
+  awakeVisit,
   translationVisit = 0,
   tab: controlled,
   onTabChange,
   active = true,
 }: {
+  awakeVisit?: { kind: "custom" | "until" };
   translationVisit?: number;
   tab?: SettingsTab;
   onTabChange?: (next: SettingsTab) => void;
@@ -182,6 +186,23 @@ export function SettingsView({
     useState<TranslationModelConfig | null>(null);
   const [persistedTranslationConfig, setPersistedTranslationConfig] =
     useState<TranslationModelConfig | null>(null);
+  const [awakeEditor, setAwakeEditor] = useState<{
+    kind: "custom" | "until";
+  }>();
+  const lastAwakeVisit = useRef<typeof awakeVisit>(undefined);
+  useEffect(() => {
+    if (
+      !active ||
+      tab !== "awake" ||
+      !settings ||
+      !awakeVisit ||
+      lastAwakeVisit.current === awakeVisit
+    )
+      return;
+    lastAwakeVisit.current = awakeVisit;
+    setAwakeEditor(awakeVisit);
+    navigate({ tab: "awake", id: "awake" });
+  }, [awakeVisit, active, tab, settings, navigate]);
   const locatedVisit = useRef(0);
   useEffect(() => {
     if (
@@ -775,6 +796,18 @@ export function SettingsView({
                   />
                 </section>
               </>
+            )}
+            {tab === "awake" && settings && (
+              <AwakeSettings
+                prefs={settings.keepAwake}
+                saved={persisted?.keepAwake ?? settings.keepAwake}
+                editor={awakeEditor}
+                closeEditor={() => setAwakeEditor(undefined)}
+                change={(keepAwake) => {
+                  setStatus(null);
+                  setSettings({ ...settings, keepAwake });
+                }}
+              />
             )}
             {(tab === "capture" || tab === "clipboard") && settings && (
               <section className="settings-section">

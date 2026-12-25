@@ -28,6 +28,14 @@ it("所有分类和可见选项均有唯一目标，可以通过完整标题查�
 });
 
 it.each([
+  ["防休眠","awake"],
+  ["Amphetamine","awake"],
+  ["低电量","awake-protect"],
+  ["断电保护","awake-unplug"],
+  ["锁屏后","awake-lock"],
+  ["长时间提醒","awake-long"],
+  ["到期通知","awake-expiry"],
+  ["唤醒 快捷键","key-keepAwake"],
   ["录屏", "screenRecording"],
   ["权限 录屏", "screenRecording"],
   ["0.5秒", "interval"],

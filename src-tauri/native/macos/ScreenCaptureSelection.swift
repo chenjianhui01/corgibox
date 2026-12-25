@@ -1384,6 +1384,8 @@ final class SelectionCoordinator {
         traceTiming("capture-start-immediate", since: startedAt)
         trace("capture task scheduled")
         captureTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let activity = beginCaptureActivity()
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             do {
                 guard let self else { return }
                 traceTiming("capture-task-begin", since: startedAt)
@@ -1672,18 +1674,21 @@ final class SelectionCoordinator {
     }
 }
 
+// 预热服务常驻，但只在抓帧期间请求低延迟，空闲休眠由用户的保持唤醒设置决定。
+private func beginCaptureActivity() -> NSObjectProtocol {
+    ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+        reason: "CorgiBox active screen capture"
+    )
+}
+
 final class ResidentSelectionService {
     private var coordinator: SelectionCoordinator?
     private var inputBuffer = Data()
     private let inputQueue = DispatchQueue(label: "com.chenjianhui01.corgibox.selection-input")
-    private let activity: NSObjectProtocol
     private var parentWatchdog: DispatchSourceTimer?
 
     init() {
-        activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .latencyCritical],
-            reason: "CorgiBox screenshot capture must remain responsive"
-        )
         if let parentPid = ProcessInfo.processInfo.environment["CORGIBOX_PARENT_PID"]
             .flatMap(Int32.init) {
             let watchdog = DispatchSource.makeTimerSource(queue: inputQueue)
@@ -1716,7 +1721,6 @@ final class ResidentSelectionService {
     deinit {
         FileHandle.standardInput.readabilityHandler = nil
         parentWatchdog?.cancel()
-        ProcessInfo.processInfo.endActivity(activity)
     }
 
     private func consumeCompleteLines() {
@@ -1872,7 +1876,6 @@ final class ResidentFreezeService {
 
     private var inputBuffer = Data()
     private let inputQueue = DispatchQueue(label: "com.chenjianhui01.corgibox.freeze-input")
-    private let activity: NSObjectProtocol
     private var parentWatchdog: DispatchSourceTimer?
     private var processing = false
     private let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
@@ -1880,10 +1883,6 @@ final class ResidentFreezeService {
     private var retainBudget = 256 * 1024 * 1024
 
     init() {
-        activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .latencyCritical],
-            reason: "CorgiBox frozen capture must remain responsive"
-        )
         if let parentPid = ProcessInfo.processInfo.environment["CORGIBOX_PARENT_PID"]
             .flatMap(Int32.init) {
             let watchdog = DispatchSource.makeTimerSource(queue: inputQueue)
@@ -1932,7 +1931,6 @@ final class ResidentFreezeService {
         FileHandle.standardInput.readabilityHandler = nil
         pressure.cancel()
         parentWatchdog?.cancel()
-        ProcessInfo.processInfo.endActivity(activity)
     }
 
     private func consumeCompleteLines() {
@@ -1978,6 +1976,8 @@ final class ResidentFreezeService {
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.processing = false }
+            let activity = beginCaptureActivity()
+            defer { ProcessInfo.processInfo.endActivity(activity) }
             do {
                 let response = try await captureFreezePreview(request, startedAt: startedAt, retainBudget: self.retainBudget, plans: self.plans) { captures in
                     self.frozen = (request.id, captures)

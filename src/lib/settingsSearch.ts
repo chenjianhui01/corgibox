@@ -5,6 +5,7 @@ export const tabs = [
   ["general", "通用"],
   ["capture", "截图"],
   ["clipboard", "剪贴板"],
+  ["awake", "保持唤醒"],
   ["shortcuts", "快捷键"],
   ["translation", "翻译"],
   ["storage", "历史与存储"],
@@ -19,6 +20,11 @@ export const shortcutRows: Array<{
   label: string;
   detail: string;
 }> = [
+  {
+    key: "keepAwake",
+    label: "切换保持唤醒",
+    detail: "使用默认模式和时长开启，再按一次结束",
+  },
   {
     key: "quickPanel",
     label: "剪贴板快速面板",
@@ -95,6 +101,7 @@ export const trayMenuItems = [
   ["pins", "桌面贴图"],
   ["quick", "剪贴板快速面板"],
   ["pause", "暂停／恢复剪贴板监听"],
+  ["awake", "保持唤醒"],
   ["logs", "日志与诊断"],
   ["about", "关于柯基盒"],
 ] as const;
@@ -255,6 +262,61 @@ export const entries: readonly Entry[] = [
     label: "右键菜单",
     section: "菜单栏",
     aliases: "右键自定义 自定义菜单 菜单栏右键菜单 托盘 下拉菜单",
+  },
+  {
+    tab: "awake",
+    id: "awake",
+    label: "唤醒模式与时长",
+    aliases:
+      "屏幕常亮 防休眠 不熄屏 保持 Mac 运行 Amphetamine 指定结束时间 自定义时长 结束日期 今天 明天 上次结束 结束原因 最近时长",
+  },
+  {
+    tab: "awake",
+    id: "awake-defaults",
+    label: "默认唤醒模式",
+    aliases: "默认持续时间 唤醒时长",
+  },
+  {
+    tab: "awake",
+    id: "awake-lock",
+    label: "锁屏后",
+    aliases: "自动结束 仅保持 Mac 运行 锁定屏幕",
+  },
+  {
+    tab: "awake",
+    id: "awake-unplug",
+    label: "断开电源后自动结束",
+    aliases: "拔掉充电器 断电保护 电池",
+  },
+  {
+    tab: "awake",
+    id: "awake-expiry",
+    label: "自然到期后提醒",
+    aliases: "计时结束通知 到期通知",
+  },
+  {
+    tab: "awake",
+    id: "awake-long",
+    label: "不限时唤醒满 4 小时提醒",
+    aliases: "长时间提醒 无限时间",
+  },
+  {
+    tab: "awake",
+    id: "awake-protect",
+    label: "低电量保护",
+    aliases: "电池 电量阈值 自动结束",
+  },
+  {
+    tab: "awake",
+    id: "awake-remind",
+    label: "结束前提醒",
+    aliases: "唤醒到期提醒",
+  },
+  {
+    tab: "awake",
+    id: "awake-indicator",
+    label: "菜单栏唤醒标识",
+    aliases: "常亮图标",
   },
   ...trayMenuItems.map(([id, label]) => ({
     tab: "general" as const,

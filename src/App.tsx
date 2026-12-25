@@ -41,6 +41,7 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("sidebar") === "compact",
   );
+  const [awakeVisit, setAwakeVisit] = useState<{ kind: "custom" | "until" }>();
   const [translationVisit, setTranslationVisit] = useState(0);
   const [tab, setTab] = useState<SettingsTab>("general");
   const [paused, setPaused] = useState<boolean | null>(null);
@@ -60,6 +61,12 @@ export default function App() {
   }, [view, tab]);
   useAppEvent<boolean>("clipboard-paused", setPaused);
   useAppEvent<string>("navigate", (page) => {
+    if (page === "awake-custom" || page === "awake-until") {
+      setAwakeVisit({ kind: page === "awake-until" ? "until" : "custom" });
+      setTab("awake");
+      setView("settings");
+      return;
+    }
     if (
       page === "logs" ||
       page === "about" ||
@@ -216,6 +223,7 @@ export default function App() {
         {(visited || !current) && (
           <div hidden={!!current}>
             <SettingsView
+              awakeVisit={awakeVisit}
               translationVisit={translationVisit}
               tab={tab}
               onTabChange={setTab}

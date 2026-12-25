@@ -1,6 +1,6 @@
 [package]
 name = "corgibox"
-version = "0.2.17"
+version = "0.2.18"
 description = "柯基盒 macOS 效率工具"
 authors = ["chenjianhui01"]
 edition = "2021"
@@ -39,10 +39,17 @@ tempfile = "3"
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = { version = "0.25", features = ["elcapitan"] }
 core-foundation = "0.10"
+core-foundation-sys = "0.8"
+block2 = "0.6"
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSImage", "NSPasteboard", "NSRunningApplication", "NSWindow", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"] }
+
+# test 默认继承 dev。保留回溯行号，避免长期积累增量编译文件和完整调试符号。
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
 
 [profile.release]
 codegen-units = 1
