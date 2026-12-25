@@ -24,7 +24,7 @@ git push --atomic --no-follow-tags origin refs/heads/release/vX.Y.Z refs/tags/vX
 
 ## 分发许可与图像
 
-`pnpm build` 在编译前检查[素材清单](assets.md)、前端已安装依赖与锁文件、双架构 Rust 依赖、[第三方清单](third-party.md)和许可全文。需先执行 `pnpm install --frozen-lockfile`，首次解析 Rust 依赖可能需要联网。许可资源已纳入 Tauri 的 bundle 配置。
+`pnpm build` 在编译前检查[素材清单](assets.md)、前端已安装依赖与锁文件、双架构 Rust 依赖、[第三方清单](third-party.md)和许可全文。需先执行 `pnpm install --frozen-lockfile`，首次解析 Rust 依赖可能需要联网。许可资源已纳入 Tauri 的 bundle 配置。变更项目许可时，同步检查根目录的 `LICENSE`、`NOTICE`、`package.json` 和 `src-tauri/Cargo.toml`，执行 `pnpm notices:generate` 重新生成随包声明，再运行 `pnpm notices:check`。
 
 应用包内的 `Contents/Resources/THIRD_PARTY_NOTICES.txt` 受签名保护。签名后、使用 `--built` 重打包及解开 PKG 后均须与仓库中对应文件逐字节一致。更换正式版时请同步更新首页的下载地址、校验命令与对应版本的许可链接。
 

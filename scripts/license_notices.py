@@ -31,6 +31,7 @@ def dependencies():
     installed = ROOT / "node_modules/.pnpm/lock.yaml"
     if not installed.is_file() or installed.read_bytes() != (ROOT / "pnpm-lock.yaml").read_bytes():
         raise ValueError("请使用 pnpm install --frozen-lockfile 同步依赖")
+    project_license = json.loads((ROOT / "package.json").read_text()).get("license")
     packages = {}
     for target in ("aarch64", "x86_64"):
         data = read_json("cargo", "metadata", "--locked", "--format-version", "1",
@@ -38,6 +39,8 @@ def dependencies():
                          "--filter-platform", target + "-apple-darwin")
         for p in data["packages"]:
             if p["id"] == data["resolve"]["root"]:
+                if project_license != "Apache-2.0" or p["license"] != project_license:
+                    raise ValueError("请核对 package.json 与 src-tauri/Cargo.toml 的项目许可")
                 continue
             if not p["license"] or not (p["source"] or "").startswith("registry+"):
                 raise ValueError(f"需人工核对依赖来源与许可 {p['name']}")
@@ -88,7 +91,8 @@ def render(packages):
              "各项编号对应后文去重后的许可与声明。可按组件名或编号搜索。",
              "MPL-2.0 组件的未修改源码可通过对应的版本链接获取，适用 Mozilla Public License 2.0。",
              "Unmodified MPL-2.0 sources are available under MPL 2.0 at the URLs listed below.",
-             "", normalize((ROOT / "LICENSE").read_text()), "", "组件索引 / Components", ""]
+             "", (ROOT / "NOTICE").read_text().rstrip(), "",
+             (ROOT / "LICENSE").read_text().rstrip(), "", "组件索引 / Components", ""]
     for (kind, name, version, license_id), directory in sorted(packages.items()):
         files = license_files(directory) + supplemental(name, version, roots)
         texts = [normalize(f.read_text(encoding="utf-8-sig")) for f in files]

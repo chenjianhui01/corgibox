@@ -70,6 +70,14 @@ class NoticesTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "同步"):
                         notices.validate_inventory({("Rust", "a", version, license_id): path})
 
+    def test_project_license_precedes_third_party_components(self):
+        header, marker, _ = notices.OUTPUT.read_text().partition("组件索引 / Components")
+        self.assertTrue(marker)
+        self.assertIn("Version 2.0, January 2004", header)
+        self.assertIn("Copyright 2026 chenjianhui01", header)
+        for name in ("NOTICE", "LICENSE"):
+            self.assertIn((notices.ROOT / name).read_text(), header)
+
     def test_distribution_contains_runtime_license_texts(self):
         data = notices.OUTPUT.read_text()
         for phrase in ("Meta Platforms", "Lucide Contributors", "Permission to use, copy",

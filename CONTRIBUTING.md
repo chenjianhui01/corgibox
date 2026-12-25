@@ -2,6 +2,8 @@
 
 欢迎提交可复现的问题、功能建议和小范围修复。涉及截图、剪贴板或账号的敏感问题请走[私下反馈渠道](SECURITY.md)。
 
+提交原创代码前，请确认你有权按照项目的 [Apache License 2.0](LICENSE) 提供该贡献。第三方代码和素材须保留其来源及适用的许可声明。
+
 ## 在 macOS 上运行
 
 项目使用 React、TypeScript、Vite、Tauri 2、Rust 和 SQLite。原生截图和 OCR 组件由 Swift 编译。需要 macOS 14 或更高版本、Xcode 工具链、Rust 稳定版、Node.js、pnpm 和 Python 3。当前验证环境使用 Node.js 24 和 pnpm 11.25.0。pnpm 版本以 `package.json` 的 `packageManager` 为准。

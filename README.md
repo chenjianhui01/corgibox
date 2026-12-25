@@ -61,4 +61,6 @@ shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 
 ## 许可
 
-柯基盒的原创代码采用 [MIT 许可证](LICENSE)，允许商用和修改，分发时请保留版权和许可声明。图像、图标和 Logo 的使用范围见[素材说明](docs/assets.md)。第三方组件适用各自的许可，详见[依赖清单](docs/third-party.md)及[完整声明与源码获取方式](src-tauri/THIRD_PARTY_NOTICES.txt)。
+当前主线的原创代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。再分发时请附上许可证，保留适用的版权和 [NOTICE](NOTICE) 声明，并在修改过的文件中注明变更。已发布版本的许可见各自的版本标签，例如 [v0.2.21](https://github.com/chenjianhui01/corgibox/blob/v0.2.21/LICENSE)。
+
+图像、图标和 Logo 的使用范围见[素材说明](docs/assets.md)。第三方组件适用各自的许可，详见[依赖清单](docs/third-party.md)及[完整声明与源码获取方式](src-tauri/THIRD_PARTY_NOTICES.txt)。

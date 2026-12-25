@@ -10,7 +10,7 @@
 | [应用图标](../src-tauri/icons/icon.png)、[菜单栏图标](../src-tauri/icons/tray-icon.png) 与 [各尺寸图标](../src-tauri/icons/) | 随柯基盒软件分发。 |
 | [界面 Logo](../src/assets/corgibox-logo.png) | 由 [BrandLogo](../src/components/BrandLogo.tsx) 在应用中展示，随柯基盒软件分发。 |
 
-项目 [MIT 许可证](../LICENSE) 适用于原创代码。上表中的图片、图标和 Logo 单独管理。此说明未授予将品牌素材拆出后另行销售、用于其他产品或重新许可的权利。需要超出上表范围的用途时，请先联系项目维护者。
+项目 [Apache License 2.0](../LICENSE) 适用于原创代码。上表中的图片、图标和 Logo 单独管理。此说明未授予将品牌素材拆出后另行销售、用于其他产品或重新许可的权利。需要超出上表范围的用途时，请先联系项目维护者。
 
 ## 更新素材
 
