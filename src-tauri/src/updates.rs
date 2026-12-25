@@ -484,7 +484,7 @@ mod tests {
             "https://example.com/chenjianhui01/corgibox/releases/tag/v1.2.3",
             "/login",
             "//example.com",
-            "/chenjianhui01/corgibox-legacy/releases/tag/v1.0.0",
+            "/chenjianhui01/corgibox-example/releases/tag/v1.0.0",
             "/chenjianhui01/corgibox/releases/tag/v1.0.0-beta",
             "/chenjianhui01/corgibox/releases/tag/v1.2.3?next=evil",
         ] {
