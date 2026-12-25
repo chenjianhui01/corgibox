@@ -33,12 +33,12 @@
 
 ## 下载与安装
 
-从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.21](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.21) 安装包和对应的校验文件。
+从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.22](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.22) 安装包和对应的校验文件。
 
 | 关于本机显示 | 下载安装包 | SHA-256 校验文件 |
 | --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg.sha256) |
+| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>如何校验安装包？</summary>
@@ -47,10 +47,10 @@
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.21-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.22-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.22-macos-x86_64.dmg.sha256
 ```
 
 结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。
@@ -110,7 +110,7 @@ shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 
 ## 许可
 
-主线原创代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。再分发时请附上许可证，保留适用的版权和 [NOTICE](NOTICE) 声明，并在修改过的文件中注明变更。已发布版本以各自标签中的许可为准，例如 [v0.2.21 的 MIT 许可证](https://github.com/chenjianhui01/corgibox/blob/v0.2.21/LICENSE)。
+从 v0.2.22 起，项目原创代码采用 [Apache License 2.0](LICENSE)，允许商用、修改和再分发。再分发时请附上许可证，保留适用的版权和 [NOTICE](NOTICE) 声明，并在修改过的文件中注明变更。已发布版本以各自标签中的许可为准，例如 [v0.2.21 的 MIT 许可证](https://github.com/chenjianhui01/corgibox/blob/v0.2.21/LICENSE)。
 
 图像、图标和 Logo 的使用范围见[素材说明](docs/assets.md)。第三方组件适用各自的许可，详见[依赖清单](docs/third-party.md)和[完整声明与源码获取方式](src-tauri/THIRD_PARTY_NOTICES.txt)。
 
