@@ -8,22 +8,22 @@
 
 ## 安装
 
-当前正式版为 [v0.2.20](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.20)。也可按[贡献指南](CONTRIBUTING.md)从源码运行。
+当前正式版为 [v0.2.21](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.21)。也可按[贡献指南](CONTRIBUTING.md)从源码运行。
 
 在苹果菜单选择「关于本机」，按芯片类型下载同一版本的 DMG 和对应的 `.sha256` 文件。
 
 | 关于本机 | 安装包 | 校验文件 |
 | --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.20/CorgiBox-v0.2.20-macos-x86_64.dmg.sha256) |
+| Apple M 系列芯片 | [Apple Silicon · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.21/CorgiBox-v0.2.21-macos-x86_64.dmg.sha256) |
 
 在下载目录中，按芯片类型选择对应的一条命令，确认结果为 `OK`。
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.20-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.21-macos-arm64.dmg.sha256
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.20-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 ```
 
 确认来源和校验结果后退出旧版，打开 DMG，双击 PKG。安装器会检查系统和芯片，应用安装在 `/Applications/CorgiBox.app`。当前安装包未使用 Apple Developer ID 签名和公证，macOS 可能拦截安装。请勿关闭系统安全保护。
@@ -47,7 +47,7 @@ shasum -a 256 -c CorgiBox-v0.2.20-macos-x86_64.dmg.sha256
 
 - **v0.2.19 及更早版本**使用的官网已停用，请手动安装新版。
 - 从 v0.2.20 起，可在「设置 → 关于」手动检查 GitHub Releases，也可开启每日自动检查。自动检查默认关闭。仓库私有期间，下载需要登录有访问权限的 GitHub 账号，应用无法匿名查询版本。
-- `main` 为开发主线。当前开发版新增「设置 → 关于 → 第三方开源许可」，可离线查看。已发布的 v0.2.20 用户请直接查阅[该版本依赖的许可声明](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
+- `main` 为开发主线。从 v0.2.21 起，打开「设置 → 关于 → 第三方开源许可」，可离线查看。已发布的 v0.2.20 用户请直接查阅[该版本依赖的许可声明](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
 - Intel 版已在 Apple Silicon 上通过 Rosetta 验证，仍需补充 Intel 真机和 macOS 14 真机安装测试。
 
 ## 反馈与参与
