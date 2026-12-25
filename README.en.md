@@ -40,16 +40,14 @@
 
 The app starts in Simplified Chinese. Open **设置 → 通用 → 界面语言**, select **English**, then click **保存设置**. To switch back, open **Settings → General → Interface language**, choose **简体中文**, and click **Save settings**. This preference is independent of OCR, translation languages, and saved content.
 
-> The current source includes the English interface. The v0.2.22 installers below still use Chinese. To try English now, [run from source](#run-from-source).
-
 ## Download and install
 
-Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.22 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.22).
+Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.23 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.23).
 
 | Mac | Installer | SHA-256 checksum |
 | --- | --- | --- |
-| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-arm64.dmg.sha256) |
-| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.22/CorgiBox-v0.2.22-macos-x86_64.dmg.sha256) |
+| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-arm64.dmg.sha256) |
+| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>Verify the installer</summary>
@@ -58,10 +56,10 @@ Save the DMG and its matching checksum in the same folder. In Terminal, open tha
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.22-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.23-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.22-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.23-macos-x86_64.dmg.sha256
 ```
 
 Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
