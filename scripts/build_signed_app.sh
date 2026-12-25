@@ -10,6 +10,9 @@ case "${1:-native}" in
 esac
 source scripts/macos_target.sh
 export CORGIBOX_TARGET="$TARGET_TRIPLE"
+# 使用 Cargo 自带的参数分隔符，避免含空格的路径被拆开。
+CARGO_ENCODED_RUSTFLAGS="$(python3 -B scripts/build_paths.py)"
+export CARGO_ENCODED_RUSTFLAGS
 target_dir="src-tauri/target"
 if [[ "$TARGET_TRIPLE" == "$HOST_TRIPLE" ]]; then
   pnpm tauri build --bundles app

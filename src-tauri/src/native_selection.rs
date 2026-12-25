@@ -53,12 +53,12 @@ pub(crate) fn find_helper() -> Option<PathBuf> {
             candidates.extend(names.iter().map(|name| directory.join(name)));
         }
     }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    candidates.extend(
-        names
-            .iter()
-            .map(|name| manifest.join("binaries").join(name)),
-    );
+    // 仅调试版允许回退到源码目录，避免发布产物嵌入本机路径。
+    #[cfg(debug_assertions)]
+    {
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
+        candidates.extend(names.iter().map(|name| directory.join(name)));
+    }
     candidates.into_iter().find(|path| path.is_file())
 }
 

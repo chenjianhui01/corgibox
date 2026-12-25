@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from build_paths import check_binary
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "src-tauri/target"
 CONFIG = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
@@ -36,6 +38,7 @@ def verify_app(app, arch):
             raise ValueError(f"{app} 的 {key} 应为 {expected}，实际为 {info.get(key)}")
     for name in ("corgibox", "vision-ocr", "screen-capture-selection"):
         binary = app / "Contents/MacOS" / name
+        check_binary(binary)
         if read("lipo", "-archs", binary) != arch:
             raise ValueError(f"{name} 架构与 {arch} 不匹配")
         metadata = read("xcrun", "vtool", "-show-build", binary)
