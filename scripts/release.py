@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""执行正式发布命令，确认公开产物可用后才回收本地构建缓存。"""
+"""验证正式发布，发布成功后快进 main 并回收构建缓存。"""
 import argparse
 import hashlib
 import json
@@ -13,6 +13,11 @@ from pathlib import Path
 from build_cache import ROOT, clean
 
 API = "https://api.github.com/repos/chenjianhui01/corgibox"
+ORIGINS = {
+    f"{prefix}chenjianhui01/corgibox{suffix}"
+    for prefix in ("https://github.com/", "git@github.com:", "ssh://git@github.com/")
+    for suffix in ("", ".git")
+}
 TOKEN_FILE = Path.home() / ".config" / "corgibox-release" / "github-token"
 
 
@@ -103,13 +108,55 @@ def verify(version, commit):
             raise ValueError(f"GitHub 发布文件缺失或校验失败，{file.name}")
 
 
-def finish(command):
+def sync_main(version, commit):
+    """只推送已验证的正式版提交。失败可在发布分支重新校验并继续。"""
+    if git("status", "--porcelain", "--untracked-files=all"):
+        raise ValueError("工作区有未提交的变更，已停止同步 main")
+    if "branch refs/heads/main" in git("worktree", "list", "--porcelain").splitlines():
+        raise ValueError("main 正在其他工作区使用，已停止同步")
+    for flags in ((), ("--push",)):
+        if git("remote", "get-url", "--all", *flags, "origin") not in ORIGINS:
+            raise ValueError("origin 必须仅指向 CorgiBox 主仓库")
+    if json.loads(get(f"{API}/releases/latest"))["tag_name"] != "v" + version:
+        raise ValueError("此版本不是 GitHub 最新正式版，已停止同步 main")
+
+    def remote_main():
+        git("fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main")
+        return git("rev-parse", "refs/remotes/origin/main")
+
+    remote = remote_main()
+    for label, tip in (("本地", git("rev-parse", "refs/heads/main")), ("远端", remote)):
+        if git("merge-base", tip, commit) != tip:
+            raise ValueError(f"{label} main 有发布版本未包含的提交，请先检查分支差异")
+
+    if remote != commit:
+        # 普通推送会拒绝并发产生的非快进更新。禁用隐式跟随标签和镜像推送。
+        git("-c", "push.followTags=false", "-c", "remote.origin.mirror=false",
+            "push", "origin", f"{commit}:refs/heads/main")
+        if remote_main() != commit:
+            raise ValueError("同步期间远端 main 已变化，请检查远端提交")
+    git("switch", "--no-overwrite-ignore", "main")
+    git("merge", "--ff-only", "--no-overwrite-ignore", commit)
+    if git("rev-parse", "HEAD") != commit:
+        raise ValueError("本地 main 与发布提交不一致，请检查本地提交")
+    print(f"已切回 main，本地与远端均为 {commit[:12]}。", flush=True)
+
+
+def finish(command, *, sync=False):
     version, commit = release_context()
     if command:
         subprocess.run(command, cwd=ROOT, check=True)
     verify(version, commit)
     if (version, commit) != release_context():
         raise ValueError("校验期间版本或提交发生变化")
+    if command or sync:
+        try:
+            sync_main(version, commit)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+            raise ValueError(
+                f"v{version} 已发布并校验通过，但 main 同步未完成。"
+                f"排查后在 release/v{version} 执行 pnpm release:verify --sync-main。{error}"
+            ) from error
     print(f"v{version} 正式发布校验通过，开始清理构建缓存。", flush=True)
     clean("clean")
 
@@ -117,6 +164,8 @@ def finish(command):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("publish", "verify"))
+    parser.add_argument("--sync-main", action="store_true",
+                        help="分步发布或重试时，校验成功后快进并切回 main。publish 默认执行")
     argv = sys.argv[1:]
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
@@ -124,7 +173,7 @@ if __name__ == "__main__":
     if (args.mode == "publish") != bool(command):
         parser.error("publish 需要在 -- 后指定发布命令，verify 仅校验已发布版本")
     try:
-        finish(command)
+        finish(command, sync=args.sync_main)
     except subprocess.CalledProcessError as error:
         sys.exit(f"外部命令执行失败，退出码 {error.returncode}。请检查发布和清理状态。")
     except (OSError, ValueError, KeyError, TypeError) as error:

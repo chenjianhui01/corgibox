@@ -47,16 +47,16 @@ shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 
 - **v0.2.19 及更早版本**使用的官网已停用，请手动安装新版。
 - 从 v0.2.20 起，可在「设置 → 关于」手动检查 GitHub Releases，也可开启每日自动检查。自动检查默认关闭。仓库私有期间，下载需要登录有访问权限的 GitHub 账号，应用无法匿名查询版本。
-- `main` 为开发主线。从 v0.2.21 起，打开「设置 → 关于 → 第三方开源许可」，可离线查看。已发布的 v0.2.20 用户请直接查阅[该版本依赖的许可声明](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
+- 从 v0.2.21 起，打开「设置 → 关于 → 第三方开源许可」，可离线查看。已发布的 v0.2.20 用户请直接查阅[该版本依赖的许可声明](https://github.com/chenjianhui01/corgibox/blob/ad8c5002c45584cbc803965dd6b839345331ee8e/src-tauri/THIRD_PARTY_NOTICES.txt)。
 - Intel 版已在 Apple Silicon 上通过 Rosetta 验证，仍需补充 Intel 真机和 macOS 14 真机安装测试。
 
 ## 反馈与参与
 
 使用问题和功能建议可提交至 [GitHub Issues](https://github.com/chenjianhui01/corgibox/issues)。涉及隐私或安全的问题请先阅读 [安全反馈说明](SECURITY.md)。也可以从「设置 → 关于 → 问题反馈」撰写邮件。
 
-- [贡献指南](CONTRIBUTING.md) 包含本机开发、测试和提交说明。
+- 从 `main` 创建 `feature/*` 功能分支或 `fix/*` 修复分支，验证后合入主线。详见[贡献指南](CONTRIBUTING.md)。
 - [使用指南](docs/usage.md) 介绍完整操作、历史记录和当前限制。
-- [维护与发布](docs/maintenance.md) 介绍双架构打包、校验和缓存管理。
+- [维护与发布](docs/maintenance.md) 介绍双架构打包、校验、发布后自动同步 `main` 和缓存管理。
 - [技术设计](docs/corgibox-design.md) · [决策记录](docs/decisions.md) · [参考项目](research/open-source-references.md) · [早期实施计划](docs/superpowers/plans/2026-11-11-foundation.md)
 
 ## 许可

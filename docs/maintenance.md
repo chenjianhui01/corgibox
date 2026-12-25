@@ -2,6 +2,19 @@
 
 [返回首页](../README.md) · [开发环境](../CONTRIBUTING.md)
 
+## 从开发到正式版
+
+1. 功能与修复分别在 `feature/*` 和 `fix/*` 上完成，按[贡献指南](../CONTRIBUTING.md)验证后合入 `main`。确认工作区干净、主线与 `origin/main` 一致，且 origin 读写地址均指向 `chenjianhui01/corgibox`。
+2. 从主线创建新的 `release/vX.Y.Z`。先检查远端无同名分支、标签或 Release。更新 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 中的 corgibox 条目和 `src-tauri/tauri.conf.json`。同步首页的正式版、两套下载与校验链接以及使用指南。
+3. 明确列出暂存文件，检查提交身份和差异，提交版本变更。完成测试、双架构打包、安装验证后，再次确认工作区干净。在该提交上创建附注标签。以下命令中的版本号须替换为本次新版本。
+
+```sh
+git tag -a vX.Y.Z -m "CorgiBox vX.Y.Z"
+git push --atomic --no-follow-tags origin refs/heads/release/vX.Y.Z refs/tags/vX.Y.Z
+```
+
+4. 按下方发布流程上传两份 DMG 及各自的 SHA-256 文件。验证成功后让主线包含发布提交，后续工作从更新后的主线开始。已发布的分支及标签长期保留。
+
 ## macOS 安装与打包
 
 - macOS 14.0 及以上。可在“关于本机”查看芯片和系统版本。Apple 芯片选 `arm64`，Intel 处理器选 `x86_64`。
@@ -42,13 +55,17 @@ Rust 开发和测试构建关闭增量编译，保留回溯所需的行号。这
 
 清理仅限本项目。保留 `bundle` 下的应用包、独立 DMG、前端依赖、原生工具、签名文件和全局 Cargo 缓存。检测到 Cargo 持锁、目标目录是符号链接或含 Git 跟踪文件时停止清理。
 
-### 正式发布后自动清理
+### 正式发布后同步主线与清理缓存
 
-分支 `release/vX.Y.Z` 和对应标签推送后，用 `pnpm release:publish -- <命令及参数>` 包装实际的发布命令。该命令应在上传并发布 GitHub 正式版后退出。命令成功后，脚本会校验发布结果并自动清理。
+| 操作 | 命令 | 对主线的影响 |
+| --- | --- | --- |
+| 正式发布 | `pnpm release:publish -- <发布命令及参数>` | 发布命令成功退出且核验通过后自动同步 |
+| 已分步发布，或只需重试同步 | `pnpm release:verify --sync-main` | 重新核验并同步，不重复上传 |
+| 仅复核已发布版本 | `pnpm release:verify` | 只读远端，不推送也不切换分支 |
 
-分步发布或重试时，最后执行 `pnpm release:verify`。该入口只读取远端状态，校验成功后自动回收本地缓存。直接在 GitHub 网页发布不会触发本机脚本。
+以上命令均在相应的 `release/vX.Y.Z` 分支执行，成功后自动清理本地构建缓存。通过 GitHub 网页发布不会启动本机脚本，需在本机完成第二行操作。维护者需要 Git 推送权限。GitHub API 校验优先读取环境变量 `GITHUB_TOKEN`，否则读取仓库外的 `~/.config/corgibox-release/github-token`。目录权限为 `0700`，文件权限为 `0600`，均须归当前用户所有。使用单行令牌，不支持符号链接或硬链接。请勿将发布凭据存入工作区。
 
-1. 检查项目版本、本地分支和标签与远端提交是否一致。发布脚本优先读取环境变量 `GITHUB_TOKEN`，否则读取仓库外的 `~/.config/corgibox-release/github-token`。目录权限为 `0700`，文件权限为 `0600`，均须归当前用户所有。使用单行令牌，不支持符号链接或硬链接。请勿将发布凭据存入工作区。
-2. 检查正式 Release 及附件状态，核对两种架构的 DMG 和配套校验文件的大小、SHA-256。优先使用 `src-tauri/target/installers/` 中的产物，兼容 `../corgibox-release/` 归档。已发布的 v0.2.18 及更早版本沿用原有的 arm64 校验。
-
-发布失败、草稿版、预发布版和校验失败都会保留缓存。如果清理时正有其他编译任务，等任务结束后重试发布校验即可。
+1. 脚本核对本地版本、分支、标签及远端提交，检查正式 Release、附件状态、大小及 SHA-256。优先使用 `src-tauri/target/installers/` 中的产物，兼容 `../corgibox-release/` 归档。v0.2.18 及更早版本沿用原有的 arm64 校验。
+2. 启用同步时，确认工作区干净、主线未被其他工作区占用、origin 指向主仓库，且本次版本为 GitHub 最新正式版。仅当本地与远端主线都能快进至该提交时才继续。普通推送只更新远端 `main`，回读确认后切回本地 `main` 并执行快进合并。若远端已是目标提交，则跳过推送。
+3. 检查 `git status -sb`、`git rev-parse HEAD origin/main 'vX.Y.Z^{commit}'`、首页下载地址和 `pnpm cache:status`。正常完成时位于 `main`，三个提交一致。
+4. 校验或同步失败时保留缓存。先核对 Release 是否已经发布。网络或权限问题解决后在发布分支重试同步。若主线已分叉，使用 `git log --left-right --oneline origin/main...release/vX.Y.Z` 查看差异，通过单独的合并请求整合主线上的新提交，保留发布标签，禁止强推。只需补做清理时，待编译结束后运行 `pnpm cache:clean`。

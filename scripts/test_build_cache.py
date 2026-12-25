@@ -109,6 +109,7 @@ class ReleaseTests(unittest.TestCase):
                                digest="sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()))
         self.commit = "abc"
         self.cleanup = self.mock("clean")
+        self.sync = self.mock("sync_main")
         self.mock("ROOT", new=root)
         self.mock("release_context", return_value=("1.2.3", "abc"))
         self.mock("get", side_effect=self.get)
@@ -125,17 +126,35 @@ class ReleaseTests(unittest.TestCase):
 
     def test_publish_then_automatic_cleanup(self):
         release.finish(["/usr/bin/true"])
+        self.sync.assert_called_once_with("1.2.3", "abc")
+        self.cleanup.assert_called_once_with("clean")
+
+    def test_verify_is_read_only_unless_sync_requested(self):
+        release.finish([])
+        self.sync.assert_not_called()
+        release.finish([], sync=True)
+        self.sync.assert_called_once_with("1.2.3", "abc")
+
+    def test_sync_failure_retains_cache_for_retry(self):
+        self.sync.side_effect = ValueError("分支已变化")
+        with self.assertRaisesRegex(ValueError, "已发布并校验通过"):
+            release.finish(["/usr/bin/true"])
+        self.cleanup.assert_not_called()
+        self.sync.side_effect = None
+        release.finish([], sync=True)
         self.cleanup.assert_called_once_with("clean")
 
     def test_failed_command_retains_cache(self):
         with self.assertRaises(subprocess.CalledProcessError):
             release.finish(["/usr/bin/false"])
+        self.sync.assert_not_called()
         self.cleanup.assert_not_called()
 
     def test_draft_prerelease_or_missing_asset_retains_cache(self):
         for update in (dict(draft=True), dict(prerelease=True), dict(assets=[])):
             with patch.dict(self.info, update), self.assertRaises(ValueError):
-                release.finish([])
+                release.finish([], sync=True)
+        self.sync.assert_not_called()
         self.cleanup.assert_not_called()
 
     def test_missing_intel_package_retains_cache(self):
