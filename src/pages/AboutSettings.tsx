@@ -93,7 +93,16 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
           {checking ? (
             "正在查询 GitHub Releases…"
           ) : error ? (
-            <span className="about-error">{error}</span>
+            <>
+              <span className="about-error">{error}</span>
+              <button
+                type="button"
+                className="release-action"
+                onClick={() => void open("releases")}
+              >
+                在浏览器查看版本 <ExternalLink size={12} />
+              </button>
+            </>
           ) : (
             result &&
             !result.available &&
@@ -101,6 +110,15 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
             Date.now() - result.checkedAt < 86400000
               ? "当前已是最新版本"
               : "上次检查时已是最新版本")
+          )}
+          {!checking && !error && result?.retryAt && (
+            <small>
+              已通过 GitHub 发布页核对版本号。API 限流，
+              {new Date(result.retryAt * 1000).toLocaleString("zh-CN", {
+                hour12: false,
+              })}
+              后可重试获取详情。
+            </small>
           )}
           {lastCheck && <small>上次成功检查 {lastCheck}</small>}
         </div>
@@ -121,9 +139,11 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
               </button>
             </div>
             <div className="release-meta">
-              <span>
-                {new Date(result.publishedAt).toLocaleDateString("zh-CN")} 发布
-              </span>
+              {result.publishedAt && (
+                <span>
+                  {new Date(result.publishedAt).toLocaleDateString("zh-CN")} 发布
+                </span>
+              )}
               <span>
                 {result.arch === "arm64"
                   ? "Apple Silicon（arm64）"
@@ -152,7 +172,9 @@ export function AboutSettings({ currentVersion }: { currentVersion: string }) {
               <span>
                 {result.package
                   ? result.package.name
-                  : "暂未找到适合这台 Mac 的安装包，请查看发布说明。"}
+                  : result.retryAt
+                    ? "请在发布页选择对应芯片的 DMG 安装包。"
+                    : "暂未找到适合这台 Mac 的安装包，请查看发布说明。"}
               </span>
               <button
                 type="button"

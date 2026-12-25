@@ -5,7 +5,8 @@ import { version } from "../../package.json";
 type Release = {
   latestVersion: string;
   available: boolean;
-  publishedAt: string;
+  publishedAt: string | null;
+  retryAt?: number | null;
   notes: string;
   arch: "arm64" | "x86_64";
   package: { name: string; size: number } | null;
@@ -40,7 +41,9 @@ function restore(): State {
         typeof result.latestVersion === "string" &&
         typeof result.notes === "string" &&
         ["arm64", "x86_64"].includes(result.arch) &&
-        Number.isFinite(Date.parse(result.publishedAt)) &&
+        (result.publishedAt === null
+          ? Number.isSafeInteger(result.retryAt) && result.retryAt > 0
+          : Number.isFinite(Date.parse(result.publishedAt))) &&
         (result.package === null ||
           (typeof result.package?.name === "string" &&
             Number.isSafeInteger(result.package.size))) &&

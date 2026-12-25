@@ -69,3 +69,16 @@ Rust 开发和测试构建关闭增量编译，保留回溯所需的行号。这
 2. 启用同步时，确认工作区干净、主线未被其他工作区占用、origin 指向主仓库，且本次版本为 GitHub 最新正式版。仅当本地与远端主线都能快进至该提交时才继续。普通推送只更新远端 `main`，回读确认后切回本地 `main` 并执行快进合并。若远端已是目标提交，则跳过推送。
 3. 检查 `git status -sb`、`git rev-parse HEAD origin/main 'vX.Y.Z^{commit}'`、首页下载地址和 `pnpm cache:status`。正常完成时位于 `main`，三个提交一致。
 4. 校验或同步失败时保留缓存。先核对 Release 是否已经发布。网络或权限问题解决后在发布分支重试同步。若主线已分叉，使用 `git log --left-right --oneline origin/main...release/vX.Y.Z` 查看差异，通过单独的合并请求整合主线上的新提交，保留发布标签，禁止强推。只需补做清理时，待编译结束后运行 `pnpm cache:clean`。
+
+## 保护 main
+
+在需要防止误操作的工作副本中，先用 `git config --get core.hooksPath` 确认是否有自定义路径。使用默认路径且没有同名钩子时，可在项目根目录执行以下命令。
+
+```sh
+hook="$(git rev-parse --git-path hooks/pre-push)"
+test ! -e "$hook" && test ! -L "$hook" && install -m 755 scripts/pre-push "$hook"
+```
+
+本地钩子拒绝删除或非快进更新远端 `main`，允许正常快进和新建发布分支。它只对当前工作副本生效，可以被跳过，无法约束 GitHub 网页、API 或其他克隆。已有钩子时请保留原逻辑，合并检查时要让两个检查都能读取完整的标准输入。
+
+维护者可在 GitHub 套餐支持规则集且凭据具有仓库管理权限时，执行 `python3 -B scripts/protect_main.py --apply` 启用远端保护。脚本仅为本项目的 `main` 新增禁止删除和非快进的分支规则集，不修改可见性，不覆盖已有规则。去掉 `--apply` 可只读核对该规则集。遇到 403 时先核对套餐和权限，不能将本地检查视为远端保护已生效。

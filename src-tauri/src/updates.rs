@@ -26,18 +26,19 @@ struct Asset {
     size: u64,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     latest_version: String,
     available: bool,
-    published_at: chrono::DateTime<chrono::Utc>,
+    published_at: Option<chrono::DateTime<chrono::Utc>>,
+    retry_at: Option<i64>,
     notes: String,
     arch: &'static str,
     package: Option<Package>,
 }
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Debug, Clone)]
 pub struct Package {
     name: String,
     size: u64,
@@ -84,7 +85,8 @@ fn compare_release(current: &str, data: &[u8], arch: &'static str) -> Result<Upd
     Ok(UpdateInfo {
         available: version.cmp_precedence(&installed).is_gt(),
         latest_version: version.to_string(),
-        published_at: release.published_at,
+        published_at: Some(release.published_at),
+        retry_at: None,
         notes: release
             .body
             .unwrap_or_default()
@@ -107,15 +109,7 @@ fn network_error(error: reqwest::Error) -> String {
 
 fn response_error(status: StatusCode, headers: &reqwest::header::HeaderMap) -> &'static str {
     match status {
-        StatusCode::TOO_MANY_REQUESTS => "GitHub 请求已达上限，请稍后重试",
-        StatusCode::FORBIDDEN
-            if headers.contains_key("retry-after")
-                || headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|v| v == "0") =>
-        {
-            "GitHub 请求已达上限，请稍后重试"
-        }
+        _ if limited(status, headers) => "GitHub 请求已达上限，请稍后重试",
         StatusCode::NOT_FOUND => {
             "未找到公开发行版，仓库可能尚未公开。可在浏览器中登录 GitHub 后查看"
         }
@@ -126,19 +120,146 @@ fn response_error(status: StatusCode, headers: &reqwest::header::HeaderMap) -> &
     }
 }
 
+fn limited(status: StatusCode, headers: &reqwest::header::HeaderMap) -> bool {
+    status == StatusCode::TOO_MANY_REQUESTS
+        || (status == StatusCode::FORBIDDEN
+            && (headers.contains_key("retry-after")
+                || headers
+                    .get("x-ratelimit-remaining")
+                    .is_some_and(|v| v == "0")))
+}
+
+fn retry_at(headers: &reqwest::header::HeaderMap, now: i64) -> i64 {
+    let number = |name: &str| headers.get(name)?.to_str().ok()?.parse::<i64>().ok();
+    let after = number("retry-after").map(|v| now.saturating_add(v));
+    let reset = number("x-ratelimit-reset").filter(|_| {
+        headers
+            .get("x-ratelimit-remaining")
+            .is_none_or(|v| v == "0")
+    });
+    [after, reset]
+        .into_iter()
+        .flatten()
+        .filter(|v| *v > now)
+        .max()
+        .unwrap_or(now + 60)
+        .min(now + 86400)
+}
+
+// 不跟随重定向。仅接受本仓库正式版标签，绝不把 Location 作为网络或浏览器目标。
+fn page_release(location: &str, retry: i64) -> Result<UpdateInfo, String> {
+    let raw = location
+        .strip_prefix(&format!("{REPO}/releases/tag/v"))
+        .or_else(|| location.strip_prefix("/chenjianhui01/corgibox/releases/tag/v"))
+        .ok_or(INVALID)?;
+    let version = stable_version(raw)?;
+    let installed = semver::Version::parse(CURRENT).map_err(|_| "无法读取当前应用版本")?;
+    Ok(UpdateInfo {
+        available: version.cmp_precedence(&installed).is_gt(),
+        latest_version: version.to_string(),
+        published_at: None,
+        retry_at: Some(retry),
+        notes: String::new(),
+        arch: native_arch(),
+        package: None,
+    })
+}
+
+async fn check_page(client: &reqwest::Client, retry: i64) -> Result<UpdateInfo, String> {
+    let response = client
+        .get(AboutLink::Releases.url(None)?)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(network_error)?;
+    if matches!(
+        response.status(),
+        StatusCode::MOVED_PERMANENTLY
+            | StatusCode::FOUND
+            | StatusCode::SEE_OTHER
+            | StatusCode::TEMPORARY_REDIRECT
+            | StatusCode::PERMANENT_REDIRECT
+    ) {
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|s| s.to_str().ok())
+            .ok_or(INVALID)?;
+        return page_release(location, retry);
+    }
+    Err(response_error(response.status(), response.headers()).into())
+}
+
+struct RateLimit {
+    until: i64,
+    // 备用页也有访问成本。短期内复用结果，避免连续点击时重复请求。
+    cached: Option<(i64, Result<UpdateInfo, String>)>,
+}
+
+static RATE_LIMIT: std::sync::Mutex<RateLimit> = std::sync::Mutex::new(RateLimit {
+    until: 0,
+    cached: None,
+});
+
+impl RateLimit {
+    fn active(&mut self, now: i64) -> Option<i64> {
+        if now >= self.until || self.until > now + 86400 {
+            self.cached = None;
+            self.until = 0;
+            return None;
+        }
+        Some(self.until)
+    }
+}
+
+async fn fallback(client: &reqwest::Client, until: i64) -> Result<UpdateInfo, String> {
+    let result = check_page(client, until).await.map_err(|reason| {
+        let time = chrono::DateTime::from_timestamp(until, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%m-%d %H:%M:%S");
+        format!("GitHub API 请求已达上限，{time} 后可重试。备用查询未成功。{reason}")
+    });
+    let mut state = RATE_LIMIT.lock().unwrap();
+    if state.until == until {
+        state.cached = Some((chrono::Utc::now().timestamp() + 60, result.clone()));
+    }
+    result
+}
+
 #[tauri::command]
 pub async fn check_for_updates() -> Result<UpdateInfo, String> {
-    let mut response = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .user_agent("CorgiBox")
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
         .build()
-        .map_err(network_error)?
+        .map_err(network_error)?;
+    let now = chrono::Utc::now().timestamp();
+    let until = {
+        let mut state = RATE_LIMIT.lock().unwrap();
+        let active = state.active(now);
+        if let Some((expires, cached)) = &state.cached {
+            if now < *expires {
+                return cached.clone();
+            }
+        }
+        active
+    };
+    if let Some(until) = until {
+        return fallback(&client, until).await;
+    }
+    let mut response = client
         .get(LATEST)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
         .await
         .map_err(network_error)?;
+    if limited(response.status(), response.headers()) {
+        let until = retry_at(response.headers(), chrono::Utc::now().timestamp());
+        RATE_LIMIT.lock().unwrap().until = until;
+        return fallback(&client, until).await;
+    }
     if response.status() != StatusCode::OK {
         return Err(response_error(response.status(), response.headers()).into());
     }
@@ -179,7 +300,10 @@ impl AboutLink {
 #[tauri::command]
 pub async fn open_license_notices(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
-    let dir = app.path().resource_dir().map_err(|_| "无法定位应用资源目录")?;
+    let dir = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "无法定位应用资源目录")?;
     let file = dir.join("THIRD_PARTY_NOTICES.txt");
     #[cfg(debug_assertions)]
     let file = if file.is_file() {
@@ -318,6 +442,54 @@ mod tests {
         assert!(AboutLink::Feedback.url(None).unwrap().contains(&format!(
             "mailto:hicorgihome@163.com?subject=CorgiBox%20v{CURRENT}"
         )));
+    }
+
+    #[test]
+    fn limited_requests_use_reset_and_retry_headers() {
+        let mut h = reqwest::header::HeaderMap::new();
+        assert!(!limited(StatusCode::FORBIDDEN, &h));
+        assert_eq!(retry_at(&h, 1000), 1060);
+        h.insert("x-ratelimit-remaining", "0".parse().unwrap());
+        h.insert("x-ratelimit-reset", "1234".parse().unwrap());
+        assert_eq!(retry_at(&h, 1000), 1234);
+        h.insert("retry-after", "300".parse().unwrap());
+        assert_eq!(retry_at(&h, 1000), 1300);
+        assert!(!limited(StatusCode::NOT_FOUND, &h));
+        h.insert("retry-after", "invalid".parse().unwrap());
+        h.insert("x-ratelimit-remaining", "10".parse().unwrap());
+        assert_eq!(retry_at(&h, 1000), 1060);
+        let mut state = RateLimit {
+            until: 1234,
+            cached: Some((1300, Err(INVALID.into()))),
+        };
+        assert_eq!(state.active(1233), Some(1234));
+        assert_eq!(state.active(1234), None);
+        assert!(state.cached.is_none());
+    }
+
+    #[test]
+    fn fallback_accepts_only_official_release_redirects() {
+        for prefix in [REPO, "/chenjianhui01/corgibox"] {
+            let result = page_release(&format!("{prefix}/releases/tag/v99.3.0"), 1010).unwrap();
+            assert!(result.available && result.package.is_none() && result.published_at.is_none());
+            assert_eq!(result.retry_at, Some(1010));
+            assert_eq!(result.latest_version, "99.3.0");
+            assert!(
+                !page_release(&format!("{prefix}/releases/tag/v{CURRENT}"), 1010)
+                    .unwrap()
+                    .available
+            );
+        }
+        for path in [
+            "https://example.com/chenjianhui01/corgibox/releases/tag/v1.2.3",
+            "/login",
+            "//example.com",
+            "/chenjianhui01/corgibox-legacy/releases/tag/v1.0.0",
+            "/chenjianhui01/corgibox/releases/tag/v1.0.0-beta",
+            "/chenjianhui01/corgibox/releases/tag/v1.2.3?next=evil",
+        ] {
+            assert!(page_release(path, 1010).is_err());
+        }
     }
 
     #[test]

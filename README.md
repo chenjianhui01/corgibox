@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
+  <a href="#界面预览">界面预览</a> ·
   <a href="docs/usage.md">使用指南</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/releases">版本记录</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/issues">问题反馈</a>
@@ -64,6 +65,16 @@ shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 >
 > Intel 版已在 Apple Silicon 上通过 Rosetta 验证，尚未完成 Intel 真机和 macOS 14 真机安装测试。
 
+## 界面预览
+
+以下预览使用柯基盒的实际界面和模拟数据。点击图片可查看原图。
+
+| 截图标注 · 框出重点并添加序号 | 本地 OCR 与翻译 · 对照原图、原文和译文 |
+| --- | --- |
+| [![截图标注工具栏与箭头、椭圆、序号示例](docs/previews/editor.png)](docs/previews/editor.png) | [![英文行程截图与简体中文译文](docs/previews/translate.png)](docs/previews/translate.png) |
+| **剪贴板快速面板 · 搜索和复制文字与图片** | **保持唤醒 · 选择时长和低电量保护** |
+| [![包含文字和图片的剪贴板快速面板](docs/previews/quick.png)](docs/previews/quick.png) | [![屏幕常亮与低电量保护设置](docs/previews/awake.png)](docs/previews/awake.png) |
+
 ## 第一次使用
 
 - **试试截图**　按 `F1` 框选，按 `⌃⌥F` 截取全屏。若 `F1` 只调节亮度，请试试 `fn + F1`。可在「设置 → 通用」重新检查权限。
@@ -83,7 +94,7 @@ shasum -a 256 -c CorgiBox-v0.2.21-macos-x86_64.dmg.sha256
 <details>
 <summary>检查更新失败，或正在使用较早版本？</summary>
 
-- 遇到「GitHub 请求已达上限」时，可稍后重试，或直接访问[版本发布页](https://github.com/chenjianhui01/corgibox/releases)。
+- 遇到 GitHub API 限流时，柯基盒会自动尝试从发布页读取最新正式版号。未能获取时，请按提示稍后重试，或直接访问[版本发布页](https://github.com/chenjianhui01/corgibox/releases)。
 - 仓库私有期间，应用的匿名请求无法读取发布信息。请在浏览器中登录有访问权限的 GitHub 账号后下载。
 - v0.2.19 及更早版本使用的官网已停用，请从本页手动下载并安装新版。
 

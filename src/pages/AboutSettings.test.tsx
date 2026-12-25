@@ -192,3 +192,33 @@ it("后台限流静默，手动失败有提示，依然可以访问发布页", a
     link: "releases",
   });
 });
+
+it("限流时仅展示发布页核对的版本，失败后允许浏览器查看", async () => {
+  const mock = vi.mocked(invoke);
+  mock.mockResolvedValueOnce({
+    ...newRelease,
+    publishedAt: null,
+    package: null,
+    notes: "",
+    retryAt: 1800000000,
+  });
+  render(<Screen />);
+  await act(async () => {
+    await checkForUpdates();
+  });
+  expect(screen.getByText(/已通过 GitHub 发布页/)).toBeVisible();
+  expect(screen.getByText(/请在发布页选择/)).toBeVisible();
+  expect(screen.queryByText(/1970|Invalid Date|暂未找到/)).toBeNull();
+  fireEvent.click(screen.getByText("查看完整发布说明"));
+  expect(mock).toHaveBeenLastCalledWith("open_about_link", {
+    link: "download",
+    version: newRelease.latestVersion,
+  });
+  mock.mockRejectedValueOnce("仓库可能尚未公开");
+  await act(async () => {
+    await checkForUpdates();
+  });
+  expect(screen.queryByText(/已通过 GitHub 发布页/)).toBeNull();
+  fireEvent.click(screen.getByText("在浏览器查看版本"));
+  expect(mock).toHaveBeenLastCalledWith("open_about_link", { link: "releases" });
+});
