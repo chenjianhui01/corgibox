@@ -2,7 +2,7 @@
 
 [返回首页](../README.md) · [隐私和反馈](../SECURITY.md)
 
-以下操作以开发分支为准。v0.2.23 用户可查看[对应版本的使用指南](https://github.com/chenjianhui01/corgibox/blob/v0.2.23/docs/usage.md)。
+以下操作以柯基盒 v0.2.24 为准。
 
 ## 界面语言
 

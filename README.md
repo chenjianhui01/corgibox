@@ -21,9 +21,9 @@
 
 [![柯基盒历史网格，集中展示截图、标注和多行文本](docs/previews/history.png)](docs/previews/history.png)
 
-## 开发进度
+## v0.2.24 更新
 
-当前开发分支已完成数据可靠性、查询性能与界面交互三阶段优化，包含配置恢复、剪贴板隐私保护、搜索定位和三档卡片密度。已通过本地测试、WebKit 布局检查及 Apple Silicon 签名构建。下一步在远端 CI 和 Intel 设备上验证。下载区仍指向已发布的稳定版。
+剪贴板记录可暂停 5、15 或 30 分钟。搜索长文本时，打开预览即可定位到命中页。网格视图支持三档卡片密度，紧凑模式可在同一屏显示更多记录。详见[使用指南](docs/usage.md)。
 
 ## 用柯基盒做什么
 
@@ -42,16 +42,16 @@
 
 ### 切换界面语言
 
-在「设置 → 通用 → 界面语言」选择「简体中文」或「English」，开发版还可选择「跟随系统」。点击「保存设置」即可切换。使用英文时，通过 **Settings → General → Interface language → 简体中文 → Save settings** 切回中文。识别语言、翻译偏好和已保存的内容保持不变。
+在「设置 → 通用 → 界面语言」选择「跟随系统」「简体中文」或「English」。点击「保存设置」即可切换。使用英文时，通过 **Settings → General → Interface language → 简体中文 → Save settings** 切回中文。识别语言、翻译偏好和已保存的内容保持不变。
 
 ## 下载与安装
 
-从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.23](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.23) 安装包和对应的校验文件。
+从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.24](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.24) 安装包和对应的校验文件。
 
 | 关于本机显示 | 下载安装包 | SHA-256 校验文件 |
 | --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-x86_64.dmg.sha256) |
+| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>如何校验安装包？</summary>
@@ -60,10 +60,10 @@
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.23-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.24-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.23-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.24-macos-x86_64.dmg.sha256
 ```
 
 结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。

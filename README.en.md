@@ -36,20 +36,22 @@
 
 `⌃` means Control, `⌥` Option, and `⇧` Shift. Customize the defaults in **Settings → Shortcuts**. If `F1` changes brightness, try `fn + F1`.
 
+## What’s new in v0.2.24
+
+Pause clipboard history for 5, 15, or 30 minutes. Open a long text search result to jump to the matching page. Choose from three grid densities to fit more cards on screen or give each preview more space.
+
 ## Switch to English
 
-The development branch adds **System default**, an independent **Privacy & Security** section, 5/15/30-minute pauses, and three grid densities. See [the stable guide](https://github.com/chenjianhui01/corgibox/blob/v0.2.23/docs/usage.md) for v0.2.23.
-
-The app starts in Simplified Chinese. Open **设置 → 通用 → 界面语言**, select **English**, then click **保存设置**. To switch back, open **Settings → General → Interface language**, choose **简体中文**, and click **Save settings**. This preference is independent of OCR, translation languages, and saved content.
+Open **设置 → 通用 → 界面语言**, select **English**, then click **保存设置**. Choose **跟随系统** (System default) to follow your Mac’s language after restarting the app. To switch back, open **Settings → General → Interface language**, choose **简体中文**, and click **Save settings**. This preference is independent of OCR, translation languages, and saved content.
 
 ## Download and install
 
-Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.23 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.23).
+Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.24 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.24).
 
 | Mac | Installer | SHA-256 checksum |
 | --- | --- | --- |
-| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-arm64.dmg.sha256) |
-| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.23/CorgiBox-v0.2.23-macos-x86_64.dmg.sha256) |
+| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg.sha256) |
+| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>Verify the installer</summary>
@@ -58,10 +60,10 @@ Save the DMG and its matching checksum in the same folder. In Terminal, open tha
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.23-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.24-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.23-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.24-macos-x86_64.dmg.sha256
 ```
 
 Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
