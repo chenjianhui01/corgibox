@@ -9,14 +9,30 @@ use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[derive(Default, Copy, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Health {
+    #[default]
+    Starting,
+    Running,
+    Recovering,
+    Failed,
+    Paused,
+    Disabled,
+}
 #[derive(Default)]
 struct MonitorGate {
     paused: bool,
+    until: Option<i64>,
     generation: u64,
     baseline: Option<i64>,
     excluded_apps: Vec<String>,
     monitor_text: bool,
     monitor_images: bool,
+    require_known_source: bool,
+    filter_codes: bool,
+    health: Health,
+    reconnect: bool,
 }
 
 impl MonitorGate {
@@ -38,18 +54,55 @@ pub struct ClipboardMonitorState {
     own_change: Arc<Mutex<Option<i64>>>,
 }
 
+#[tauri::command]
+pub fn reconnect_clipboard(app: AppHandle, monitor: tauri::State<'_, ClipboardMonitorState>) {
+    let mut state = monitor.gate.lock().unwrap();
+    if state.dormant() {
+        return;
+    }
+    state.reconnect = true;
+    state.generation += 1;
+    drop(state);
+    monitor.report(&app, Health::Recovering);
+    monitor.wake.notify_one();
+}
+
 impl ClipboardMonitorState {
-    pub fn set_paused(&self, paused: bool) {
-        self.gate
-            .lock()
-            .unwrap()
-            .transition(paused, clipboard_change_count());
+    pub fn health(&self) -> Health {
+        let gate = self.gate.lock().unwrap();
+        if gate.paused {
+            Health::Paused
+        } else if gate.dormant() {
+            Health::Disabled
+        } else {
+            gate.health
+        }
+    }
+    fn report(&self, app: &AppHandle, next: Health) {
+        {
+            let mut gate = self.gate.lock().unwrap();
+            if gate.health == next {
+                return;
+            }
+            gate.health = next;
+        }
+        let _ = app.emit("monitor-health", self.health());
+        if let Some(store) = app.try_state::<crate::settings::SettingsStore>() {
+            let _ = crate::menu::refresh(app, &store.snapshot());
+        }
+    }
+    pub fn set_paused(&self, paused: bool, until: Option<i64>) {
+        let mut gate = self.gate.lock().unwrap();
+        gate.until = until;
+        gate.transition(paused, clipboard_change_count());
         self.wake.notify_one();
     }
 
     pub fn set_filters(&self, settings: &crate::settings::AppSettings) {
         let mut state = self.gate.lock().unwrap();
         state.excluded_apps = settings.clipboard_excluded_apps.clone();
+        state.require_known_source = settings.require_known_source;
+        state.filter_codes = settings.filter_codes;
         state.monitor_text = settings.monitor_text;
         state.monitor_images = settings.monitor_images;
         let paused = state.paused;
@@ -121,8 +174,11 @@ pub fn start_monitor(
         wake: Default::default(),
         gate: Arc::new(Mutex::new(MonitorGate {
             paused: settings.clipboard_paused,
+            until: settings.clipboard_pause_until,
             baseline: clipboard_change_count(),
             excluded_apps: settings.clipboard_excluded_apps.clone(),
+            require_known_source: settings.require_known_source,
+            filter_codes: settings.filter_codes,
             monitor_text: settings.monitor_text,
             monitor_images: settings.monitor_images,
             ..Default::default()
@@ -137,55 +193,143 @@ pub fn start_monitor(
         .ok()
         .map(|path| path.join("assets").join("source-icons"));
 
-    thread::Builder::new()
+    let worker = thread::Builder::new()
         .name("corgibox-clipboard".to_string())
         .spawn(move || {
-            let mut clipboard = match Clipboard::new() {
-                Ok(clipboard) => clipboard,
-                Err(error) => {
-                    let _ = log.append(
-                        LogLevel::Error,
-                        "clipboard",
-                        &format!("create clipboard handle failed: {error}"),
-                    );
-                    return;
-                }
-            };
+            let mut clipboard = None;
+
+            let mut failures = 0_u32;
             let mut last_change_count: Option<i64> = None;
             loop {
                 let generation = {
-                    let state = monitor.gate.lock().unwrap();
-                    let mut state = monitor
-                        .wake
-                        .wait_while(state, |gate| gate.dormant())
-                        .unwrap();
+                    let mut state = monitor.gate.lock().unwrap();
+                    if state.dormant() {
+                        if let Some(until) = state.until.filter(|_| state.paused) {
+                            let left = until.saturating_sub(Utc::now().timestamp());
+                            if left <= 0 {
+                                drop(state);
+                                if tauri::async_runtime::block_on(crate::settings::resume_if_due(
+                                    &app, until,
+                                ))
+                                .is_err()
+                                {
+                                    thread::sleep(Duration::from_secs(5));
+                                }
+                            } else {
+                                let _wait = monitor
+                                    .wake
+                                    .wait_timeout(state, Duration::from_secs(left.min(15) as u64))
+                                    .unwrap();
+                            }
+                        } else {
+                            let _wait = monitor.wake.wait(state).unwrap();
+                        }
+                        continue;
+                    }
+                    if std::mem::take(&mut state.reconnect) {
+                        clipboard = None;
+                        failures = 0;
+                        last_change_count = clipboard_change_count();
+                    }
                     if let Some(baseline) = state.baseline.take() {
                         last_change_count = Some(baseline);
                     }
                     state.generation
                 };
+                if clipboard.is_none() {
+                    match Clipboard::new() {
+                        Ok(handle) => {
+                            clipboard = Some(handle);
+                            failures = 0;
+                            monitor.report(&app, Health::Running);
+                        }
+                        Err(_) => {
+                            failures = failures.saturating_add(1);
+                            if failures == 1 {
+                                let _ = log.append(
+                                    LogLevel::Error,
+                                    "clipboard",
+                                    "clipboard unavailable; retrying",
+                                );
+                            }
+                            monitor.report(
+                                &app,
+                                if failures < 4 {
+                                    Health::Recovering
+                                } else {
+                                    Health::Failed
+                                },
+                            );
+                            let gate = monitor.gate.lock().unwrap();
+                            let _wait = monitor
+                                .wake
+                                .wait_timeout_while(
+                                    gate,
+                                    Duration::from_secs(1 << failures.min(5)),
+                                    |g| g.generation == generation,
+                                )
+                                .unwrap();
+                            continue;
+                        }
+                    }
+                }
                 objc2::rc::autoreleasepool(|_| {
                     let change = clipboard_change_count();
                     if change.is_none() || change != last_change_count {
                         last_change_count = change;
                         let result = monitor.record_change(
                             &database,
-                            &mut clipboard,
+                            clipboard.as_mut().unwrap(),
                             source_icons_dir.as_deref(),
                             generation,
                             change,
                         );
                         match result {
-                            Ok(Some(id)) => {
-                                let _ = app.emit("clipboard-updated", id);
+                            Ok(value) => {
+                                monitor.report(&app, Health::Running);
+                                if let Some(id) = value {
+                                    let _ = app.emit("clipboard-updated", id);
+                                }
                             }
-                            Ok(None) => {}
-                            Err(e) => {
+                            Err(_) => {
                                 let _ = log.append(
                                     LogLevel::Error,
                                     "clipboard",
-                                    &format!("persist clipboard failed: {e}"),
+                                    "clipboard write failed",
                                 );
+                                monitor.report(&app, Health::Recovering);
+                                for delay in [120, 400] {
+                                    let gate = monitor.gate.lock().unwrap();
+                                    let (gate, _) = monitor
+                                        .wake
+                                        .wait_timeout_while(
+                                            gate,
+                                            Duration::from_millis(delay),
+                                            |s| s.generation == generation,
+                                        )
+                                        .unwrap();
+                                    if gate.generation != generation || gate.dormant() {
+                                        return;
+                                    }
+                                    drop(gate);
+                                    if change.is_none() || change != clipboard_change_count() {
+                                        break;
+                                    }
+                                    if let Ok(value) = monitor.record_change(
+                                        &database,
+                                        clipboard.as_mut().unwrap(),
+                                        source_icons_dir.as_deref(),
+                                        generation,
+                                        change,
+                                    ) {
+                                        monitor.report(&app, Health::Running);
+                                        if let Some(id) = value {
+                                            let _ = app.emit("clipboard-updated", id);
+                                        }
+                                        return;
+                                    }
+                                }
+                                monitor.report(&app, Health::Failed);
                             }
                         }
                     }
@@ -205,8 +349,10 @@ pub fn start_monitor(
                     )
                     .unwrap();
             }
-        })
-        .ok();
+        });
+    if worker.is_err() {
+        state.gate.lock().unwrap().health = Health::Failed;
+    }
 
     state
 }
@@ -227,12 +373,16 @@ impl ClipboardMonitorState {
         let Some(origin) = pasteboard_origin() else {
             return Ok(None);
         };
-        let (excluded, text_enabled, image_enabled) = {
+        let (excluded, text_enabled, image_enabled, filter_codes) = {
             let state = self.gate.lock().unwrap();
+            if state.require_known_source && origin.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                return Ok(None);
+            }
             (
                 state.excluded_apps.clone(),
                 state.monitor_text,
                 state.monitor_images,
+                state.filter_codes,
             )
         };
         if !excluded.is_empty() && crate::source_app::excluded_source(&excluded, origin.as_deref())
@@ -259,7 +409,10 @@ impl ClipboardMonitorState {
         if text_enabled {
             if let Ok(text) = clipboard.get_text() {
                 if !text.trim().is_empty() {
-                    if !still_current() || should_ignore_text(&text) {
+                    if !still_current()
+                        || should_ignore_text(&text)
+                        || (filter_codes && looks_like_code(&text))
+                    {
                         return Ok(None);
                     }
                     let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
@@ -366,11 +519,16 @@ fn clipboard_change_count() -> Option<i64> {
     None
 }
 
+fn looks_like_code(text: &str) -> bool {
+    let text = text.trim();
+    (4..=8).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
 pub fn should_ignore_text(text: &str) -> bool {
     static SECRET_PATTERNS: OnceLock<Regex> = OnceLock::new();
     let patterns = SECRET_PATTERNS.get_or_init(|| {
         Regex::new(
-            r"(?ix)
+            r#"(?ixm)
             ^-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----
             |\bgh[pousr]_[A-Za-z0-9_]{30,}\b
             |\bgithub_pat_[A-Za-z0-9_]{30,}\b
@@ -378,9 +536,12 @@ pub fn should_ignore_text(text: &str) -> bool {
             |\bxox[baprs]-[A-Za-z0-9-]{20,}\b
             |\b(?:AKIA|ASIA)[A-Z0-9]{16}\b
             |\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b
+            |\b(?:password|passwd|pwd|client[_-]?secret)["']?\s*[:=]\s*["']?[^\s"',}]+
+            |\b(?:postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?)://[^\s/:]+:[^\s@]+@
+            |\bbearer\s+[A-Za-z0-9._~+/=-]{16,}
             |\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|authorization|bearer)
-              \s*[:=]\s*[A-Za-z0-9._~+/=-]{24,}
-            ",
+              ["']?\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{16,}
+            "#,
         )
         .expect("valid sensitive-content regex")
     });
@@ -489,6 +650,19 @@ mod tests {
         assert!(should_ignore_text(&format!("sk-proj-{}", "X".repeat(24))));
     }
 
+    #[test]
+    fn privacy_variants() {
+        for sample in [
+            r#"{"password":"test-only"}"#,
+            "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
+            "postgres://user:dummy@localhost",
+            "config\n-----BEGIN PRIVATE KEY-----",
+        ] {
+            assert!(should_ignore_text(sample));
+        }
+        assert!(looks_like_code(" 123456 "));
+        assert!(!looks_like_code("ABC123"));
+    }
     #[test]
     fn keeps_ordinary_text_and_short_codes() {
         assert!(!should_ignore_text("普通剪贴板文本"));

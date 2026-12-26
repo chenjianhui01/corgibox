@@ -12,7 +12,7 @@ use tauri::{
 type Entry<'a> = (&'static str, &'static str, &'a str);
 
 fn visible_groups(settings: &AppSettings) -> Vec<Vec<Entry<'_>>> {
-    let lang = settings.ui_language;
+    let lang = settings.ui_language.resolved();
     let keys = &settings.shortcuts;
     let pause = if settings.clipboard_paused {
         lang.pick("恢复剪贴板监听", "Resume Clipboard History")
@@ -105,7 +105,7 @@ fn build_menu(
     settings: &AppSettings,
     status: &keep_awake::Status,
 ) -> tauri::Result<(Menu<Wry>, Option<AwakeMenu>)> {
-    let lang = settings.ui_language;
+    let lang = settings.ui_language.resolved();
     let mut awake = None;
     let menu = Menu::new(app)?;
     for (index, group) in visible_groups(settings).into_iter().enumerate() {
@@ -137,6 +137,27 @@ fn build_menu(
                 _ => None,
             };
             // 已注册的全局快捷键仅展示键位，避免重复触发。
+            let name = if id == "pause" && !settings.clipboard_paused {
+                use crate::clipboard::Health;
+                if !settings.monitor_images && !settings.monitor_text {
+                    lang.pick("未启用监听", "History disabled")
+                } else {
+                    match app
+                        .try_state::<crate::clipboard::ClipboardMonitorState>()
+                        .map(|v| v.health())
+                    {
+                        Some(Health::Recovering) => {
+                            lang.pick("正在恢复 · 暂停监听", "Recovering · Pause")
+                        }
+                        Some(Health::Failed) => {
+                            lang.pick("监听异常 · 暂停监听", "History error · Pause")
+                        }
+                        _ => name,
+                    }
+                }
+            } else {
+                name
+            };
             let title = if key.is_empty() {
                 name.to_owned()
             } else {
@@ -148,7 +169,32 @@ fn build_menu(
                     .replace("Space", lang.pick("空格", "Space"));
                 format!("{name}    {hint}")
             };
-            menu.append(&MenuItem::with_id(app, id, title, true, accelerator)?)?;
+            let title = if id == "pause" && settings.clipboard_paused {
+                if let Some(deadline) = settings
+                    .clipboard_pause_until
+                    .and_then(chrono::DateTime::from_timestamp_secs)
+                {
+                    format!(
+                        "{} · {}",
+                        title,
+                        deadline.with_timezone(&chrono::Local).format("%H:%M")
+                    )
+                } else {
+                    title
+                }
+            } else {
+                title
+            };
+            menu.append(&MenuItem::with_id(
+                app,
+                id,
+                title,
+                id != "pause"
+                    || settings.clipboard_paused
+                    || settings.monitor_text
+                    || settings.monitor_images,
+                accelerator,
+            )?)?;
         }
     }
     Ok((menu, awake))
@@ -175,7 +221,7 @@ fn update_indicator(
 ) -> Result<(), String> {
     let mode = status.mode.filter(|_| settings.keep_awake.indicator);
     let cache = app.state::<TrayState>();
-    let text = awake_tooltip(settings.ui_language, status);
+    let text = awake_tooltip(settings.ui_language.resolved(), status);
     if *cache.tooltip.lock().unwrap() != text {
         app.tray_by_id("main-tray")
             .ok_or("菜单栏图标不可用")?
@@ -218,14 +264,14 @@ pub fn update_awake(
         {
             return refresh(app, settings);
         }
-        let title = awake_title(settings.ui_language, status);
+        let title = awake_title(settings.ui_language.resolved(), status);
         if section.title != title {
             section.menu.set_text(&title).map_err(|e| e.to_string())?;
             section.title = title;
         }
         if section.until != status.until {
             if let (Some(item), Some(time)) = (&section.end, &status.until) {
-                item.set_text(end_label(settings.ui_language, time))
+                item.set_text(end_label(settings.ui_language.resolved(), time))
                     .map_err(|e| e.to_string())?;
             }
             section.until = status.until.clone();
@@ -325,11 +371,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let (menu, awake) = build_menu(app, &settings, &status)?;
     app.manage(TrayState {
         awake: Mutex::new(awake),
-        tooltip: Mutex::new(awake_tooltip(settings.ui_language, &status)),
+        tooltip: Mutex::new(awake_tooltip(settings.ui_language.resolved(), &status)),
         ..Default::default()
     });
     TrayIconBuilder::with_id("main-tray")
-        .tooltip(awake_tooltip(settings.ui_language, &status))
+        .tooltip(awake_tooltip(settings.ui_language.resolved(), &status))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -425,7 +471,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             original
         );
-        assert_eq!(duration_label(settings.ui_language, 90), "1 h 30 min");
+        assert_eq!(
+            duration_label(settings.ui_language.resolved(), 90),
+            "1 h 30 min"
+        );
     }
 
     #[test]
@@ -494,8 +543,8 @@ pub fn all_legacy_hidden(settings: &AppSettings) -> bool {
 }
 
 fn end_label(lang: UiLanguage, time: &str) -> String {
-    match lang {
-        UiLanguage::Chinese => format!("将于 {time} 结束"),
+    match lang.resolved() {
+        UiLanguage::Chinese | UiLanguage::System => format!("将于 {time} 结束"),
         UiLanguage::English => format!("Ends at {time}"),
     }
 }
@@ -556,7 +605,7 @@ fn awake_menu(
     state: &keep_awake::Status,
 ) -> tauri::Result<AwakeMenu> {
     let prefs = &settings.keep_awake;
-    let lang = settings.ui_language;
+    let lang = settings.ui_language.resolved();
     let title = awake_title(lang, state);
     let mut end = None;
     let menu = Submenu::new(app, &title, true)?;

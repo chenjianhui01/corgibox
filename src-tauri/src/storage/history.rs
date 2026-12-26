@@ -180,7 +180,13 @@ impl Database {
         let stream = usize::from(count);
         let generations = self.generations.clone();
 
-        let mut connection = self.history_reader.lock().unwrap();
+        let mut connection = if count {
+            &self.history_reader
+        } else {
+            &self.panel_reader
+        }
+        .lock()
+        .unwrap();
         if generations[stream].load(Ordering::Relaxed) != ticket {
             return Err("查询已取消".into());
         }
@@ -272,6 +278,23 @@ impl Database {
                     args.extend(key);
                 }
             }
+            let mut take = limit;
+            // 末尾跳页从较近的一端查询。只使用同一数据库版本和相同过滤条件的总数。
+            if count && skip > 0 {
+                if let Some(c) = self.count_cache.lock().unwrap().as_ref().filter(|c| {
+                    c.version == version
+                        && c.writes == writes
+                        && c.filter == filter
+                        && offset < c.total
+                }) {
+                    let remaining = c.total - offset;
+                    if remaining < skip {
+                        backwards = true;
+                        take = limit.min(remaining);
+                        skip = remaining - take;
+                    }
+                }
+            }
             let dir = if backwards { "ASC" } else { "DESC" };
             sql.push_str(&format!(
                 " ORDER BY a.pinned {dir},a.created_at {dir},a.rowid {dir} LIMIT ? OFFSET ?"
@@ -280,7 +303,7 @@ impl Database {
             let params = args
                 .iter()
                 .map(|v| v as &dyn rusqlite::ToSql)
-                .chain([&limit as &dyn rusqlite::ToSql, &skip]);
+                .chain([&take as &dyn rusqlite::ToSql, &skip]);
             let mut rows = stmt
                 .query_map(params_from_iter(params), |r| r.get::<_, String>(0))
                 .map_err(|e| e.to_string())?

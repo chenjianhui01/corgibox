@@ -1,3 +1,18 @@
+import { Toast } from "../components/Toast";
+import {
+  SlidersHorizontal,
+  ShieldCheck,
+  Scan,
+  ClipboardList,
+  AlarmClock,
+  Command,
+  Globe2,
+  Database,
+  Activity,
+  Info,
+} from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { useMonitor } from "../lib/monitor";
 import {
   errorText,
   t,
@@ -123,6 +138,18 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
+const sectionIcons = {
+  general: SlidersHorizontal,
+  capture: Scan,
+  clipboard: ClipboardList,
+  privacy: ShieldCheck,
+  awake: AlarmClock,
+  shortcuts: Command,
+  translation: Globe2,
+  storage: Database,
+  logs: Activity,
+  about: Info,
+};
 const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
   general: ["uiLanguage", "trayClick", "trayHiddenItems"],
   awake: ["keepAwake"],
@@ -132,8 +159,8 @@ const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
     "monitorImages",
     "recordOcrCopies",
     "clipboardIntervalMs",
-    "clipboardExcludedApps",
   ],
+  privacy: ["clipboardExcludedApps", "requireKnownSource", "filterCodes"],
   shortcuts: ["shortcuts"],
   storage: [
     "historyAutoCleanupDays",
@@ -276,6 +303,7 @@ export function SettingsView({
     setRecording(null);
     setStatus(null);
   }, [tab, active]);
+  const monitor = useMonitor(settings?.clipboardPaused);
   const syncPaused = (clipboardPaused: boolean) => {
     const apply = (prev: AppSettings | null) =>
       prev && { ...prev, clipboardPaused };
@@ -379,10 +407,8 @@ export function SettingsView({
     if (!status || saving) {
       return;
     }
-    const timeout = window.setTimeout(
-      () => setStatus(null),
-      status.error ? 5_000 : 3_200,
-    );
+    if (status.error) return;
+    const timeout = window.setTimeout(() => setStatus(null), 2600);
     return () => window.clearTimeout(timeout);
   }, [saving, status]);
 
@@ -533,6 +559,27 @@ export function SettingsView({
     });
   };
 
+  const applySwitch = async (key: keyof AppSettings, value: boolean) => {
+    if (!persisted || saving) return;
+    setSaving(true);
+    try {
+      // 只提交当前开关，保留其他分类中尚未保存的草稿。
+      const next = await updateAppSettings({ ...persisted, [key]: value });
+      setPersisted(next);
+      setSettings((current) => current && { ...current, [key]: next[key] });
+      setStatus({
+        message: t(
+          "已保存{0}设置",
+          t(tabs.find(([id]) => id === tab)?.[1] ?? ""),
+        ),
+        error: false,
+      });
+    } catch (error) {
+      setStatus({ message: t("保存失败 · ") + errorText(error), error: true });
+    } finally {
+      setSaving(false);
+    }
+  };
   const save = async () => {
     if (!dirty || saving) return;
     setSaving(true);
@@ -598,7 +645,12 @@ export function SettingsView({
         const saved = await updateAppSettings(
           mergeGroup(persisted, settings, tab),
         );
-        if (tab === "general") setInterfaceLanguage(saved.uiLanguage);
+        if (tab === "general")
+          setInterfaceLanguage(
+            saved.uiLanguage === "system"
+              ? await invoke<"zh-CN" | "en">("ui_language")
+              : saved.uiLanguage,
+          );
         setPersisted(saved);
         setSettings((current) => current && mergeGroup(current, saved, tab));
         if (tab === "storage") setStorageSaved((n) => n + 1);
@@ -679,26 +731,29 @@ export function SettingsView({
         />
       </header>
       <nav className="settings-tabs" aria-label={t("设置分类")}>
-        {tabs.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            disabled={saving}
-            aria-pressed={id === tab}
-            onClick={() => (onTabChange ?? setTab)(id)}
-          >
-            {t(label)}
-            {changed(id) && <i aria-label={t("未保存")} />}
-          </button>
-        ))}
+        {tabs.map(([id, label]) => {
+          const Icon = sectionIcons[id];
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={saving}
+              aria-pressed={id === tab}
+              onClick={() => (onTabChange ?? setTab)(id)}
+            >
+              <Icon aria-hidden size={15} />
+              <span>{t(label)}</span>
+              {changed(id) && <i aria-label={t("未保存")} />}
+            </button>
+          );
+        })}
       </nav>
-      {status && (
-        <div
-          role="status"
-          className={"settings-status" + (status.error ? " is-error" : "")}
-        >
-          {status.message}
-        </div>
+      {status && active && (
+        <Toast
+          message={status.message}
+          tone={status.error ? "error" : "info"}
+          onClose={() => setStatus(null)}
+        />
       )}
       {tab === "logs" ? (
         active && <LogsView />
@@ -720,7 +775,17 @@ export function SettingsView({
         )
       ) : (
         <>
-          <div className="settings-body" data-tab={tab} inert={saving}>
+          <div
+            className="settings-body"
+            data-tab={tab}
+            inert={saving}
+            aria-busy={saving}
+          >
+            {["capture", "clipboard", "privacy"].includes(tab) && (
+              <small className="save-hint">
+                {t("开关即时生效，其他更改请点击保存。")}
+              </small>
+            )}
             {tab === "general" && settings && (
               <>
                 <section
@@ -739,10 +804,15 @@ export function SettingsView({
                       setSettings({
                         ...settings,
                         uiLanguage:
-                          event.target.value === "en" ? "en" : "zh-CN",
+                          event.target.value === "system"
+                            ? "system"
+                            : event.target.value === "en"
+                              ? "en"
+                              : "zh-CN",
                       })
                     }
                   >
+                    <option value="system">{t("跟随系统")}</option>
                     <option value="zh-CN">简体中文</option>
                     <option value="en">English</option>
                   </Select>
@@ -869,9 +939,7 @@ export function SettingsView({
                       aria-label={t(label)}
                       type="checkbox"
                       checked={settings[key] ?? key !== "recordOcrCopies"}
-                      onChange={(e) =>
-                        setSettings({ ...settings, [key]: e.target.checked })
-                      }
+                      onChange={(e) => void applySwitch(key, e.target.checked)}
                     />
                   </label>
                 ))}
@@ -924,11 +992,7 @@ export function SettingsView({
                 </div>
                 <div className="clipboard-pause-setting" data-setting="monitor">
                   <div>
-                    <strong>
-                      {settings.clipboardPaused
-                        ? t("监听已暂停")
-                        : t("正在监听剪贴板")}
-                    </strong>
+                    <strong>{monitor.message}</strong>
                     <span>
                       {t(
                         "暂停后不会采集新的文本或图片，已有历史记录不受影响。",
@@ -945,7 +1009,7 @@ export function SettingsView({
                         : t("暂停剪贴板监听")
                     }
                     className={settings.clipboardPaused ? "active" : ""}
-                    disabled={pauseBusy}
+                    disabled={pauseBusy || monitor.health === "disabled"}
                     onClick={() => void togglePause()}
                   >
                     {settings.clipboardPaused ? (
@@ -956,6 +1020,80 @@ export function SettingsView({
                     {settings.clipboardPaused ? t("恢复监听") : t("暂停监听")}
                   </button>
                 </div>
+                {monitor.health === "failed" && (
+                  <button
+                    className="icon-text-button"
+                    onClick={async () => {
+                      try {
+                        await invoke("reconnect_clipboard");
+                        monitor.reload();
+                      } catch (e) {
+                        setStatus({ error: true, message: errorText(e) });
+                      }
+                    }}
+                  >
+                    {t("重新连接剪贴板")}
+                  </button>
+                )}
+                {!settings.clipboardPaused && (
+                  <div className="pause-options">
+                    <span>{t("临时暂停")}</span>
+                    {[5, 15, 30].map((minutes) => (
+                      <button
+                        key={minutes}
+                        disabled={pauseBusy || monitor.health === "disabled"}
+                        onClick={async () => {
+                          setPauseBusy(true);
+                          try {
+                            await invoke("pause_for", { minutes });
+                            syncPaused(true);
+                          } catch (error) {
+                            setStatus({
+                              message: errorText(error),
+                              error: true,
+                            });
+                          } finally {
+                            setPauseBusy(false);
+                          }
+                        }}
+                      >
+                        {t("{0} 分钟", minutes)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  className="privacy-link"
+                  onClick={() => (onTabChange ?? setTab)("privacy")}
+                >
+                  {t("管理隐私过滤与来源应用黑名单")} →
+                </button>
+              </section>
+            )}
+            {tab === "privacy" && settings && (
+              <section className="settings-section privacy-settings">
+                <h2>{t("剪贴板隐私保护")}</h2>
+                <p>
+                  {t(
+                    "自动跳过系统隐藏内容和常见密钥。敏感操作前建议暂停监听。",
+                  )}
+                </p>
+                {(["filterCodes", "requireKnownSource"] as const).map((key) => (
+                  <label
+                    key={key}
+                    data-setting={key}
+                    className="privacy-choice"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={!!settings[key]}
+                      onChange={(e) => void applySwitch(key, e.target.checked)}
+                    />
+                    {key === "filterCodes"
+                      ? t("跳过 4 至 8 位纯数字（含验证码）")
+                      : t("跳过未明确声明来源的内容（可能略过普通应用）")}
+                  </label>
+                ))}
                 <label
                   className="clipboard-exclusions"
                   data-setting="exclusions"

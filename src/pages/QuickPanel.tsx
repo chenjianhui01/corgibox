@@ -1,6 +1,6 @@
 import { errorText, t, locale, useInterfaceLanguage } from "../lib/i18n";
 import { useSearchHighlight } from "../components/SearchHighlight";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Ellipsis,
@@ -12,9 +12,11 @@ import {
   Image as ImageIcon,
   Search,
   X,
+  Timer,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import {
+  getClipboardPreview,
   activitySources,
   clipboardOcr,
   clipboardTranslate,
@@ -50,10 +52,13 @@ const tabs = [
 ] as const;
 
 export function QuickPanel() {
-  useInterfaceLanguage();
+  const lang = useInterfaceLanguage();
+  const dateFormat = useMemo(timestamp, [lang]);
+  const [separator, splitBy] = useState("\n");
   const [sources, setSources] = useState<string[]>([]);
   const [source, setSource] = useState("");
   const [page, setPage] = useState(0);
+  const [timerMenu, setTimerMenu] = useState(false);
   const [more, setMore] = useState(false);
   const [marked, setMarked] = useState<string[]>([]);
   const [menu, setMenu] = useState<ActivityRecord | null>(null);
@@ -133,6 +138,12 @@ export function QuickPanel() {
     if (menu) document.querySelector<HTMLElement>(".quick-tools")?.focus();
     else input.current?.focus({ preventScroll: true });
   }, [menu]);
+  useEffect(() => {
+    if (timerMenu)
+      document
+        .querySelector<HTMLButtonElement>(".pause-backdrop button")
+        ?.focus();
+  }, [timerMenu]);
   function dismiss() {
     setMenu(null);
     setConfirm("");
@@ -314,6 +325,10 @@ export function QuickPanel() {
       }}
       onKeyDown={(event) => {
         const key = event.key;
+        if (timerMenu) {
+          if (key === "Escape") setTimerMenu(false);
+          return;
+        }
         if (menu) {
           if (key === "Escape" && !busy) dismiss();
           return;
@@ -355,7 +370,11 @@ export function QuickPanel() {
         event.preventDefault();
       }}
     >
-      <div className="quick-browser" inert={!!menu} hidden={previewing}>
+      <div
+        className="quick-browser"
+        inert={!!menu || timerMenu}
+        hidden={previewing}
+      >
         <header>
           <Search size={19} />
           <input
@@ -389,6 +408,14 @@ export function QuickPanel() {
               </option>
             ))}
           </Select>
+          <button
+            aria-label={t("临时暂停")}
+            title={t("临时暂停")}
+            aria-expanded={timerMenu}
+            onClick={() => setTimerMenu(!timerMenu)}
+          >
+            <Timer size={16} />
+          </button>
           <button aria-label={t("关闭快速面板")} onClick={() => void close()}>
             <X size={17} />
           </button>
@@ -476,7 +503,7 @@ export function QuickPanel() {
                     </strong>
                     <small>
                       {highlight(item.sourceAppName || t("剪贴板"))} ·{" "}
-                      {timestamp().format(new Date(item.createdAt))}
+                      {dateFormat.format(new Date(item.createdAt))}
                     </small>
                   </span>
                   {item.favorite && <Heart size={13} fill="currentColor" />}
@@ -518,13 +545,24 @@ export function QuickPanel() {
                 disabled={busy}
                 onClick={() =>
                   void perform(async () => {
-                    await copyMergedText(marked);
+                    if (separator === "\n") await copyMergedText(marked);
+                    else await copyMergedText(marked, separator);
                     await close();
                   })
                 }
               >
                 {t("合并复制")} {marked.length} {t("条")}
               </button>
+              <Select
+                aria-label={t("合并分隔符")}
+                value={separator}
+                onChange={(e) => splitBy(e.target.value)}
+              >
+                <option value={"\n"}>{t("换行")}</option>
+                <option value=" ">{t("空格")}</option>
+                <option value=", ">{t("逗号")}</option>
+                <option value={"\n\n"}>{t("空行")}</option>
+              </Select>
               <button onClick={() => setMarked([])}>{t("清空选择")}</button>
             </>
           ) : (
@@ -562,9 +600,45 @@ export function QuickPanel() {
           </button>
         </footer>
       </div>
+      {timerMenu && (
+        <div
+          className="quick-tools-backdrop pause-backdrop"
+          onClick={() => setTimerMenu(false)}
+        >
+          <div
+            className="quick-tools"
+            role="dialog"
+            aria-label={t("临时暂停")}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <b>{t("临时暂停")}</b>
+            <span>{t("到期自动恢复监听。")}</span>
+            {[5, 15, 30].map((minutes) => (
+              <button
+                type="button"
+                key={minutes}
+                disabled={busy}
+                onClick={() =>
+                  void perform(async () => {
+                    setTimerMenu(false);
+                    await invoke("pause_for", { minutes });
+                    await close();
+                  })
+                }
+              >
+                {t("{0} 分钟", minutes)}
+              </button>
+            ))}
+            <button type="button" onClick={() => setTimerMenu(false)}>
+              {t("取消")}
+            </button>
+          </div>
+        </div>
+      )}
       {previewing && current && (
         <div className="quick-viewer" ref={previewRoot} tabIndex={-1}>
           <QuickPreview
+            query={query.trim()}
             key={current.id}
             item={current}
             index={index}
@@ -593,7 +667,7 @@ export function QuickPanel() {
           >
             <b>
               {menu.sourceAppName || t("剪贴板")} ·{" "}
-              {timestamp().format(new Date(menu.createdAt))}
+              {dateFormat.format(new Date(menu.createdAt))}
             </b>
             {busy ? (
               <span>{t("正在处理…")}</span>
@@ -601,7 +675,7 @@ export function QuickPanel() {
               <>
                 <textarea
                   autoFocus
-                  readOnly
+                  onChange={(event) => setResult(event.target.value)}
                   aria-label={t("处理结果")}
                   value={result}
                 />
@@ -707,6 +781,20 @@ export function QuickPanel() {
                 </button>
                 {menu.text ? (
                   <>
+                    <button
+                      onClick={() =>
+                        void perform(async () => {
+                          const p = await getClipboardPreview(menu.id);
+                          if ((p.pageCount ?? 1) > 1)
+                            throw new Error(
+                              t("大文本请在分段预览中选取后复制"),
+                            );
+                          setResult(p.text ?? "");
+                        })
+                      }
+                    >
+                      {t("编辑后复制")}
+                    </button>
                     <button
                       onClick={() => {
                         toggleMark(menu.id);

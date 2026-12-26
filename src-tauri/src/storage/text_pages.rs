@@ -74,6 +74,14 @@ impl PageIndex {
 
 impl Database {
     pub fn get_clipboard_preview(&self, id: &str, page: usize) -> Result<ClipboardPreview, String> {
+        self.preview_search(id, page, "")
+    }
+    pub fn preview_search(
+        &self,
+        id: &str,
+        page: usize,
+        query: &str,
+    ) -> Result<ClipboardPreview, String> {
         let mut connection = self.read_connection.lock().unwrap();
         let tx = connection.transaction().map_err(|e| e.to_string())?;
         let (row, kind, path, width, height, created_at, source_app_name, stored, hash) = tx
@@ -110,6 +118,7 @@ impl Database {
             created_at,
             source_app_name,
             page,
+            search: query.to_string(),
             page_count: 1,
             first_line: 1,
             lines: 0,
@@ -141,6 +150,36 @@ impl Database {
                     Some(json) => serde_json::from_str(json).map_err(|e| e.to_string())?,
                     None => PageIndex::scan(&mut blob)?,
                 };
+                let mut page = page;
+                if !query.trim().is_empty() && index.starts.len() > 1 {
+                    let terms = query
+                        .split_whitespace()
+                        .take(32)
+                        .map(regex::escape)
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    let pattern = regex::RegexBuilder::new(&terms)
+                        .case_insensitive(true)
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                    let mut buffer = Vec::new();
+                    for (i, &(offset, _)) in index.starts.iter().enumerate() {
+                        let end = index.starts.get(i + 1).map_or(blob.len(), |next| next.0);
+                        if offset > end || end > blob.len() || end - offset > 4 * MAX_UNITS {
+                            return Err("无效的预览索引".into());
+                        }
+                        buffer.resize(end - offset, 0);
+                        blob.read_at_exact(&mut buffer, offset)
+                            .map_err(|e| e.to_string())?;
+                        if pattern
+                            .is_match(std::str::from_utf8(&buffer).map_err(|e| e.to_string())?)
+                        {
+                            page = i;
+                            break;
+                        }
+                    }
+                    result.page = page;
+                }
                 let &(start, line) = index.starts.get(page).ok_or("预览页码超出范围")?;
                 let end = index.starts.get(page + 1).map_or(blob.len(), |next| next.0);
                 if start > end || end > blob.len() || end - start > 4 * MAX_UNITS {

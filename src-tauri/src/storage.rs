@@ -25,6 +25,8 @@ pub struct Database {
     maintenance: Arc<Mutex<()>>,
     count_cache: Arc<Mutex<Option<history::CachedCount>>>,
     history_reader: Arc<Mutex<Connection>>,
+    panel_reader: Arc<Mutex<Connection>>,
+    size_cache: Arc<Mutex<DirectoryCache>>,
     page_cursor: Arc<Mutex<Option<history::PageCursor>>>,
     generations: Arc<[std::sync::atomic::AtomicU64; 2]>,
 }
@@ -122,6 +124,7 @@ pub struct ActivityPage {
 pub struct ClipboardPreview {
     pub page: usize,
     pub page_count: usize,
+    pub search: String,
     pub first_line: usize,
     pub lines: usize,
     pub characters: usize,
@@ -169,6 +172,7 @@ pub struct StorageSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryCleanupPreview {
+    pub confirmation: String,
     pub activity_count: usize,
     pub capture_count: usize,
     pub clipboard_count: usize,
@@ -179,6 +183,7 @@ pub struct HistoryCleanupPreview {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryCleanupResult {
+    pub skipped: usize,
     pub deleted_activities: usize,
     pub deleted_captures: usize,
     pub deleted_clipboard_items: usize,
@@ -193,6 +198,13 @@ pub struct OrphanCleanupResult {
     pub released_bytes: u64,
 }
 
+#[derive(Debug)]
+struct CleanupGuard<'a> {
+    cutoff: &'a str,
+    favorites: bool,
+    pinned: bool,
+    kind: Option<&'a str>,
+}
 #[derive(Debug)]
 struct CleanupCandidates {
     ids: Vec<String>,
@@ -293,6 +305,8 @@ impl Database {
         let connection = Arc::new(Mutex::new(connection));
         let initializer = Self {
             connection: connection.clone(),
+            panel_reader: connection.clone(),
+            size_cache: Default::default(),
             history_reader: connection.clone(),
             read_connection: connection.clone(),
             assets_dir: app_data_dir.join("assets"),
@@ -324,6 +338,8 @@ impl Database {
         Ok(Self {
             connection,
             read_connection: Arc::new(Mutex::new(read_connection)),
+            panel_reader: Arc::new(Mutex::new(open_reader()?)),
+            size_cache: Default::default(),
             history_reader: Arc::new(Mutex::new(open_reader()?)),
             assets_dir: app_data_dir.join("assets"),
             maintenance: initializer.maintenance,
@@ -343,6 +359,8 @@ impl Database {
         ));
         let db = Self {
             connection: connection.clone(),
+            panel_reader: connection.clone(),
+            size_cache: Default::default(),
             history_reader: connection.clone(),
             read_connection: connection,
             assets_dir,
@@ -565,6 +583,27 @@ impl Database {
         self.get_activity(&capture.id)
     }
 
+    fn account_file(&self, path: &Path) {
+        let Some(parent) = path.parent() else { return };
+        let Ok(mut cache) = self.size_cache.try_lock() else {
+            return;
+        };
+        if let Some((stamp, _, bytes, scanned)) = cache.get_mut(parent) {
+            // 可能在提交前已被统计到，无法确认时交由下次扫描校准。
+            if !fs::metadata(path)
+                .and_then(|m| m.created())
+                .is_ok_and(|time| time > *scanned)
+            {
+                cache.remove(parent);
+                return;
+            }
+            if let Ok(current) = fs::metadata(parent).and_then(|m| m.modified()) {
+                *stamp = current;
+                *bytes = bytes.saturating_add(file_size(path));
+            }
+        }
+    }
+
     pub fn insert_capture_batch(&self, items: &[NewCapture]) -> Result<(), String> {
         let mut connection = self.connection.lock().unwrap();
         let transaction = connection
@@ -618,7 +657,12 @@ impl Database {
         for item in items {
             short_words::refresh(&transaction, &item.id)?;
         }
-        transaction.commit().map_err(|error| error.to_string())
+        transaction.commit().map_err(|error| error.to_string())?;
+        drop(connection);
+        for item in items {
+            self.account_file(Path::new(&item.path));
+        }
+        Ok(())
     }
 
     pub fn set_capture_copied_to_clipboard(
@@ -947,6 +991,7 @@ impl Database {
             .thumbnail(PREVIEW_MAX_WIDTH, PREVIEW_MAX_HEIGHT)
             .save(&path)
             .map_err(|error| format!("无法生成缩略图：{error}"))?;
+        self.account_file(&path);
         Ok(path.display().to_string())
     }
 
@@ -1130,6 +1175,7 @@ impl Database {
                         .join(format!("{}.png", safe_file_stem(id))),
                 );
             })?;
+        self.account_file(&path);
         Ok(SavedClipboardImage {
             path: path.display().to_string(),
             preview_path,
@@ -1241,9 +1287,18 @@ impl Database {
     }
 
     pub fn delete_activities(&self, ids: &[String]) -> Result<usize, String> {
+        self.delete_checked(ids, None).map(|v| v.0)
+    }
+    fn delete_checked(
+        &self,
+        ids: &[String],
+        guard: Option<&CleanupGuard>,
+    ) -> Result<(usize, usize, u64), String> {
         if ids.is_empty() {
-            return Ok(0);
+            return Ok((0, 0, 0));
         }
+        let mut actual = Vec::new();
+        let mut captures = 0;
         let mut files = HashSet::new();
         let mut deleted = 0;
         {
@@ -1252,6 +1307,13 @@ impl Database {
                 .transaction()
                 .map_err(|error| error.to_string())?;
             for id in ids {
+                if let Some(rule) = guard {
+                    let kind=transaction.prepare_cached("SELECT kind FROM activities WHERE id=?1 AND datetime(created_at)<datetime(?2) AND (?3=0 OR favorite=0) AND (?4=0 OR pinned=0) AND (?5 IS NULL OR kind=?5)").map_err(|e|e.to_string())?
+                        .query_row(params![id,rule.cutoff,rule.favorites,rule.pinned,rule.kind],|row|row.get::<_,String>(0)).optional().map_err(|e|e.to_string())?;
+                    let Some(kind) = kind else { continue };
+                    captures += usize::from(kind == "capture");
+                }
+                actual.push(id.clone());
                 {
                     let mut statement = transaction
                         .prepare_cached(
@@ -1318,13 +1380,21 @@ impl Database {
         }
         if deleted > 0 {
             if let Some(listener) = &self.on_delete {
-                listener(ids);
+                listener(&actual);
             }
         }
+        let bytes = if guard.is_some() {
+            files.iter().map(|path| file_size(Path::new(path))).sum()
+        } else {
+            0
+        };
         if !files.is_empty() {
-            self.retry_pending_deletions()?;
+            self.size_cache.lock().unwrap().clear();
+            if guard.is_none() {
+                self.retry_pending_deletions()?;
+            }
         }
-        Ok(deleted)
+        Ok((deleted, captures, bytes))
     }
 
     pub fn backfill_missing_previews(&self, limit: usize) -> Result<usize, String> {
@@ -1449,7 +1519,7 @@ impl Database {
             .parent()
             .ok_or_else(|| "应用数据目录无效".to_string())?;
         let [database_bytes, capture_bytes, clipboard_bytes, annotation_bytes, preview_bytes, log_bytes, transient_bytes, backup_bytes, other_bytes] =
-            storage_sizes(app_data_dir);
+            cached_sizes(app_data_dir, &mut self.size_cache.lock().unwrap());
         let total_bytes = database_bytes
             + capture_bytes
             + clipboard_bytes
@@ -1570,6 +1640,21 @@ impl Database {
         Ok(restored)
     }
 
+    fn confirmation(
+        ids: &[String],
+        days: u32,
+        favorites: bool,
+        pinned: bool,
+        kind: Option<&str>,
+    ) -> String {
+        let mut state = blake3::Hasher::new();
+        state.update(format!("{days}:{favorites}:{pinned}:{kind:?}").as_bytes());
+        for id in ids {
+            state.update(&(id.len() as u64).to_le_bytes());
+            state.update(id.as_bytes());
+        }
+        state.finalize().to_hex().to_string()
+    }
     pub fn preview_history_cleanup_kind(
         &self,
         days: u32,
@@ -1581,6 +1666,13 @@ impl Database {
         let candidates =
             self.collect_cleanup_candidates(days, preserve_favorites, preserve_pinned, kind)?;
         Ok(HistoryCleanupPreview {
+            confirmation: Self::confirmation(
+                &candidates.ids,
+                days,
+                preserve_favorites,
+                preserve_pinned,
+                kind,
+            ),
             activity_count: candidates.ids.len(),
             capture_count: candidates.capture_count,
             clipboard_count: candidates.clipboard_count,
@@ -1595,7 +1687,7 @@ impl Database {
         preserve_favorites: bool,
         preserve_pinned: bool,
     ) -> Result<HistoryCleanupResult, String> {
-        self.cleanup_history_before_kind(days, preserve_favorites, preserve_pinned, None)
+        self.cleanup_history_before_kind(days, preserve_favorites, preserve_pinned, None, None)
     }
 
     pub fn cleanup_history_before_kind(
@@ -1604,26 +1696,46 @@ impl Database {
         preserve_favorites: bool,
         preserve_pinned: bool,
         kind: Option<&str>,
+        confirmation: Option<&str>,
     ) -> Result<HistoryCleanupResult, String> {
         let _maintenance = self.maintenance.lock().unwrap();
         let candidates =
             self.collect_cleanup_candidates(days, preserve_favorites, preserve_pinned, kind)?;
-        if candidates.ids.is_empty() {
-            return Ok(HistoryCleanupResult {
-                deleted_activities: 0,
-                deleted_captures: 0,
-                deleted_clipboard_items: 0,
-                released_bytes: 0,
-                cutoff: candidates.cutoff,
-            });
+        if confirmation.is_some_and(|value| {
+            value
+                != Self::confirmation(
+                    &candidates.ids,
+                    days,
+                    preserve_favorites,
+                    preserve_pinned,
+                    kind,
+                )
+        }) {
+            return Err("清理范围已改变，请重新预览后确认".into());
         }
-        let deleted_activities = self.delete_activities(&candidates.ids)?;
-        self.checkpoint_database()?;
+        let guard = CleanupGuard {
+            cutoff: &candidates.cutoff,
+            favorites: preserve_favorites,
+            pinned: preserve_pinned,
+            kind,
+        };
+        let (mut deleted, mut captures, mut bytes) = (0, 0, 0);
+        for chunk in candidates.ids.chunks(256) {
+            let (count, images, size) = self.delete_checked(chunk, Some(&guard))?;
+            deleted += count;
+            captures += images;
+            bytes += size;
+        }
+        if deleted > 0 {
+            self.retry_pending_deletions()?;
+            self.checkpoint_database()?;
+        }
         Ok(HistoryCleanupResult {
-            deleted_activities,
-            deleted_captures: candidates.capture_count,
-            deleted_clipboard_items: candidates.clipboard_count,
-            released_bytes: candidates.estimated_bytes,
+            skipped: candidates.ids.len() - deleted,
+            deleted_activities: deleted,
+            deleted_captures: captures,
+            deleted_clipboard_items: deleted - captures,
+            released_bytes: bytes,
             cutoff: candidates.cutoff,
         })
     }
@@ -1679,86 +1791,35 @@ impl Database {
         let connection = self.read_connection.lock().unwrap();
         let mut activity_statement = connection
             .prepare(
-                "SELECT id, kind
-                 FROM activities
-                 WHERE datetime(created_at) < datetime(?1)
-                   AND (?2 = 0 OR favorite = 0)
-                   AND (?3 = 0 OR pinned = 0)
-                   AND (?4 IS NULL OR kind = ?4)",
-            )
-            .map_err(|error| error.to_string())?;
-        let rows = activity_statement
-            .query_map(
-                params![
-                    &cutoff,
-                    preserve_favorites as i64,
-                    preserve_pinned as i64,
-                    kind
-                ],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .map_err(|error| error.to_string())?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|error| error.to_string())?;
-        let mut capture_statement = connection
-            .prepare(
-                "SELECT path, annotated_path, preview_path, editor_base_path
-                 FROM capture_details
-                 WHERE activity_id = ?1",
-            )
-            .map_err(|error| error.to_string())?;
-        let mut clipboard_statement = connection
-            .prepare(
-                "SELECT path, preview_path
-                 FROM clipboard_details
-                 WHERE activity_id = ?1",
-            )
-            .map_err(|error| error.to_string())?;
-        let mut ids = Vec::with_capacity(rows.len());
-        let mut files = HashSet::new();
+                "SELECT a.id,a.kind,c.path,c.annotated_path,c.preview_path,c.editor_base_path,b.path,b.preview_path
+                 FROM activities a LEFT JOIN capture_details c ON c.activity_id=a.id
+                 LEFT JOIN clipboard_details b ON b.activity_id=a.id
+                 WHERE datetime(a.created_at)<datetime(?1) AND (?2=0 OR a.favorite=0)
+                 AND (?3=0 OR a.pinned=0) AND (?4 IS NULL OR a.kind=?4) ORDER BY a.rowid",
+            ).map_err(|e|e.to_string())?;
+        let mut rows = activity_statement
+            .query(params![&cutoff, preserve_favorites, preserve_pinned, kind])
+            .map_err(|e| e.to_string())?;
+        let mut ids = Vec::new();
         let mut capture_count = 0;
-        let mut clipboard_count = 0;
-        for (id, kind) in rows {
-            ids.push(id.clone());
-            if kind == "capture" {
-                capture_count += 1;
-                let row = capture_statement
-                    .query_row(params![id], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                            row.get::<_, Option<String>>(3)?,
-                        ))
-                    })
-                    .optional()
-                    .map_err(|error| error.to_string())?;
-                if let Some((path, annotated_path, preview_path, editor_base_path)) = row {
-                    for path in [Some(path), annotated_path, preview_path, editor_base_path]
-                        .into_iter()
-                        .flatten()
-                    {
-                        files.insert(PathBuf::from(path));
-                    }
-                }
-            } else if kind == "clipboard" {
-                clipboard_count += 1;
-                let row = clipboard_statement
-                    .query_row(params![id], |row| {
-                        Ok((
-                            row.get::<_, Option<String>>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                        ))
-                    })
-                    .optional()
-                    .map_err(|error| error.to_string())?;
-                if let Some((path, preview_path)) = row {
-                    for path in [path, preview_path].into_iter().flatten() {
-                        files.insert(PathBuf::from(path));
-                    }
+        let mut files = HashSet::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            ids.push(row.get::<_, String>(0).map_err(|e| e.to_string())?);
+            capture_count +=
+                usize::from(row.get::<_, String>(1).map_err(|e| e.to_string())? == "capture");
+            for col in 2..8 {
+                if let Some(path) = row
+                    .get::<_, Option<String>>(col)
+                    .map_err(|e| e.to_string())?
+                {
+                    files.insert(PathBuf::from(path));
                 }
             }
         }
+        drop(rows);
+        drop(activity_statement);
+        drop(connection);
+        let clipboard_count = ids.len() - capture_count;
         let estimated_bytes = files.iter().map(|path| file_size(path)).sum();
         Ok(CleanupCandidates {
             ids,
@@ -1987,8 +2048,15 @@ fn file_size(path: &Path) -> u64 {
 }
 
 // 每个目录只遍历一次。备份独立统计，符号链接不计入应用占用。
+type DirectoryCache =
+    std::collections::HashMap<PathBuf, (SystemTime, std::time::Instant, u64, SystemTime)>;
+#[cfg(test)]
 fn storage_sizes(root: &Path) -> [u64; 9] {
-    fn visit(root: &Path, dir: &Path, sizes: &mut [u64; 9]) {
+    cached_sizes(root, &mut Default::default())
+}
+
+fn cached_sizes(root: &Path, cache: &mut DirectoryCache) -> [u64; 9] {
+    fn visit(root: &Path, dir: &Path, sizes: &mut [u64; 9], cache: &mut DirectoryCache) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
@@ -1996,7 +2064,35 @@ fn storage_sizes(root: &Path) -> [u64; 9] {
             let Ok(meta) = entry.metadata() else { continue };
             let path = entry.path();
             if meta.is_dir() {
-                visit(root, &path, sizes);
+                // 只缓存大且平铺的图片目录。增删由目录时间戳失效，覆盖写入最多缓存 30 秒。
+                let bucket = match path.strip_prefix(root).ok().and_then(Path::to_str) {
+                    Some("captures") => Some(1),
+                    Some("assets/clipboard") => Some(2),
+                    Some("assets/annotations") => Some(3),
+                    Some("assets/previews") => Some(4),
+                    _ => None,
+                };
+                if let (Some(index), Ok(stamp)) = (bucket, meta.modified()) {
+                    if let Some((_, _, bytes, _)) = cache.get(&path).filter(|(time, when, _, _)| {
+                        *time == stamp && when.elapsed() < Duration::from_secs(30)
+                    }) {
+                        sizes[index] += bytes;
+                    } else {
+                        let before = sizes[index];
+                        visit(root, &path, sizes, cache);
+                        cache.insert(
+                            path,
+                            (
+                                stamp,
+                                std::time::Instant::now(),
+                                sizes[index] - before,
+                                SystemTime::now(),
+                            ),
+                        );
+                    }
+                } else {
+                    visit(root, &path, sizes, cache);
+                }
                 continue;
             }
             if !meta.is_file() {
@@ -2040,7 +2136,7 @@ fn storage_sizes(root: &Path) -> [u64; 9] {
         }
     }
     let mut sizes = [0; 9];
-    visit(root, root, &mut sizes);
+    visit(root, root, &mut sizes, cache);
     sizes
 }
 
@@ -2257,6 +2353,8 @@ mod tests {
                     .execute("UPDATE clipboard_details SET preview_index=NULL", [])
                     .unwrap();
             }
+            let hit = db.preview_search("huge", 0, "尾行").unwrap();
+            assert!(hit.page > 0 && hit.text.unwrap().contains("尾行"));
             let initial = db.get_clipboard_preview("huge", 0).unwrap();
             assert!(initial.page_count >= 4);
             assert_eq!(initial.lines, 4005);
@@ -2344,32 +2442,42 @@ mod tests {
                 )
                 .unwrap();
             db.backfill_short_words().unwrap();
-            for (word, off) in [("会议", 0), ("会议纪要", 0), ("", size * 9 / 10)] {
+            for (word, off) in [("会", 0), ("会议", 0), ("会议纪要", 0), ("", size * 9 / 10)]
+            {
                 let mut query = ActivityQuery {
                     query: Some(word.into()),
                     limit: Some(20),
                     offset: Some(off),
                     ..Default::default()
                 };
-                let start = Instant::now();
-                let mut first = None;
-                let result = db
-                    .history_page(query.clone(), true, |_| first = Some(start.elapsed()))
-                    .unwrap();
-                let time = start.elapsed();
-                assert_eq!(
-                    result.total,
-                    if word.is_empty() { size } else { size / 100 }
-                );
-                query.offset = Some(off + 20);
-                let next = Instant::now();
-                let another = db.activity_page(query).unwrap();
-                eprintln!(
-                    "rows={size} word={word} offset={off} first={:?} full={time:?} next={:?}",
-                    first.unwrap_or(time),
-                    next.elapsed()
-                );
-                assert!(another.order.iter().all(|v| !result.order.contains(v)));
+                let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+                for _ in 0..20 {
+                    db.count_cache.lock().unwrap().take();
+                    db.page_cursor.lock().unwrap().take();
+                    query.offset = Some(off);
+                    let start = Instant::now();
+                    let mut first = None;
+                    let result = db
+                        .history_page(query.clone(), true, |_| first = Some(start.elapsed()))
+                        .unwrap();
+                    let time = start.elapsed();
+                    assert_eq!(
+                        result.total,
+                        if word.is_empty() { size } else { size / 100 }
+                    );
+                    query.offset = Some(off + 20);
+                    let next = Instant::now();
+                    let another = db.activity_page(query.clone()).unwrap();
+                    samples[0].push(first.unwrap_or(time));
+                    samples[1].push(time);
+                    samples[2].push(next.elapsed());
+                    assert!(another.order.iter().all(|v| !result.order.contains(v)));
+                }
+                let [first, full, next] = samples.map(|mut v| {
+                    v.sort();
+                    v[18]
+                });
+                eprintln!("rows={size} word={word} offset={off} n=20 p95_first={first:?} p95_full={full:?} p95_next={next:?}");
             }
         }
     }
@@ -2423,6 +2531,26 @@ mod tests {
         assert!(db
             .read_history_page(quick, Default::default(), false, |_| {})
             .is_ok());
+    }
+    #[test]
+    fn deep_page_uses_cached_total_and_keeps_partial_last_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        for i in 0..23 {
+            let id = format!("row{i:03}");
+            db.record_clipboard_text(search_fixture(&id, &id, &id))
+                .unwrap();
+        }
+        let mut q = ActivityQuery {
+            limit: Some(5),
+            ..Default::default()
+        };
+        assert_eq!(db.activity_page(q.clone()).unwrap().total, 23);
+        q.offset = Some(20);
+        assert_eq!(
+            db.activity_page(q).unwrap().order,
+            ["row002", "row001", "row000"]
+        );
     }
     #[test]
     fn adjacent_pages_preserve_ties_and_ignore_stale_cursors() {
@@ -3155,6 +3283,23 @@ mod tests {
     }
 
     #[test]
+    fn file_accounting_never_counts_scanned_capture_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        let root = dir.path().join("captures");
+        fs::create_dir_all(&root).unwrap();
+        let path = create_test_png_named(&root, "one.png");
+        let before = db.storage_summary().unwrap().capture_bytes;
+        insert_test_capture(&db, "one", &path, "2026-01-01");
+        assert_eq!(db.storage_summary().unwrap().capture_bytes, before);
+        let second = create_test_png_named(&root, "two.png");
+        insert_test_capture(&db, "two", &second, "2026-01-01");
+        assert_eq!(db.storage_summary().unwrap().capture_bytes, before * 2);
+        db.delete_activity("one").unwrap();
+        assert_eq!(db.storage_summary().unwrap().capture_bytes, before);
+    }
+
+    #[test]
     fn runtime_orphan_cleanup_preserves_active_pin_files() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
@@ -3176,6 +3321,45 @@ mod tests {
         assert!(!Path::new(&orphan_capture).exists());
         assert!(Path::new(&active_pin).exists());
         assert!(Path::new(&writing).exists());
+    }
+
+    #[test]
+    fn cleanup_rechecks_policy_inside_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        let date = (Utc::now() - ChronoDuration::days(100)).to_rfc3339();
+        for id in ["favorite", "pin", "fresh", "old"] {
+            db.record_clipboard_text(search_fixture(id, id, &date))
+                .unwrap();
+        }
+        let preview = db
+            .preview_history_cleanup_kind(30, true, true, None)
+            .unwrap();
+        let candidates = db.collect_cleanup_candidates(30, true, true, None).unwrap();
+        db.toggle_favorite("favorite").unwrap();
+        db.toggle_pinned("pin").unwrap();
+        db.connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE activities SET created_at=?1 WHERE id='fresh'",
+                [Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        assert!(db
+            .cleanup_history_before_kind(30, true, true, None, Some(&preview.confirmation))
+            .is_err());
+        let guard = CleanupGuard {
+            cutoff: &candidates.cutoff,
+            favorites: true,
+            pinned: true,
+            kind: None,
+        };
+        let (count, _, _) = db.delete_checked(&candidates.ids, Some(&guard)).unwrap();
+        assert_eq!(count, 1);
+        for id in ["favorite", "pin", "fresh"] {
+            assert!(db.get_activity(id).is_ok())
+        }
     }
 
     #[test]
@@ -3202,7 +3386,13 @@ mod tests {
         assert_eq!(preview.capture_count, 1);
 
         let result = db
-            .cleanup_history_before_kind(90, true, true, Some("capture"))
+            .cleanup_history_before_kind(
+                90,
+                true,
+                true,
+                Some("capture"),
+                Some(&preview.confirmation),
+            )
             .unwrap();
         assert_eq!(result.deleted_activities, 1);
         assert_eq!(result.deleted_captures, 1);

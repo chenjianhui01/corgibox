@@ -25,3 +25,21 @@ it("界面语言只修改语言名称的展示，不改变智能翻译方向", (
   setInterfaceLanguage("zh-CN");
   expect(languageLabel("zh-Hans")).toBe("简体中文");
 });
+
+it("界面字面量具有英文翻译", () => {
+  const files = import.meta.glob<string>(
+    ["../**/*.{ts,tsx}", "!../**/*.test.*"],
+    { query: "?raw", import: "default", eager: true },
+  );
+  const missing = new Set<string>();
+  for (const code of Object.values(files)) {
+    for (const [, token] of code.matchAll(
+      /\bt\(\s*("(?:[^"\\]|\\.)*")\s*[,)]/g,
+    )) {
+      const key = JSON.parse(token);
+      if (/[\u4e00-\u9fff]/.test(key) && !Object.hasOwn(english, key))
+        missing.add(key);
+    }
+  }
+  expect([...missing]).toEqual([]);
+});

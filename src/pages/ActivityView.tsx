@@ -96,6 +96,20 @@ const emptyStates = {
   },
 };
 
+export function recordTitle(item: ActivityRecord) {
+  if (item.kind !== "capture")
+    return ["剪贴板图片", "剪贴板文本"].includes(item.title)
+      ? t(item.title)
+      : item.title;
+  const part = /^长截图（(\d+)\/(\d+)）$/.exec(item.title);
+  if (part) return t("长截图（{0}/{1}）", part[1], part[2]);
+  return ["截图", "全屏截图", "窗口截图", "长截图", "重复上次区域"].includes(
+    item.title,
+  )
+    ? t(item.title)
+    : item.title;
+}
+
 function dayGroup(item: ActivityRecord) {
   if (item.pinned) return t("置顶");
   const date = new Date(item.createdAt);
@@ -103,11 +117,10 @@ function dayGroup(item: ActivityRecord) {
   if (dateInputValue(date) === dateInputValue(today)) return t("今天");
   today.setDate(today.getDate() - 1);
   if (dateInputValue(date) === dateInputValue(today)) return t("昨天");
-  return date.toLocaleDateString(locale(), {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
+  const monday = new Date();
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  return date >= monday ? t("本周") : t("更早");
 }
 
 type TimeRange = "all" | "today" | "last7" | "last30" | "custom";
@@ -272,7 +285,7 @@ function ActivityContent({
       )}
       <span className="activity-copy">
         <strong>
-          {highlight(item.title)}
+          {hasText ? t("剪贴板文本") : highlight(recordTitle(item))}
           {item.pinned && <ArrowUpToLine size={12} />}
         </strong>
         <span>
@@ -622,7 +635,9 @@ export function ActivityView({
               height: item.height,
               sourceAppName: item.sourceAppName,
             }
-          : await getClipboardPreview(item.id);
+          : debouncedQuery.trim()
+            ? await getClipboardPreview(item.id, 0, debouncedQuery.trim())
+            : await getClipboardPreview(item.id);
       if (requestId !== previewRequestSequence.current) {
         return;
       }
@@ -1212,7 +1227,7 @@ export function ActivityView({
                           type="checkbox"
                           checked={selectedIds.has(item.id)}
                           onChange={() => toggleActivitySelection(item.id)}
-                          aria-label={t("选择{0}", item.title)}
+                          aria-label={t("选择{0}", recordTitle(item))}
                         />
                       </label>
                     )}
@@ -1258,7 +1273,8 @@ export function ActivityView({
                           void handleCopy(item);
                         }
                       }}
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (event.detail > 1) return;
                         if (selectionMode) {
                           toggleActivitySelection(item.id);
                         } else if (item.kind === "capture") {
@@ -1288,7 +1304,14 @@ export function ActivityView({
                         grid={grid}
                         highlight={highlight}
                       />
-                      <time>{formatTime(item.createdAt)}</time>
+                      <time
+                        dateTime={item.createdAt}
+                        title={new Date(item.createdAt).toLocaleString(
+                          locale(),
+                        )}
+                      >
+                        {formatTime(item.createdAt)}
+                      </time>
                     </button>
                     {!selectionMode && (
                       <div className="activity-actions">
@@ -1306,7 +1329,9 @@ export function ActivityView({
                         <button
                           aria-label={t("复制内容")}
                           title={t("复制")}
-                          onClick={() => void handleCopy(item)}
+                          onClick={(e) => {
+                            if (e.detail <= 1) void handleCopy(item);
+                          }}
                         >
                           <Copy size={15} />
                         </button>

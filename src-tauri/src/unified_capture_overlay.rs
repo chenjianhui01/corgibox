@@ -433,6 +433,7 @@ pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
             intent.query_value()
         ),
     );
+    note_activity(&app);
     crate::keep_awake::hide_notice_for_capture(&app);
     let restore_main_window = hide_main_window(&app);
     let _ = store.append(
@@ -488,15 +489,95 @@ fn overlay_window(
     Ok((window, false))
 }
 
+#[derive(Default)]
+pub struct WarmResources(Mutex<Option<mpsc::Sender<()>>>);
+
+fn low_power() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2_foundation::NSProcessInfo::processInfo().isLowPowerModeEnabled()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+// 每轮连续使用只创建一个超时任务，资源回收后不再唤醒。
+pub fn note_activity(app: &AppHandle) {
+    let resources = app.state::<WarmResources>();
+    let mut sender = resources.0.lock().unwrap();
+    if sender.as_ref().is_some_and(|s| s.send(()).is_ok()) {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    *sender = Some(tx);
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        let warm = app
+            .state::<crate::settings::SettingsStore>()
+            .snapshot()
+            .capture_prewarm;
+        let delay = if !warm {
+            15
+        } else if low_power() {
+            60
+        } else {
+            900
+        };
+        match rx.recv_timeout(Duration::from_secs(delay)) {
+            Ok(()) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Timeout) => (),
+        }
+        let resources = app.state::<WarmResources>();
+        let mut sender = resources.0.lock().unwrap();
+        if rx.try_recv().is_ok() || app.state::<NativeSelectionState>().active() {
+            continue;
+        }
+        *sender = None;
+        drop(sender);
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if main.state::<WarmResources>().0.lock().unwrap().is_some()
+                || main.state::<NativeSelectionState>().active()
+            {
+                return;
+            }
+            if lock_session(&main.state::<UnifiedCaptureOverlayState>()).is_some() {
+                return;
+            }
+            if let Ok(mut helper) = main.state::<ResidentFreezeHelperState>().0.try_lock() {
+                if let Some(old) = helper.take() {
+                    tauri::async_runtime::spawn_blocking(move || drop(old));
+                }
+            }
+            for (label, window) in main.webview_windows() {
+                if is_overlay_window_label(&label) && matches!(window.is_visible(), Ok(false)) {
+                    let _ = window.destroy();
+                }
+            }
+        });
+        return;
+    });
+}
+
 #[cfg(target_os = "macos")]
 pub fn prewarm(app: AppHandle) {
     use core_graphics::display::CGDisplay;
     tauri::async_runtime::spawn_blocking(move || {
         std::thread::sleep(Duration::from_secs(2));
         // 不触发录屏权限提示，不在后台采集画面。
-        if !core_graphics::access::ScreenCaptureAccess.preflight() {
+        if low_power()
+            || !app
+                .state::<crate::settings::SettingsStore>()
+                .snapshot()
+                .capture_prewarm
+            || !core_graphics::access::ScreenCaptureAccess.preflight()
+        {
             return;
         }
+        note_activity(&app);
         if let Some(helper) = find_helper() {
             let state = app.state::<ResidentFreezeHelperState>();
             let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -1036,7 +1117,10 @@ async fn complete_prepared_capture(
                 .state::<crate::settings::SettingsStore>()
                 .snapshot()
                 .capture_copy)
-            && capture::copy_capture_image_to_clipboard(&app, &store, &image);
+            && (fs::read(&record.path).is_ok_and(|png| {
+                app.state::<crate::clipboard::ClipboardMonitorState>()
+                    .copy_png(png)
+            }) || capture::copy_capture_image_to_clipboard(&app, &store, &image));
         let _ = store.append(
             LogLevel::Info,
             "capture",

@@ -225,6 +225,7 @@ pub async fn cleanup_history_before(
     preserve_favorites: bool,
     preserve_pinned: bool,
     kind: Option<String>,
+    confirmation: String,
 ) -> Result<HistoryCleanupResult, String> {
     let database = database.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -233,6 +234,7 @@ pub async fn cleanup_history_before(
             preserve_favorites,
             preserve_pinned,
             kind.as_deref(),
+            Some(&confirmation),
         )
     })
     .await
@@ -320,13 +322,15 @@ pub fn copy_clipboard_selection(
 
 #[tauri::command]
 pub async fn get_clipboard_preview(
+    query: Option<String>,
     page: Option<usize>,
     database: State<'_, Database>,
     id: String,
 ) -> Result<ClipboardPreview, String> {
     let db = database.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        db.get_clipboard_preview(&id, page.unwrap_or_default())
+    tauri::async_runtime::spawn_blocking(move || match query {
+        Some(q) => db.preview_search(&id, page.unwrap_or_default(), &q),
+        None => db.get_clipboard_preview(&id, page.unwrap_or_default()),
     })
     .await
     .map_err(|e| e.to_string())?
@@ -368,12 +372,29 @@ pub async fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Resu
     let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Database>().inner().clone();
-        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .map_err(|e| e.to_string())?;
         let source = db.editor_source(&id)?;
-        if (image.width(), image.height()) != (source.width, source.height) {
-            return Err("标注图尺寸与当前截图不符".into());
-        }
+        // 大型非交错 RGBA 快照逐行校验，避免再保留一份全尺寸位图。
+        let image = if u64::from(source.width) * u64::from(source.height) >= 4_000_000
+            && bytes.get(24..29) == Some(&[8, 6, 0, 0, 0])
+        {
+            crate::long_export::stream_preview(
+                std::io::Cursor::new(&bytes),
+                source.width,
+                source.height,
+            )?
+        } else {
+            let dims = image::ImageReader::with_format(
+                std::io::Cursor::new(&bytes),
+                image::ImageFormat::Png,
+            )
+            .into_dimensions()
+            .map_err(|e| e.to_string())?;
+            if dims != (source.width, source.height) {
+                return Err("标注图尺寸与当前截图不符".into());
+            }
+            image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+                .map_err(|e| e.to_string())?
+        };
         let rendered = db.publish_render(&id, version, &bytes)?;
         #[cfg(target_os = "macos")]
         let copy = copy
@@ -381,9 +402,13 @@ pub async fn store_editor_snapshot(app: AppHandle, request: Request<'_>) -> Resu
                 .state::<crate::clipboard::ClipboardMonitorState>()
                 .copy_png(bytes);
         if copy {
-            capture::copy_capture_image_to_clipboard(&app, &app.state::<LogStore>(), &image)
-                .then_some(())
-                .ok_or("复制截图失败")?;
+            // 回退仍复制完整渲染文件，不能复制上面的采样缩略图。
+            capture::copy_pixels(
+                &app,
+                image::open(&rendered.path)
+                    .map_err(|e| e.to_string())?
+                    .into_rgba8(),
+            )?;
         }
         tauri::async_runtime::spawn_blocking(move || {
             let _ = db.save_version_preview(&id, &image, version);
@@ -605,7 +630,15 @@ pub fn show_window(app: AppHandle, label: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn copy_merged_text(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+pub async fn copy_merged_text(
+    app: AppHandle,
+    ids: Vec<String>,
+    separator: Option<String>,
+) -> Result<(), String> {
+    let separator = separator.unwrap_or_else(|| "\n".to_string());
+    if !matches!(separator.as_str(), "\n" | "\n\n" | " " | ", ") {
+        return Err("无效分隔符".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let mut text = String::new();
         let db = app.state::<Database>();
@@ -616,7 +649,7 @@ pub async fn copy_merged_text(app: AppHandle, ids: Vec<String>) -> Result<(), St
             }
             let value = row.text.ok_or("仅支持合并文本")?;
             if !text.is_empty() {
-                text.push('\n');
+                text.push_str(&separator);
             }
             text.push_str(&value);
         }

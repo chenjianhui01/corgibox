@@ -183,14 +183,16 @@ export function StorageSettings({
         protectFavorites,
         protectPinned,
         kind,
+        preview.confirmation,
       );
       await refreshStorageSummary();
       setStorageStatus({
-        message: t(
-          "已删除 {0} 条历史记录，预计释放 {1}",
-          result.deletedActivities,
-          formatBytes(result.releasedBytes),
-        ),
+        message:
+          t(
+            "已删除 {0} 条历史记录，预计释放 {1}",
+            result.deletedActivities,
+            formatBytes(result.releasedBytes),
+          ) + (result.skipped ? t("，跳过 {0} 条", result.skipped) : ""),
         error: false,
       });
       void writeDiagnosticLog(

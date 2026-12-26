@@ -81,6 +81,7 @@ export interface ActivityPage {
 }
 
 export interface ClipboardPreview {
+  search?: string;
   page?: number;
   pageCount?: number;
   lines?: number;
@@ -124,6 +125,7 @@ export interface StorageSummary {
 }
 
 export interface HistoryCleanupPreview {
+  confirmation: string;
   activityCount: number;
   captureCount: number;
   clipboardCount: number;
@@ -132,6 +134,7 @@ export interface HistoryCleanupPreview {
 }
 
 export interface HistoryCleanupResult {
+  skipped?: number;
   deletedActivities: number;
   deletedCaptures: number;
   deletedClipboardItems: number;
@@ -309,7 +312,10 @@ export interface AppSettings {
   monitorImages?: boolean;
 
   clipboardIntervalMs: ClipboardIntervalMs;
-  uiLanguage?: import("./lib/i18n").InterfaceLanguage;
+  uiLanguage?: import("./lib/i18n").InterfaceLanguage | "system";
+  filterCodes?: boolean;
+  requireKnownSource?: boolean;
+  clipboardPauseUntil?: number | null;
   trayClick: "main" | "capture" | "quickPanel";
   trayHiddenItems: string[];
   keepAwake: AwakePreferences;

@@ -165,21 +165,39 @@ pub enum UiLanguage {
     #[default]
     #[serde(rename = "zh-CN")]
     Chinese,
+    #[serde(rename = "system")]
+    System,
     #[serde(rename = "en")]
     English,
 }
 
 impl UiLanguage {
+    pub fn resolved(self) -> Self {
+        if self != Self::System {
+            return self;
+        }
+        #[cfg(target_os = "macos")]
+        if objc2_foundation::NSLocale::preferredLanguages()
+            .firstObject()
+            .is_some_and(|l| l.to_string().starts_with("zh"))
+        {
+            return Self::Chinese;
+        }
+        Self::English
+    }
     pub fn pick<'a>(self, zh: &'a str, en: &'a str) -> &'a str {
-        match self {
-            Self::Chinese => zh,
+        match self.resolved() {
+            Self::Chinese | Self::System => zh,
             Self::English => en,
         }
     }
 }
 
 pub fn language(app: &AppHandle) -> UiLanguage {
-    app.state::<SettingsStore>().snapshot().ui_language
+    app.state::<SettingsStore>()
+        .snapshot()
+        .ui_language
+        .resolved()
 }
 
 #[tauri::command]
@@ -203,6 +221,9 @@ pub struct AppSettings {
     pub window_snap: bool,
     pub monitor_text: bool,
     pub monitor_images: bool,
+    pub clipboard_pause_until: Option<i64>,
+    pub require_known_source: bool,
+    pub filter_codes: bool,
     pub clipboard_paused: bool,
     pub clipboard_excluded_apps: Vec<String>,
     pub history_auto_cleanup_days: u64,
@@ -236,6 +257,9 @@ impl Default for AppSettings {
             window_snap: true,
             monitor_text: true,
             monitor_images: true,
+            clipboard_pause_until: None,
+            require_known_source: false,
+            filter_codes: false,
             clipboard_paused: false,
             clipboard_excluded_apps: Vec::new(),
             history_auto_cleanup_days: 0,
@@ -277,6 +301,9 @@ impl AppSettings {
             window_snap: self.window_snap,
             monitor_text: self.monitor_text,
             monitor_images: self.monitor_images,
+            clipboard_pause_until: self.clipboard_pause_until,
+            require_known_source: self.require_known_source,
+            filter_codes: self.filter_codes,
             clipboard_paused: self.clipboard_paused,
             clipboard_excluded_apps: {
                 let mut seen = std::collections::HashSet::new();
@@ -300,6 +327,7 @@ impl AppSettings {
 pub struct SettingsStore {
     changes: Arc<tauri::async_runtime::Mutex<()>>,
     cleanup_deferred: Arc<std::sync::atomic::AtomicBool>,
+    pub recovered: bool,
     path: PathBuf,
     settings: Arc<Mutex<AppSettings>>,
 }
@@ -307,24 +335,47 @@ pub struct SettingsStore {
 impl SettingsStore {
     pub fn load(app_data_dir: PathBuf) -> Self {
         let path = app_data_dir.join("settings.json");
-        let settings = fs::read_to_string(&path)
-            .ok()
-            .and_then(|bytes| {
-                let json: serde_json::Value = serde_json::from_str(&bytes).ok()?;
-                let legacy = json.get("keepAwake").is_none();
-                let mut value: AppSettings = serde_json::from_value(json).ok()?;
-                // 老版本“全部隐藏”仍保持全部隐藏。
-                if legacy && crate::menu::all_legacy_hidden(&value) {
-                    value.tray_hidden_items.push("awake".into());
+        let backup = path.with_extension("backup.json");
+        let mut recovered = false;
+        let mut settings = Self::read(&path).unwrap_or_else(|| {
+            if !matches!(path.try_exists(), Ok(false)) || !matches!(backup.try_exists(), Ok(false))
+            {
+                recovered = true;
+                let base = Self::read(&backup).unwrap_or_default();
+                // 仅在 JSON 仍可解析时保留有效的单项修改。损坏字段沿用已验证的备份。
+                if let Some(serde_json::Value::Object(fields)) = fs::read(&path)
+                    .ok()
+                    .and_then(|raw| serde_json::from_slice(&raw).ok())
+                {
+                    let mut merged = serde_json::to_value(&base).unwrap();
+                    for (key, value) in fields {
+                        if merged.get(&key).is_none() {
+                            continue;
+                        }
+                        let mut attempt = merged.clone();
+                        attempt[&key] = value;
+                        if serde_json::from_value::<AppSettings>(attempt.clone())
+                            .is_ok_and(|s| s.normalize().is_ok())
+                        {
+                            merged = attempt;
+                        }
+                    }
+                    return serde_json::from_value::<AppSettings>(merged)
+                        .ok()
+                        .and_then(|s| s.normalize().ok())
+                        .unwrap_or(base);
                 }
-                // 新增默认键与老用户的自定义键冲突时优先保留原配置。
-                if value.shortcuts.normalize().is_err() {
-                    value.shortcuts.quick_panel.clear();
-                }
-                value.normalize().ok()
-            })
-            .unwrap_or_default();
+                return base;
+            }
+            AppSettings::default()
+        });
+        if recovered {
+            settings.clipboard_paused = true;
+            settings.clipboard_pause_until = None;
+            settings.history_auto_cleanup_days = 0;
+        }
         Self {
+            recovered,
             path,
             changes: Default::default(),
             cleanup_deferred: Default::default(),
@@ -332,6 +383,31 @@ impl SettingsStore {
         }
     }
 
+    fn read(path: &std::path::Path) -> Option<AppSettings> {
+        fs::read_to_string(path).ok().and_then(|bytes| {
+            let json: serde_json::Value = serde_json::from_str(&bytes).ok()?;
+            let legacy = json.get("keepAwake").is_none();
+            let mut value: AppSettings = serde_json::from_value(json).ok()?;
+            // 老版本“全部隐藏”仍保持全部隐藏。
+            if legacy && crate::menu::all_legacy_hidden(&value) {
+                value.tray_hidden_items.push("awake".into());
+            }
+            // 新增默认键与老用户的自定义键冲突时优先保留原配置。
+            if value.shortcuts.normalize().is_err() {
+                value.shortcuts.quick_panel.clear();
+            }
+            value.normalize().ok()
+        })
+    }
+    fn atomic_write(path: &std::path::Path, value: &AppSettings) -> Result<(), String> {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("设置目录无效")?)
+            .map_err(|e| e.to_string())?;
+        serde_json::to_writer_pretty(&mut file, value).map_err(|e| e.to_string())?;
+        file.as_file().sync_all().map_err(|e| e.to_string())?;
+        file.persist(path)
+            .map_err(|e| format!("无法保存设置：{e}"))?;
+        Ok(())
+    }
     pub fn snapshot(&self) -> AppSettings {
         self.settings.lock().unwrap().clone()
     }
@@ -346,7 +422,9 @@ impl SettingsStore {
             || previous.tray_hidden_items != next.tray_hidden_items
             || previous.keep_awake != next.keep_awake
             || previous.shortcuts != next.shortcuts
-            || previous.clipboard_paused != next.clipboard_paused;
+            || previous.clipboard_paused != next.clipboard_paused
+            || previous.monitor_images != next.monitor_images
+            || previous.monitor_text != next.monitor_text;
         if menu_changed {
             crate::menu::refresh(app, &next)?;
         }
@@ -364,8 +442,13 @@ impl SettingsStore {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let bytes = serde_json::to_vec_pretty(&settings).map_err(|error| error.to_string())?;
-        fs::write(&self.path, bytes).map_err(|error| format!("无法保存设置：{error}"))?;
+        let backup = self.path.with_extension("backup.json");
+        if let Some(previous) = Self::read(&self.path) {
+            Self::atomic_write(&backup, &previous)?;
+        } else if !backup.exists() {
+            Self::atomic_write(&backup, &settings)?;
+        }
+        Self::atomic_write(&self.path, &settings)?;
         let mut previous = self.settings.lock().unwrap();
         // 新策略必须经过下一次启动才生效。当前进程中已排队的旧策略一并取消。
         if previous.history_auto_cleanup_days != settings.history_auto_cleanup_days
@@ -586,6 +669,56 @@ pub fn get_app_settings(store: State<'_, SettingsStore>) -> AppSettings {
 }
 
 #[tauri::command]
+pub fn monitor_status(app: AppHandle) -> serde_json::Value {
+    let store = app.state::<SettingsStore>();
+    serde_json::json!({"health":app.state::<ClipboardMonitorState>().health(),"recovered":store.recovered,"until":store.snapshot().clipboard_pause_until})
+}
+
+#[tauri::command]
+pub async fn pause_for(app: AppHandle, minutes: u32) -> Result<(), String> {
+    if !matches!(minutes, 5 | 15 | 30) {
+        return Err("不支持的暂停时间".into());
+    }
+    let store = app.state::<SettingsStore>();
+    let _change = store.changes.lock().await;
+    let previous = store.snapshot();
+    if previous.clipboard_paused && previous.clipboard_pause_until.is_none() {
+        return Err("已手动暂停监听，请先手动恢复".into());
+    }
+    if !previous.monitor_images && !previous.monitor_text {
+        return Err("未启用监听".into());
+    }
+    let mut settings = previous.clone();
+    let until = chrono::Utc::now().timestamp() + i64::from(minutes) * 60;
+    settings.clipboard_paused = true;
+    settings.clipboard_pause_until = Some(until);
+    store.apply(&app, &previous, settings)?;
+    app.state::<ClipboardMonitorState>()
+        .set_paused(true, Some(until));
+    let _ = app.emit("clipboard-paused", true);
+    Ok(())
+}
+
+pub async fn resume_if_due(app: &AppHandle, until: i64) -> Result<(), String> {
+    let store = app.try_state::<SettingsStore>().ok_or("starting")?;
+    let _change = store.changes.lock().await;
+    let previous = store.snapshot();
+    if previous.clipboard_pause_until != Some(until)
+        || !previous.clipboard_paused
+        || chrono::Utc::now().timestamp() < until
+    {
+        return Ok(());
+    }
+    let mut settings = previous.clone();
+    settings.clipboard_paused = false;
+    settings.clipboard_pause_until = None;
+    store.apply(app, &previous, settings)?;
+    app.state::<ClipboardMonitorState>().set_paused(false, None);
+    let _ = app.emit("clipboard-paused", false);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn toggle_clipboard_monitor(app: AppHandle) -> Result<bool, String> {
     let store = app.state::<SettingsStore>();
     let _change = store.changes.lock().await;
@@ -593,8 +726,10 @@ pub async fn toggle_clipboard_monitor(app: AppHandle) -> Result<bool, String> {
     let paused = !previous.clipboard_paused;
     let mut settings = previous.clone();
     settings.clipboard_paused = paused;
+    settings.clipboard_pause_until = None;
     store.apply(&app, &previous, settings)?;
-    app.state::<ClipboardMonitorState>().set_paused(paused);
+    app.state::<ClipboardMonitorState>()
+        .set_paused(paused, None);
     let _ = app.emit("clipboard-paused", paused);
     Ok(paused)
 }
@@ -612,6 +747,7 @@ pub async fn update_app_settings(
     let mut normalized = settings.normalize()?;
     // 监听状态由独立的即时操作维护，不能被尚未保存的表单覆盖。
     normalized.clipboard_paused = previous.clipboard_paused;
+    normalized.clipboard_pause_until = previous.clipboard_pause_until;
     let shortcuts_changed = normalized.shortcuts != previous.shortcuts;
     let store = store.inner().clone();
     let clipboard = clipboard.inner().clone();
@@ -639,8 +775,8 @@ pub async fn update_app_settings(
     }
 
     if previous.ui_language != normalized.ui_language {
-        let _ = app.emit("ui-language-changed", normalized.ui_language);
-        crate::windows::refresh_titles(&app, normalized.ui_language);
+        let _ = app.emit("ui-language-changed", normalized.ui_language.resolved());
+        crate::windows::refresh_titles(&app, normalized.ui_language.resolved());
     }
     if previous.keep_awake != normalized.keep_awake {
         let main = app.clone();
@@ -648,12 +784,22 @@ pub async fn update_app_settings(
         app.run_on_main_thread(move || crate::keep_awake::preferences_changed(&main, mode_changed))
             .map_err(|e| format!("设置已保存，当前唤醒会话未能同步：{e}"))?;
     }
+    if previous.capture_prewarm != normalized.capture_prewarm {
+        if normalized.capture_prewarm {
+            crate::unified_capture_overlay::prewarm(app.clone())
+        } else {
+            crate::unified_capture_overlay::note_activity(&app)
+        }
+    }
     clipboard.set_interval_ms(normalized.clipboard_interval_ms);
     if normalized.clipboard_excluded_apps != previous.clipboard_excluded_apps
+        || normalized.filter_codes != previous.filter_codes
+        || normalized.require_known_source != previous.require_known_source
         || normalized.monitor_text != previous.monitor_text
         || normalized.monitor_images != previous.monitor_images
     {
         clipboard.set_filters(&normalized);
+        let _ = app.emit("monitor-health", clipboard.health());
     }
     let _ = log.append(
         LogLevel::Info,
@@ -797,6 +943,40 @@ pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn invalid_interval_preserves_exclusions_and_language() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{"uiLanguage":"en","clipboardIntervalMs":3,"clipboardExcludedApps":["Demo"]}"#,
+        )
+        .unwrap();
+        let restored = SettingsStore::load(dir.path().into()).snapshot();
+        assert!(restored.clipboard_paused);
+        assert_eq!(restored.ui_language, UiLanguage::English);
+        assert_eq!(restored.clipboard_excluded_apps, ["Demo"]);
+    }
+    #[test]
+    fn damaged_settings_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path().into());
+        assert!(!store.recovered);
+        let mut prefs = store.snapshot();
+        prefs.clipboard_excluded_apps.push("Private".into());
+        prefs.history_auto_cleanup_days = 30;
+        store.commit(prefs).unwrap();
+        fs::write(&store.path, "{").unwrap();
+        let restored = SettingsStore::load(dir.path().into());
+        assert!(restored.recovered && restored.snapshot().clipboard_paused);
+        assert_eq!(restored.snapshot().history_auto_cleanup_days, 0);
+        assert_eq!(restored.snapshot().clipboard_excluded_apps, ["Private"]);
+        fs::remove_file(store.path.with_extension("backup.json")).unwrap();
+        assert!(
+            SettingsStore::load(dir.path().into())
+                .snapshot()
+                .clipboard_paused
+        );
+    }
     #[test]
     fn language_defaults_and_round_trips() {
         let mut settings: AppSettings = serde_json::from_str("{}").unwrap();

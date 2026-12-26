@@ -8,6 +8,7 @@ import { ImagePreview } from "../components/ImagePreview";
 import { TextPreview } from "../components/TextPreview";
 
 interface QuickPreviewProps {
+  query?: string;
   item: ActivityRecord;
   index: number;
   total: number;
@@ -19,6 +20,7 @@ interface QuickPreviewProps {
 }
 
 export function QuickPreview({
+  query,
   item,
   index,
   total,
@@ -33,7 +35,11 @@ export function QuickPreview({
   const [failure, setFailure] = useState("");
   useEffect(() => {
     let stale = false;
-    void getClipboardPreview(item.id)
+    void (
+      query
+        ? getClipboardPreview(item.id, 0, query)
+        : getClipboardPreview(item.id)
+    )
       .then((result) => {
         if (!stale) setPreview(result);
       })
@@ -43,7 +49,7 @@ export function QuickPreview({
     return () => {
       stale = true;
     };
-  }, [item.id, attempt]);
+  }, [item.id, attempt, query]);
 
   const image = preview ? preview.contentType === "image" : item.text == null;
   const Icon = image ? ImageIcon : FileText;

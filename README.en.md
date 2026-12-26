@@ -38,6 +38,8 @@
 
 ## Switch to English
 
+The development branch adds **System default**, an independent **Privacy & Security** section, 5/15/30-minute pauses, and three grid densities. See [the stable guide](https://github.com/chenjianhui01/corgibox/blob/v0.2.23/docs/usage.md) for v0.2.23.
+
 The app starts in Simplified Chinese. Open **设置 → 通用 → 界面语言**, select **English**, then click **保存设置**. To switch back, open **Settings → General → Interface language**, choose **简体中文**, and click **Save settings**. This preference is independent of OCR, translation languages, and saved content.
 
 ## Download and install

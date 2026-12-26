@@ -168,7 +168,7 @@ export function ClipboardPreviewDialog({
         ) : error ? (
           <FailureNotice message={t("无法预览：") + error} retry={onRetry} />
         ) : preview?.contentType === "text" ? (
-          <TextPreview preview={preview} {...actions} />
+          <TextPreview key={preview.id} preview={preview} {...actions} />
         ) : preview?.imagePath ? (
           <ImagePreview path={preview.imagePath} {...actions} />
         ) : (

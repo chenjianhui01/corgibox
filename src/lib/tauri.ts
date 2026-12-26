@@ -56,6 +56,8 @@ export const defaultAppSettings: AppSettings = {
   },
   clipboardPaused: false,
   clipboardExcludedApps: [],
+  filterCodes: false,
+  requireKnownSource: false,
   historyAutoCleanupDays: 0,
   historyStorageWarningBytes: 2 * 1024 * 1024 * 1024,
   historyPreserveFavorites: true,
@@ -178,8 +180,10 @@ export async function cleanupHistoryBefore(
   preserveFavorites: boolean,
   preservePinned: boolean,
   kind: "capture" | "clipboard" | null = null,
+  confirmation: string,
 ): Promise<HistoryCleanupResult> {
   return invoke<HistoryCleanupResult>("cleanup_history_before", {
+    confirmation,
     days,
     preserveFavorites,
     preservePinned,
@@ -395,8 +399,13 @@ export async function runtimeDiagnostics(retry = false) {
 export async function getClipboardPreview(
   id: string,
   page = 0,
+  query?: string,
 ): Promise<ClipboardPreview> {
-  return invoke<ClipboardPreview>("get_clipboard_preview", { id, page });
+  return invoke<ClipboardPreview>("get_clipboard_preview", {
+    id,
+    page,
+    ...(query ? { query } : {}),
+  });
 }
 
 export async function getCaptureImage(id: string): Promise<CaptureImage> {
@@ -768,8 +777,8 @@ export async function showWindow(label: string): Promise<void> {
   await invoke("show_window", { label });
 }
 
-export const copyMergedText = (ids: string[]) =>
-  invoke<void>("copy_merged_text", { ids });
+export const copyMergedText = (ids: string[], separator?: string) =>
+  invoke<void>("copy_merged_text", { ids, separator });
 export const clipboardOcr = (id: string) =>
   invoke<string>("clipboard_ocr", { id });
 export const clipboardTranslate = (id: string, endpoint: string) =>

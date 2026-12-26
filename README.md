@@ -21,6 +21,10 @@
 
 [![柯基盒历史网格，集中展示截图、标注和多行文本](docs/previews/history.png)](docs/previews/history.png)
 
+## 开发进度
+
+当前开发分支已完成数据可靠性、查询性能与界面交互三阶段优化，包含配置恢复、剪贴板隐私保护、搜索定位和三档卡片密度。已通过本地测试、WebKit 布局检查及 Apple Silicon 签名构建。下一步在远端 CI 和 Intel 设备上验证。下载区仍指向已发布的稳定版。
+
 ## 用柯基盒做什么
 
 | 场景 | 操作 |
@@ -38,7 +42,7 @@
 
 ### 切换界面语言
 
-在「设置 → 通用 → 界面语言」选择「简体中文」或「English」，点击「保存设置」即可切换。使用英文时，通过 **Settings → General → Interface language → 简体中文 → Save settings** 切回中文。识别语言、翻译偏好和已保存的内容保持不变。
+在「设置 → 通用 → 界面语言」选择「简体中文」或「English」，开发版还可选择「跟随系统」。点击「保存设置」即可切换。使用英文时，通过 **Settings → General → Interface language → 简体中文 → Save settings** 切回中文。识别语言、翻译偏好和已保存的内容保持不变。
 
 ## 下载与安装
 

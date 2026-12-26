@@ -9,6 +9,7 @@ export const tabs = [
   ["awake", "保持唤醒"],
   ["shortcuts", "快捷键"],
   ["translation", "翻译"],
+  ["privacy", "隐私与安全"],
   ["storage", "历史与存储"],
   ["logs", "日志与诊断"],
   ["about", "关于"],
@@ -125,7 +126,7 @@ export const choices = {
     [
       "capturePrewarm",
       "启动时预热截图",
-      "关闭可减少启动时的常驻窗口，首次截图可能稍慢。重启生效。",
+      "低电量模式下跳过预热，空闲时回收常驻窗口。关闭后首次截图可能稍慢。",
     ],
     ["windowSnap", "智能窗口吸附", "关闭后只使用拖拽选区。"],
     [
@@ -194,7 +195,8 @@ export const entries: readonly Entry[] = [
     tab: "general",
     id: "ui-language",
     label: "界面语言",
-    aliases: "中文 英文 language English Chinese 简体中文",
+    aliases:
+      "中文 英文 language English Chinese 简体中文 跟随系统 system default",
   },
   ...tabs.map(([tab, label]) => ({
     tab,
@@ -353,10 +355,23 @@ export const entries: readonly Entry[] = [
     tab: "clipboard",
     id: "monitor",
     label: "暂停或恢复剪贴板监听",
-    aliases: "暂停剪贴板监听 暂停监听 恢复监听 剪贴板监控",
+    aliases:
+      "暂停剪贴板监听 暂停监听 恢复监听 剪贴板监控 临时暂停 5分钟 15分钟 30分钟",
   },
   {
-    tab: "clipboard",
+    tab: "privacy",
+    id: "filterCodes",
+    label: "跳过 4 至 8 位纯数字（含验证码）",
+    aliases: "验证码 隐私过滤 OTP",
+  },
+  {
+    tab: "privacy",
+    id: "requireKnownSource",
+    label: "跳过未明确声明来源的内容（可能略过普通应用）",
+    aliases: "严格来源 隐私过滤",
+  },
+  {
+    tab: "privacy",
     id: "exclusions",
     label: "来源应用黑名单",
     aliases: "排除应用 排除来源 忽略应用 Bundle ID 隐藏类型",

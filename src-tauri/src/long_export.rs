@@ -81,7 +81,15 @@ pub fn abort_long_export(exports: State<'_, Exports>, token: String) {
 // 校验完整数据流并逐行采样缩略图，内存与图高无关。
 fn checked_preview(path: &Path, width: u32, height: u32) -> Result<DynamicImage, String> {
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut reader = png::Decoder::new(BufReader::new(file))
+    stream_preview(BufReader::new(file), width, height)
+}
+
+pub(crate) fn stream_preview(
+    input: impl std::io::BufRead + std::io::Seek,
+    width: u32,
+    height: u32,
+) -> Result<DynamicImage, String> {
+    let mut reader = png::Decoder::new(input)
         .read_info()
         .map_err(|e| e.to_string())?;
     let info = reader.info();

@@ -139,6 +139,7 @@ describe("设置页", () => {
       orphanClipboardCount: 0,
     });
     api.previewHistoryCleanup.mockResolvedValue({
+      confirmation: "preview-token",
       activityCount: 8,
       captureCount: 5,
       clipboardCount: 3,
@@ -224,9 +225,9 @@ describe("设置页", () => {
     });
   });
 
-  it("来源应用黑名单随剪贴板分类保存", async () => {
+  it("来源应用黑名单随隐私分类保存", async () => {
     render(<SettingsView />);
-    fireEvent.click(screen.getByRole("button", { name: "剪贴板" }));
+    fireEvent.click(screen.getByRole("button", { name: "隐私与安全" }));
     fireEvent.change(await screen.findByLabelText("来源应用黑名单"), {
       target: { value: "密码管理器\ncom.example.secret" },
     });
@@ -296,6 +297,7 @@ describe("设置页", () => {
         true,
         true,
         "clipboard",
+        "preview-token",
       ),
     );
     expect(api.confirmAction).toHaveBeenCalledWith(
@@ -664,7 +666,6 @@ describe("设置页", () => {
     fireEvent.change(field, { target: { value: "吸附" } });
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.click(await screen.findByLabelText("智能窗口吸附"));
-    fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
     await waitFor(() =>
       expect(api.updateAppSettings).toHaveBeenCalledWith(
         expect.objectContaining({ windowSnap: false }),

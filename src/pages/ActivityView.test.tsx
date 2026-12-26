@@ -299,9 +299,31 @@ describe("活动记录", () => {
     await screen.findByDisplayValue("第一条");
   });
 
-  describe("网格文本缩略图", () => {
-    afterEach(() => localStorage.removeItem("layout-all"));
+  afterEach(() => {
+    localStorage.removeItem("grid-density");
+    localStorage.removeItem("layout-all");
+  });
 
+  it("网格切换三档密度，重新进入沿用上次的选择", async () => {
+    localStorage.setItem("layout-all", "grid");
+    const view = render(<ActivityView />);
+    const control = await screen.findByLabelText("网格密度");
+    await waitFor(() =>
+      expect(view.container.querySelector(".activity-list.grid")).toBeTruthy(),
+    );
+    for (const value of ["large", "regular", "compact"]) {
+      fireEvent.change(control, { target: { value } });
+      expect(
+        view.container.querySelector(".activity-list.grid"),
+      ).toHaveAttribute("data-density", value);
+      expect(localStorage.getItem("grid-density")).toBe(value);
+    }
+    view.unmount();
+    render(<ActivityView />);
+    expect(await screen.findByLabelText("网格密度")).toHaveValue("compact");
+  });
+
+  describe("网格文本缩略图", () => {
     it("仅为文本记录展示缩略内容，切换回列表仍保留摘要", async () => {
       const pending = {
         ...activity,

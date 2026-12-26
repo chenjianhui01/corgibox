@@ -206,6 +206,7 @@ pub fn run() {
             app.manage(native_selection::NativeSelectionState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayPaintState::default());
+            app.manage(unified_capture_overlay::WarmResources::default());
             app.manage(unified_capture_overlay::ResidentFreezeHelperState::default());
             app.manage(settings);
             windows::refresh_titles(app.handle(), settings::language(app.handle()));
@@ -328,6 +329,9 @@ pub fn run() {
             translation::translation_cancel,
             translation::translation_test_connection,
             translation::translation_copy_text,
+            clipboard::reconnect_clipboard,
+            settings::monitor_status,
+            settings::pause_for,
             settings::toggle_clipboard_monitor,
             keep_awake::awake_action,
             keep_awake::awake_status,

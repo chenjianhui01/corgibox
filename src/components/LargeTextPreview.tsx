@@ -50,6 +50,7 @@ interface Props {
   content: string;
   lines: number;
   onSelection?: (value: string) => void;
+  search?: string;
 }
 export function LargeTextPreview({
   content,
@@ -84,7 +85,9 @@ export function LargeTextPreview({
     setBusy(true);
     try {
       setChunk(
-        index === 0 ? initial : await getClipboardPreview(initial.id, index),
+        index === (initial.page ?? 0)
+          ? initial
+          : await getClipboardPreview(initial.id, index),
       );
       onSelection?.("");
     } catch (e) {
@@ -130,6 +133,7 @@ export function LargeTextPreview({
       {error && <FailureNotice message={error} />}
       <TextPage
         key={page}
+        search={initial.search}
         content={page + 1 < count ? slice.replace(/\n$/, "") : slice}
         lines={initial.lines ?? lines}
         firstLine={firstLine}
@@ -142,6 +146,7 @@ export function LargeTextPreview({
 // 可视区外每块只保留一份计算折行高度的文本，保留页内原生跨块选择。
 const blockSize = 96;
 function TextPage({
+  search,
   content,
   lines,
   firstLine,
@@ -185,6 +190,25 @@ function TextPage({
         old[0] === first && old[1] === last ? old : [first, last],
       );
     };
+    if (search) {
+      const terms = search.trim().split(/\s+/).filter(Boolean).slice(0, 32);
+      const pattern = terms
+        .map((v) => v.replace(/[.*+?^$()|{}\[\]\\]/g, "\\$&"))
+        .join("|");
+      const match = pattern && new RegExp(pattern, "iu").exec(content);
+      if (match) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(match.index, match.index + match[0].length);
+        const mirror = document.createElement("div");
+        mirror.dataset.line = content.slice(0, match.index) + "\u200b";
+        root.appendChild(mirror);
+        input.scrollTop = Math.max(
+          0,
+          mirror.offsetHeight - input.clientHeight / 2,
+        );
+        mirror.remove();
+      }
+    }
     sync();
     input.addEventListener("scroll", sync, { passive: true });
     const observer =
@@ -194,7 +218,7 @@ function TextPage({
       observer?.disconnect();
       input.removeEventListener("scroll", sync);
     };
-  }, [content]);
+  }, [content, search]);
   return (
     <div
       className="quick-text-view"

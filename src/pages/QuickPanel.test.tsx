@@ -467,6 +467,60 @@ describe("剪贴板快速面板", () => {
     expect(screen.queryByText("确认翻译")).toBeNull();
     expect(api.clipboardTranslate).not.toHaveBeenCalled();
   });
+  it("按查询词打开命中页，仍可回到真正的第一页", async () => {
+    api.getClipboardPreview
+      .mockResolvedValueOnce({
+        id: "1",
+        page: 2,
+        pageCount: 3,
+        search: "一号",
+        text: "内容一号",
+        firstLine: 4001,
+        lines: 4001,
+        contentType: "text",
+      })
+      .mockResolvedValueOnce({
+        id: "1",
+        page: 0,
+        pageCount: 3,
+        text: "第一页",
+        firstLine: 1,
+        contentType: "text",
+      });
+    render(<QuickPanel />);
+    await screen.findByText("一号");
+    fireEvent.change(screen.getByLabelText("搜索剪贴板"), {
+      target: { value: "一号" },
+    });
+    await screen.findByText("一号", { selector: "mark" });
+    await waitFor(() =>
+      expect(screen.getByLabelText("预览第 1 条")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByLabelText("预览第 1 条"));
+    const area =
+      await screen.findByDisplayValue<HTMLTextAreaElement>("内容一号");
+    expect(area.selectionStart).toBe(2);
+    expect(area.selectionEnd).toBe(4);
+    fireEvent.change(screen.getByLabelText("预览页码"), {
+      target: { value: "0" },
+    });
+    expect(await screen.findByDisplayValue("第一页")).toBeVisible();
+    expect(api.getClipboardPreview).toHaveBeenCalledWith("1", 0);
+  });
+
+  it("编辑后复制只发送改过的内容", async () => {
+    render(<QuickPanel />);
+    fireEvent.contextMenu(await screen.findByText("二号"));
+    fireEvent.click(screen.getByText("编辑后复制"));
+    fireEvent.change(await screen.findByLabelText("处理结果"), {
+      target: { value: "临时文字" },
+    });
+    fireEvent.click(screen.getByText("复制结果"));
+    await waitFor(() =>
+      expect(api.copyClipboardSelection).toHaveBeenCalledWith("临时文字"),
+    );
+    expect(api.copyActivity).not.toHaveBeenCalled();
+  });
   it("翻译前确认地址，合并复制按选取顺序", async () => {
     render(<QuickPanel />);
     fireEvent.contextMenu(await screen.findByText("二号"));

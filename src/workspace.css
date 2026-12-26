@@ -217,8 +217,12 @@ kbd {
 }
 .activity-list.grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(202px, 1fr));
-  gap: 8px 12px;
+  --card-width:202px;
+  --preview-height:136px;
+  --visible-text:105px;
+  --inset:10px;
+  grid-template-columns: repeat(auto-fill,minmax(min(100%,var(--card-width)),1fr));
+  gap:12px;
 }
 .grid .day-group {
   margin-bottom: 0;
@@ -236,18 +240,18 @@ kbd {
 }
 .grid .activity-main {
   grid-template-columns: 26px minmax(0, 1fr);
-  gap: 9px;
-  padding: 9px;
+  gap:var(--inset);
+  padding:var(--inset);
 }
 .grid .activity-thumb {
   grid-column: 1/-1;
   width: 100%;
-  height: 136px;
+  height: var(--preview-height);
 }
 .grid .activity-thumb img {
   object-fit: contain;
 }
-/* 文本和图片共用 136px 缩略区。按实际换行后的高度决定是否渐隐。 */
+/* 每档密度共用对应的文本和图片高度。 */
 .grid .text-thumbnail {
   display: flex;
   align-items: flex-start;
@@ -263,11 +267,11 @@ kbd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 4;
-  /* 正好五行时保留末行，超过五行才在第五行渐隐。 */
-  --fade: clamp(0px, 100% - 105px, 21px);
+  /* 超过可见行数时才在末行渐隐。 */
+  --fade: clamp(0px, 100% - var(--visible-text), 21px);
   mask-image: linear-gradient(
-    #000 calc(105px - var(--fade)),
-    transparent 105px
+    #000 calc(var(--visible-text) - var(--fade)),
+    transparent var(--visible-text)
   );
 }
 .grid .text-thumbnail.short {
@@ -1178,10 +1182,34 @@ html.quick-panel-root,
   overflow: hidden;
 }
 .activity-list.grid[data-density="compact"] {
-  grid-template-columns: repeat(auto-fill, minmax(166px, 1fr));
+  --card-width:150px;
+  --inset:6px;
+  --preview-height:96px;
+  --visible-text:76px;
+  gap:8px;
 }
+.grid[data-density="compact"] .text-thumbnail {padding:10px 8px;font-size:12px;line-height:19px}
+.grid[data-density="compact"] .text-thumbnail.short {font-size:14px}
+.grid[data-density="compact"] .activity-source {width:22px;height:22px}
+.grid[data-density="compact"] .activity-copy strong {font-size:11px}
 .activity-list.grid[data-density="large"] {
-  grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr));
+  --card-width:282px;
+  --inset:12px;
+  --preview-height:184px;
+  --visible-text:147px;
+  gap:16px;
+}
+.grid[data-density="large"] .text-thumbnail {padding:18px 14px}
+.grid[data-density="large"] .text-thumbnail.short {font-size:18px}
+.grid .activity-main time {max-width:calc(100% - 94px);overflow:hidden;text-overflow:ellipsis}
+.grid .activity-copy strong {min-width:0}
+.grid .activity-item {transition:box-shadow .14s ease,border-color .14s ease}
+.grid .activity-item:hover {border-color:var(--accent);box-shadow:0 3px 9px #0000000a}
+@media (hover:hover){
+ .history-page .activity-actions {opacity:0;transition:opacity .12s}
+ .history-page .activity-item:is(:hover,:focus-within) .activity-actions,
+ .history-page .activity-item:has(.record-menu) .activity-actions {opacity:1}
+ .grid .activity-item:not(:hover,:focus-within) time {max-width:100%}
 }
 .history-page .section-heading-meta small {
   color: var(--accent-strong);
@@ -1452,3 +1480,66 @@ html:lang(en) .tray-menu-items {
   font: inherit;
   font-size: 13px;
 }
+
+.monitor-toggle[data-health="failed"] .status-dot,.monitor-toggle[data-health="recovering"] .status-dot {background:var(--danger)}
+.monitor-toggle[data-health="disabled"] .status-dot {background:var(--muted)}
+.pause-options,.privacy-choice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin-block:10px}
+.pause-options button{padding:5px 10px}
+
+.quick-viewer:has(>.preview-find) {grid-template-rows:54px auto minmax(0,1fr) 52px}
+.clipboard-preview-dialog.quick-viewer:has(>.preview-find){grid-template-rows:66px auto minmax(0,1fr) 54px}
+.preview-find input{min-width:0;flex:1;border:1px solid var(--border);border-radius:6px;padding:6px 8px;color:var(--text);background:var(--surface)}
+
+/* 设置分类固定在内容左侧，搜索和保存栏由各页共享。 */
+.app-shell .settings-page{
+  width:min(100%,1120px);
+  grid-template-columns:clamp(142px,15vw,174px) minmax(0,1fr);
+  grid-template-rows:auto auto auto;
+  gap:16px 22px;
+  align-items:start;
+}
+.settings-page>.page-header {grid-column:1/-1}
+.settings-page>.settings-tabs{
+  grid-column:1;grid-row:2/4;
+  flex-flow:column nowrap;align-items:stretch;gap:4px;
+  position:sticky;top:16px;
+  border:0;background:none;padding:0;
+  max-height:calc(100vh - 110px);overflow-y:auto;
+}
+.settings-page>.settings-tabs button{
+  justify-content:flex-start;gap:9px;
+  padding:10px;line-height:1.3;
+  color:var(--muted);text-align:left;
+  white-space:normal;min-height:36px;flex:0 0 auto;
+}
+.settings-tabs button svg {flex-shrink:0}
+.settings-tabs button span{flex:1}
+.settings-page>.settings-tabs button[aria-pressed="true"]{
+  color:var(--accent-strong);background:var(--accent-soft);box-shadow:none;
+}
+.settings-page>.settings-tabs button:nth-child(7),.settings-page>.settings-tabs button:nth-child(9){margin-top:9px}
+.settings-page>:is(.settings-body,.settings-actions,.settings-loading,.about-settings,.logs-page){grid-column:2;min-width:0}
+.app-shell .settings-page:has(> .logs-page){
+  grid-template-rows:auto minmax(0,1fr);
+  align-items:stretch;
+}
+.settings-page:has(>.logs-page) .settings-tabs {grid-row:2}
+.settings-page .settings-body{align-content:start}
+.settings-page .save-hint,.privacy-settings p {color:var(--muted);line-height:1.65;font-size:12px;margin:0}
+.privacy-settings .privacy-choice{justify-content:flex-start;margin:0}
+.privacy-link{justify-self:start;color:var(--accent-strong);background:none;border:0;padding:0;font-size:13px}
+.settings-page>.app-toast{bottom:74px}
+.quick-browser footer .settings-select select {font-size:12px;width:100px;padding:4px 22px 4px 7px}
+.quick-tools textarea{border-radius:8px;border:1px solid var(--border);font:inherit;padding:10px;line-height:1.55;user-select:text;-webkit-user-select:text}
+@media(max-width:1050px){
+  .app-shell .settings-page{gap:12px;grid-template-columns:132px minmax(0,1fr);padding:18px 16px}
+  .settings-page>.settings-tabs button{padding:8px 6px;font-size:12px;gap:6px}
+  .settings-page .settings-section{padding:14px;gap:12px}
+  .settings-section-heading>div{min-width:0;flex:1}
+  .settings-page :is(.tray-options,.clipboard-pause-setting,.shortcut-row){flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:reduce){
+  .app-shell *,.quick-panel *{transition-duration:0s!important;animation-duration:0s!important}
+}
+
+.pause-backdrop{position:absolute;inset:0;display:grid;place-items:center;background:#0003;z-index:11}

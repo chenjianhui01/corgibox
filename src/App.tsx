@@ -1,3 +1,4 @@
+import { useMonitor } from "./lib/monitor";
 import { t, useInterfaceLanguage } from "./lib/i18n";
 import {
   ArrowUpCircle,
@@ -47,6 +48,7 @@ export default function App() {
   const [translationVisit, setTranslationVisit] = useState(0);
   const [tab, setTab] = useState<SettingsTab>("general");
   const [paused, setPaused] = useState<boolean | null>(null);
+  const monitor = useMonitor(paused);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [visited, setVisited] = useState(false);
@@ -102,7 +104,12 @@ export default function App() {
     }
   };
   const collapseLabel = collapsed ? t("展开侧栏") : t("收起侧栏");
-  const monitorLabel = paused ? t("恢复剪贴板监听") : t("暂停剪贴板监听");
+  const monitorLabel =
+    monitor.health === "disabled"
+      ? t("未启用监听")
+      : paused
+        ? t("恢复剪贴板监听")
+        : t("暂停剪贴板监听");
   return (
     <main className={collapsed ? "app-shell compact" : "app-shell"}>
       <aside className="sidebar">
@@ -184,21 +191,23 @@ export default function App() {
             className="monitor-toggle"
             aria-label={monitorLabel}
             title={monitorLabel}
-            disabled={busy || paused === null}
+            disabled={busy || paused === null || monitor.health === "disabled"}
+            data-health={monitor.health}
             onClick={() => void toggle()}
           >
             <i className={paused ? "status-dot paused" : "status-dot"} />
             {!collapsed && (
               <>
-                {paused === null
-                  ? t("读取状态中")
-                  : paused
-                    ? t("监听已暂停")
-                    : t("正在监听剪贴板")}
+                {paused === null ? t("读取状态中") : monitor.message}
                 {paused ? <Play size={13} /> : <Pause size={13} />}
               </>
             )}
           </button>
+          {monitor.recovered && !collapsed && (
+            <small role="alert">
+              {t("启动时设置读取异常，已暂停监听与自动清理。请核对隐私设置。")}
+            </small>
+          )}
           {error && (
             <small role="alert" onClick={() => setError("")}>
               {error}
