@@ -21,9 +21,14 @@
 
 [![柯基盒历史网格，集中展示截图、标注和多行文本](docs/previews/history.png)](docs/previews/history.png)
 
-## v0.2.24 更新
+## v0.2.25 更新
 
-剪贴板记录可暂停 5、15 或 30 分钟。搜索长文本时，打开预览即可定位到命中页。网格视图支持三档卡片密度，紧凑模式可在同一屏显示更多记录。详见[使用指南](docs/usage.md)。
+- 在历史编辑器中选择「永久遮挡」，将标注合并到新底图并清理原图。这个操作无法撤销，已复制或另存的内容不受影响。
+- 手动删除历史记录有 10 秒撤销时间。可批量收藏或导出，切换分类时保留浏览位置。
+- 在剪贴板快速面板中预览并调整合并顺序，按 ⌘F 跨页查找。中文短词搜索、深分页和大图处理也已优化。
+- 在「设置 → 外观」切换深浅色，macOS 标题栏同步变化。翻译中断会保留并标明未完成的译文。
+
+详见[使用指南](docs/usage.md)。
 
 ## 用柯基盒做什么
 
@@ -46,12 +51,12 @@
 
 ## 下载与安装
 
-从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.24](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.24) 安装包和对应的校验文件。
+从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.25](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.25) 安装包和对应的校验文件。
 
 | 关于本机显示 | 下载安装包 | SHA-256 校验文件 |
 | --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg.sha256) |
+| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>如何校验安装包？</summary>
@@ -60,10 +65,10 @@
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.24-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.25-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.24-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.25-macos-x86_64.dmg.sha256
 ```
 
 结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。
@@ -117,12 +122,6 @@ shasum -a 256 -c CorgiBox-v0.2.24-macos-x86_64.dmg.sha256
 </details>
 
 使用问题或功能建议可提交至 [GitHub Issues](https://github.com/chenjianhui01/corgibox/issues)，也可通过「设置 → 关于 → 问题反馈」发送邮件。涉及隐私或安全的问题，请按[安全反馈说明](SECURITY.md)私下联系。
-
-## 开发进度
-
-基于 v0.2.24 的开发版已加入永久遮挡、手动删除撤销、跨页查找和合并预览。历史记录支持折叠时间分组、批量收藏与导出，可在设置中选择浅色、深色或跟随系统，macOS 原生标题栏与界面同步切换。中文短词索引和大图处理也已更新。操作说明见[使用指南](docs/usage.md)。
-
-已通过自动化测试、macOS WebKit 界面检查和 Apple Silicon 本机签名构建及启动验证。下一步是双架构发布前回归。上述改动尚未包含在本页的正式版安装包中。
 
 ## 开发与贡献
 

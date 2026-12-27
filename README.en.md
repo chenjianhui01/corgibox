@@ -36,9 +36,12 @@
 
 `⌃` means Control, `⌥` Option, and `⇧` Shift. Customize the defaults in **Settings → Shortcuts**. If `F1` changes brightness, try `fn + F1`.
 
-## What’s new in v0.2.24
+## What’s new in v0.2.25
 
-Pause clipboard history for 5, 15, or 30 minutes. Open a long text search result to jump to the matching page. Choose from three grid densities to fit more cards on screen or give each preview more space.
+- Apply permanent redaction to a screenshot to flatten its annotations and remove the original from that record. This cannot be undone. Copies and exported files are unaffected.
+- Undo manual history deletions within 10 seconds, favorite or export selected items, and return to your previous position in each section.
+- Preview and reorder merged clips, search across text pages with ⌘F, and browse large collections more efficiently.
+- Choose a theme in **Settings → Appearance**. The macOS title bar follows your choice. Interrupted translations stay visible and are marked incomplete.
 
 ## Switch to English
 
@@ -46,12 +49,12 @@ Open **设置 → 通用 → 界面语言**, select **English**, then click **�
 
 ## Download and install
 
-Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.24 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.24).
+Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.25 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.25).
 
 | Mac | Installer | SHA-256 checksum |
 | --- | --- | --- |
-| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-arm64.dmg.sha256) |
-| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.24/CorgiBox-v0.2.24-macos-x86_64.dmg.sha256) |
+| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg.sha256) |
+| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>Verify the installer</summary>
@@ -60,10 +63,10 @@ Save the DMG and its matching checksum in the same folder. In Terminal, open tha
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.24-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.25-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.24-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.25-macos-x86_64.dmg.sha256
 ```
 
 Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
@@ -105,10 +108,6 @@ Before sharing, cover sensitive areas with solid redaction. Reopen and check the
 Use **Settings → About** to check GitHub Releases or enable optional daily checks. Automatic checks are off by default. You choose when to download and install updates. If GitHub rate limits a check, try the [Releases page](https://github.com/chenjianhui01/corgibox/releases). Versions through v0.2.19 used a discontinued website and need a manual download.
 
 [Report a problem or suggest a feature](https://github.com/chenjianhui01/corgibox/issues), or use the email link under **Settings → About**. For sensitive reports, follow the [private reporting instructions](SECURITY.md).
-
-## Development preview
-
-The development branch adds permanent redaction, a 10-second undo window for manual deletion, and search across text pages. You can review and reorder merged clips, collapse date groups, export selected items, and adjust the theme in **Settings → Appearance**. These changes are not included in the v0.2.24 downloads.
 
 ## Run from source
 

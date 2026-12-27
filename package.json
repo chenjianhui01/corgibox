@@ -2,7 +2,7 @@
   "name": "corgibox",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.2.24",
+  "version": "0.2.25",
   "type": "module",
   "scripts": {
     "dev": "vite",
