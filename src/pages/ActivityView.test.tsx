@@ -99,6 +99,32 @@ describe("活动记录", () => {
     api.ocrRecognizeCapture.mockResolvedValue({});
   });
 
+  it("分区切换后恢复搜索和分组折叠状态", async () => {
+    const positions = new Map();
+    const first = render(<ActivityView positions={positions} />);
+    fireEvent.change(screen.getByPlaceholderText("搜索历史"), {
+      target: { value: "截图" },
+    });
+    await waitFor(() =>
+      expect(api.listActivityPage).toHaveBeenCalledWith(
+        expect.objectContaining({ query: "截图" }),
+      ),
+    );
+    const group = () => document.querySelector(".day-group button")!;
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "true"),
+    );
+    fireEvent.click(group());
+    expect(document.querySelector(".activity-main")).toBeNull();
+    first.unmount();
+    render(<ActivityView positions={positions} />);
+    expect(screen.getByPlaceholderText("搜索历史")).toHaveValue("截图");
+    await waitFor(() =>
+      expect(group()).toHaveAttribute("aria-expanded", "false"),
+    );
+    fireEvent.click(group());
+    expect(document.querySelector(".activity-main")).not.toBeNull();
+  });
   it.each([
     [undefined, "还没有活动记录", true],
     ["capture", "还没有截图", true],

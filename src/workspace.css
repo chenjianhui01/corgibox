@@ -1543,3 +1543,245 @@ html:lang(en) .tray-menu-items {
 }
 
 .pause-backdrop{position:absolute;inset:0;display:grid;place-items:center;background:#0003;z-index:11}
+
+.delete-grace {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  padding: 16px;
+}
+.delete-grace::backdrop {
+  background: #0002;
+}
+.delete-grace button {
+  appearance: none;
+  border: 1px solid var(--border);
+  margin-left: 12px;
+  border-radius: 7px;
+  padding: 6px 10px;
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.delete-grace button:last-child {
+  color: var(--danger);
+}
+
+/* History, appearance and multi-record actions share compact controls. */
+.day-group button,
+.batch-options button,
+.settings-overview button {
+  appearance: none;
+  border: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: transparent;
+}
+.day-group button {
+  padding: 2px 4px;
+  font-weight: 600;
+}
+.day-group button span {
+  width: 12px;
+  font-size: 15px;
+  line-height: 14px;
+}
+.day-group button:hover,
+.settings-overview button:hover,
+.batch-options button:not(:disabled):hover {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.grid .activity-thumb img.long-thumbnail {
+  object-fit: cover;
+  object-position: top center;
+}
+.activity-list[data-icons="off"] .activity-source {
+  display: none;
+}
+.activity-list[data-times="off"] time {
+  visibility: hidden;
+}
+.activity-list:not(.grid)[data-icons="off"] .activity-main {
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+}
+.activity-list.grid[data-icons="off"] .activity-copy {
+  grid-column: 1/-1;
+}
+.activity-list:not(.grid)[data-times="off"] time {
+  display: none;
+}
+.activity-list .activity-item:focus-within {
+  border-color: var(--accent);
+}
+.batch-toolbar,
+.batch-options,
+.settings-page .settings-actions,
+.appearance-section > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.batch-options button {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.batch-options button:disabled {
+  color: var(--faint);
+  cursor: default;
+}
+.settings-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr));
+  gap: 7px;
+  margin-top: 10px;
+}
+.settings-overview button {
+  align-items: flex-start;
+  flex-direction: column;
+  text-align: left;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.settings-overview b {
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.appearance-section > label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+  color: var(--text);
+  font-size: 13px;
+}
+.appearance-section .settings-select {
+  width: min(160px, 48%);
+}
+.appearance-section .settings-select select,
+.quick-panel .merge-review .settings-select select,
+.quick-browser footer .settings-select select {
+  min-height: 32px;
+  padding: 6px 30px 6px 10px;
+  font-size: 12px;
+  color: var(--text);
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+.appearance-section .settings-select select {
+  width: 100%;
+}
+.appearance-section h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.appearance-section p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.appearance-section > label {
+  padding: 2px 0;
+}
+.appearance-section > div {
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  gap: 14px;
+}
+.appearance-section > div label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.draft-summary {
+  color: var(--accent-strong);
+  font-size: 12px;
+}
+.settings-page .settings-actions {
+  justify-content: flex-end;
+}
+.settings-actions .draft-summary {
+  margin-right: auto;
+}
+.quick-browser footer:has(select) {
+  gap: 8px;
+  padding-inline: 10px;
+  justify-content: space-between;
+}
+.quick-browser footer:has(select) button {
+  padding: 4px;
+  font-size: 12px;
+}
+.quick-browser footer:has(select) .quick-copy {
+  display: none;
+}
+.quick-panel .merge-review {
+  padding: 16px;
+  width: min(510px, 92vw);
+  max-height: 90vh;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.quick-panel .merge-review header {
+  font-size: 14px;
+  color: var(--text);
+  grid-column: 1/-1;
+  justify-content: space-between;
+  padding: 0 0 6px;
+  border: none;
+}
+.merge-review ol {
+  grid-column: 1/-1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 26vh;
+  overflow: auto;
+}
+.merge-review li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-block: 3px;
+}
+.merge-review li span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.merge-review li button {
+  padding: 5px 10px;
+}
+.merge-review textarea {
+  height: 25vh;
+  min-width: 0;
+}
+.merge-review > button:last-child {
+  color: var(--surface);
+  background: var(--accent-strong);
+}
+.preview-find button {
+  flex-shrink: 0;
+}
+.preview-find [role="status"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

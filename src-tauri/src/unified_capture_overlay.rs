@@ -2217,6 +2217,10 @@ fn remove_file(path: &str) {
     let _ = fs::remove_file(PathBuf::from(path));
 }
 
+pub(crate) fn is_capturing(app: &AppHandle) -> bool {
+    app.state::<NativeSelectionState>().active()
+        || lock_session(&app.state::<UnifiedCaptureOverlayState>()).is_some()
+}
 fn lock_session<'a>(
     state: &'a tauri::State<'_, UnifiedCaptureOverlayState>,
 ) -> std::sync::MutexGuard<'a, Option<UnifiedCaptureOverlaySession>> {

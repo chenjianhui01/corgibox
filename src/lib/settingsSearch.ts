@@ -4,6 +4,7 @@ import type { ShortcutSettings, ClipboardIntervalMs } from "../types";
 
 export const tabs = [
   ["general", "通用"],
+  ["appearance", "外观"],
   ["capture", "截图"],
   ["clipboard", "剪贴板"],
   ["awake", "保持唤醒"],
@@ -191,6 +192,25 @@ const aliases: Record<string, string> = {
 
 // 只使用静态界面文案。权限与旧版快捷键的可见性和页面使用同一条件。
 export const entries: readonly Entry[] = [
+  {
+    tab: "appearance",
+    id: "theme",
+    label: "外观模式",
+    aliases: "浅色 深色 跟随系统 light dark theme appearance",
+  },
+  {
+    tab: "appearance",
+    id: "history-layout",
+    label: "历史布局",
+    aliases:
+      "时间分组 网格密度 列表 紧凑 卡片 网格 来源图标 显示记录时间 grid density grouping source time layout",
+  },
+  {
+    tab: "general",
+    id: "overview",
+    label: "状态概览",
+    aliases: "概览 系统状态 overview status",
+  },
   {
     tab: "general",
     id: "ui-language",

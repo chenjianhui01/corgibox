@@ -23,9 +23,20 @@ mod windows;
 use logging::LogStore;
 use std::time::{Duration, Instant, SystemTime};
 use storage::Database;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 const AUTOSTART_ARGUMENT: &str = "--autostart";
+
+use std::sync::atomic::{AtomicBool, Ordering};
+static UNSAVED: AtomicBool = AtomicBool::new(false);
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn settings_dirty(window: tauri::WebviewWindow, dirty: bool) {
+    if window.label() == "main" {
+        UNSAVED.store(dirty, Ordering::Release);
+    }
+}
 
 fn launched_for_autostart(args: &[String]) -> bool {
     args.iter().any(|argument| argument == AUTOSTART_ARGUMENT)
@@ -63,7 +74,20 @@ fn schedule_startup_maintenance(
                 );
             }
         }
-        match database.backfill_missing_previews(500) {
+        let pace = || {
+            if unified_capture_overlay::is_capturing(&app)
+                || ocr::background_busy()
+                || app.state::<translation::TranslationTaskState>().busy()
+            {
+                return Duration::from_millis(1200);
+            }
+            match keep_awake::power::battery().ok().and_then(|s| s.level()) {
+                Some(0..=20) => Duration::from_millis(900),
+                Some(_) => Duration::from_millis(350),
+                None => Duration::from_millis(120),
+            }
+        };
+        match database.backfill_when_idle(500, pace) {
             Ok(generated) if generated > 0 => {
                 let _ = store.append(
                     logging::LogLevel::Info,
@@ -86,7 +110,7 @@ fn schedule_startup_maintenance(
             store.clone(),
             maintenance,
         );
-        if let Err(error) = database.backfill_short_words() {
+        if let Err(error) = database.backfill_words_paced(|| pace() / 24) {
             let _ = store.append(
                 logging::LogLevel::Warn,
                 "storage",
@@ -269,6 +293,10 @@ pub fn run() {
             commands::toggle_activity_pinned,
             commands::retry_pending_deletions,
             commands::delete_activity,
+            storage::selection::export_records,
+            storage::selection::favorite_records,
+            storage::selection::merge_preview,
+            settings_dirty,
             commands::delete_activities,
             commands::get_storage_summary,
             commands::optimize_storage,
@@ -288,6 +316,7 @@ pub fn run() {
             long_export::finish_long_export,
             long_export::abort_long_export,
             commands::save_capture_annotations,
+            commands::flatten_redaction,
             commands::copy_capture_file,
             commands::save_capture_copy_from_file,
             commands::open_capture_editor,
@@ -345,6 +374,37 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to build CorgiBox")
         .run(|app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
+                if UNSAVED.load(Ordering::Acquire) {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+                    api.prevent_exit();
+                    if !ASKING.swap(true, Ordering::AcqRel) {
+                        let owner = app_handle.clone();
+                        let lang = settings::language(&owner);
+                        app_handle
+                            .dialog()
+                            .message(lang.pick(
+                                "设置中有未保存的修改，确定放弃并退出？",
+                                "Discard unsaved settings and quit?",
+                            ))
+                            .buttons(MessageDialogButtons::OkCancelCustom(
+                                lang.pick("放弃并退出", "Discard and quit").into(),
+                                lang.pick("取消", "Cancel").into(),
+                            ))
+                            .show(move |ok| {
+                                ASKING.store(false, Ordering::Release);
+                                if ok {
+                                    UNSAVED.store(false, Ordering::Release);
+                                    owner.exit(0);
+                                } else {
+                                    let _ = windows::show_application_window(&owner, "main");
+                                    let _ = owner.emit_to("main", "review-settings", ());
+                                }
+                            });
+                    }
+                    return;
+                }
+            }
             if matches!(
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit

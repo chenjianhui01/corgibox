@@ -20,6 +20,7 @@ import {
   activitySources,
   clipboardOcr,
   clipboardTranslate,
+  cancelTranslation,
   copyMergedText,
   deleteActivity,
   getTranslationModelConfig,
@@ -60,6 +61,7 @@ export function QuickPanel() {
   const [page, setPage] = useState(0);
   const [timerMenu, setTimerMenu] = useState(false);
   const [more, setMore] = useState(false);
+  const [review, setReview] = useState(false);
   const [marked, setMarked] = useState<string[]>([]);
   const [menu, setMenu] = useState<ActivityRecord | null>(null);
   const [setupHint, setSetupHint] = useState("");
@@ -136,15 +138,23 @@ export function QuickPanel() {
   }, [refresh]);
   useEffect(() => {
     if (menu) document.querySelector<HTMLElement>(".quick-tools")?.focus();
-    else input.current?.focus({ preventScroll: true });
-  }, [menu]);
+    else if (!review) input.current?.focus({ preventScroll: true });
+  }, [menu, review]);
   useEffect(() => {
     if (timerMenu)
       document
         .querySelector<HTMLButtonElement>(".pause-backdrop button")
         ?.focus();
   }, [timerMenu]);
+  const operation = useRef("");
+  function cancelWork() {
+    const id = operation.current;
+    operation.current = "";
+    if (id) void cancelTranslation(id).catch(() => {});
+    setBusy(false);
+  }
   function dismiss() {
+    cancelWork();
     setMenu(null);
     setConfirm("");
     setResult(null);
@@ -297,18 +307,25 @@ export function QuickPanel() {
     }
   };
 
-  async function perform(action: () => Promise<void>) {
+  async function perform(action: (active: () => boolean) => Promise<void>) {
     if (busy) return;
+    const token = "panel-" + crypto.randomUUID();
+    operation.current = token;
+    const active = () => token === operation.current;
     setBusy(true);
     setError("");
     try {
-      await action();
+      await action(active);
     } catch (e) {
+      if (!active()) return;
       dismiss();
       setError(errorText(e));
-      list.current?.scrollTo?.(0, 0);
+      scrollTop.current = list.current?.scrollTop ?? scrollTop.current;
     } finally {
-      setBusy(false);
+      if (active()) {
+        operation.current = "";
+        setBusy(false);
+      }
     }
   }
   function toggleMark(id: string) {
@@ -325,12 +342,16 @@ export function QuickPanel() {
       }}
       onKeyDown={(event) => {
         const key = event.key;
+        if (review) {
+          if (key === "Escape") setReview(false);
+          return;
+        }
         if (timerMenu) {
           if (key === "Escape") setTimerMenu(false);
           return;
         }
         if (menu) {
-          if (key === "Escape" && !busy) dismiss();
+          if (key === "Escape") dismiss();
           return;
         }
         if (
@@ -372,7 +393,7 @@ export function QuickPanel() {
     >
       <div
         className="quick-browser"
-        inert={!!menu || timerMenu}
+        inert={!!menu || timerMenu || review}
         hidden={previewing}
       >
         <header>
@@ -553,6 +574,9 @@ export function QuickPanel() {
               >
                 {t("合并复制")} {marked.length} {t("条")}
               </button>
+              <button disabled={busy} onClick={() => setReview(true)}>
+                {t("预览排序")}
+              </button>
               <Select
                 aria-label={t("合并分隔符")}
                 value={separator}
@@ -651,6 +675,19 @@ export function QuickPanel() {
           />
         </div>
       )}
+      {review && (
+        <MergeReview
+          ids={marked}
+          separator={separator}
+          splitBy={splitBy}
+          reorder={setMarked}
+          back={() => setReview(false)}
+          copy={async (ids) => {
+            await copyMergedText(ids, separator);
+            await close();
+          }}
+        />
+      )}
       {menu && (
         <div
           className="quick-mask"
@@ -670,7 +707,10 @@ export function QuickPanel() {
               {dateFormat.format(new Date(menu.createdAt))}
             </b>
             {busy ? (
-              <span>{t("正在处理…")}</span>
+              <>
+                <span>{t("正在处理…")}</span>
+                <button onClick={dismiss}>{t("取消")}</button>
+              </>
             ) : result !== null ? (
               <>
                 <textarea
@@ -720,8 +760,9 @@ export function QuickPanel() {
             ) : confirm === "delete" ? (
               <button
                 onClick={() =>
-                  void perform(async () => {
+                  void perform(async (active) => {
                     await deleteActivity(menu.id);
+                    if (!active()) return;
                     dismiss();
                     setRefresh((v) => v + 1);
                   })
@@ -736,9 +777,14 @@ export function QuickPanel() {
                 </span>
                 <button
                   onClick={() =>
-                    void perform(async () =>
-                      setResult(await clipboardTranslate(menu.id, confirm)),
-                    )
+                    void perform(async (active) => {
+                      const value = await clipboardTranslate(
+                        menu.id,
+                        confirm,
+                        operation.current,
+                      );
+                      if (active()) setResult(value);
+                    })
                   }
                 >
                   {t("确认翻译")}
@@ -748,9 +794,13 @@ export function QuickPanel() {
               <>
                 <button
                   onClick={() =>
-                    void perform(async () => {
+                    void perform(async (active) => {
                       await copyActivity(menu.id);
-                      if ((await pastePrevious()) === "needsAccessibility")
+                      if (!active()) return;
+                      if (
+                        (await pastePrevious()) === "needsAccessibility" &&
+                        active()
+                      )
                         setConfirm("accessibility");
                     })
                   }
@@ -759,8 +809,9 @@ export function QuickPanel() {
                 </button>
                 <button
                   onClick={() =>
-                    void perform(async () => {
+                    void perform(async (active) => {
                       await toggleActivityFavorite(menu.id);
+                      if (!active()) return;
                       dismiss();
                       setRefresh((v) => v + 1);
                     })
@@ -770,8 +821,9 @@ export function QuickPanel() {
                 </button>
                 <button
                   onClick={() =>
-                    void perform(async () => {
+                    void perform(async (active) => {
                       await toggleActivityPinned(menu.id);
+                      if (!active()) return;
                       dismiss();
                       setRefresh((v) => v + 1);
                     })
@@ -783,8 +835,9 @@ export function QuickPanel() {
                   <>
                     <button
                       onClick={() =>
-                        void perform(async () => {
+                        void perform(async (active) => {
                           const p = await getClipboardPreview(menu.id);
+                          if (!active()) return;
                           if ((p.pageCount ?? 1) > 1)
                             throw new Error(
                               t("大文本请在分段预览中选取后复制"),
@@ -807,8 +860,9 @@ export function QuickPanel() {
                     </button>
                     <button
                       onClick={() =>
-                        void perform(async () => {
+                        void perform(async (active) => {
                           const cfg = await getTranslationModelConfig();
+                          if (!active()) return;
                           const missing = missingTranslationSetting(cfg);
                           if (missing) {
                             setSetupHint(t(setupHints[missing]));
@@ -825,9 +879,13 @@ export function QuickPanel() {
                 ) : (
                   <button
                     onClick={() =>
-                      void perform(async () =>
-                        setResult(await clipboardOcr(menu.id)),
-                      )
+                      void perform(async (active) => {
+                        const value = await clipboardOcr(
+                          menu.id,
+                          operation.current,
+                        );
+                        if (active()) setResult(value);
+                      })
                     }
                   >
                     {t("识别图片文字")}
@@ -843,5 +901,132 @@ export function QuickPanel() {
         </div>
       )}
     </main>
+  );
+}
+
+function MergeReview({
+  ids,
+  separator,
+  splitBy,
+  reorder,
+  back,
+  copy,
+}: {
+  ids: string[];
+  separator: string;
+  splitBy: (s: string) => void;
+  reorder: (ids: string[]) => void;
+  back: () => void;
+  copy: (ids: string[]) => Promise<void>;
+}) {
+  const [rows, setRows] = useState<Map<string, [string, boolean]>>(new Map());
+  const [error, report] = useState("");
+  const [sending, send] = useState(false);
+  const first = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    first.current?.focus();
+  }, []);
+  const missing = ids.some((id) => !rows.has(id));
+  useEffect(() => {
+    if (!ids.length) {
+      back();
+      return;
+    }
+    if (!missing) return;
+    let active = true;
+    void invoke<[string, boolean][]>("merge_preview", { ids }).then(
+      (data) => {
+        if (active) setRows(new Map(ids.map((id, i) => [id, data[i]])));
+      },
+      (e) => {
+        if (active) report(errorText(e));
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [ids, missing]);
+  const move = (i: number, by: number) => {
+    const order = [...ids];
+    [order[i], order[i + by]] = [order[i + by], order[i]];
+    reorder(order);
+  };
+  const clipped = ids.some((id) => rows.get(id)?.[1]);
+  return (
+    <div className="quick-mask">
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("合并预览")}
+        className="quick-tools merge-review"
+      >
+        <header>
+          <b>{t("合并预览")}</b>
+          <Select
+            aria-label={t("合并分隔符")}
+            value={separator}
+            onChange={(e) => splitBy(e.target.value)}
+          >
+            <option value={"\n"}>{t("换行")}</option>
+            <option value=" ">{t("空格")}</option>
+            <option value=", ">{t("逗号")}</option>
+            <option value={"\n\n"}>{t("空行")}</option>
+          </Select>
+        </header>
+        <ol>
+          {ids.map((id, i) => (
+            <li key={id}>
+              <span>
+                {i + 1}. {rows.get(id)?.[0].slice(0, 96)}
+              </span>
+              <button
+                aria-label={t("上移第 {0} 条", i + 1)}
+                disabled={!i || sending}
+                onClick={() => move(i, -1)}
+              >
+                ↑
+              </button>
+              <button
+                aria-label={t("下移第 {0} 条", i + 1)}
+                disabled={i === ids.length - 1 || sending}
+                onClick={() => move(i, 1)}
+              >
+                ↓
+              </button>
+            </li>
+          ))}
+        </ol>
+        <textarea
+          readOnly
+          aria-label={t("合并结果")}
+          value={ids
+            .map((id) => {
+              const row = rows.get(id);
+              return row ? row[0] + (row[1] ? "…" : "") : "";
+            })
+            .join(separator)}
+        />
+        {clipped && <span>{t("长文本仅预览部分内容，复制时包含全文。")}</span>}
+        {error && <span role="alert">{error}</span>}
+        <button ref={first} onClick={back}>
+          {t("返回")}
+        </button>
+        <button
+          disabled={missing || sending || !ids.length}
+          onClick={async () => {
+            send(true);
+            try {
+              await copy(ids);
+            } catch (e) {
+              report(errorText(e));
+            } finally {
+              send(false);
+            }
+          }}
+        >
+          {t("合并复制")}
+        </button>
+      </section>
+    </div>
   );
 }

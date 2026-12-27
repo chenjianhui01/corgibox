@@ -253,10 +253,12 @@ impl Database {
                         && c.writes == writes
                         && c.limit == limit
                         && c.filter == filter
-                        && c.offset.abs_diff(offset) == limit
+                        && c.offset.abs_diff(offset) >= limit
+                        && c.offset.abs_diff(offset) <= limit * 8
+                        && c.offset.abs_diff(offset).is_multiple_of(limit)
                 }) {
                     backwards = offset < c.offset;
-                    skip = 0;
+                    skip = c.offset.abs_diff(offset) - limit;
                     let join = if filter.sql.is_empty() {
                         "WHERE"
                     } else {
@@ -280,7 +282,7 @@ impl Database {
             }
             let mut take = limit;
             // 末尾跳页从较近的一端查询。只使用同一数据库版本和相同过滤条件的总数。
-            if count && skip > 0 {
+            if count && skip > 0 && skip == offset {
                 if let Some(c) = self.count_cache.lock().unwrap().as_ref().filter(|c| {
                     c.version == version
                         && c.writes == writes
@@ -293,6 +295,23 @@ impl Database {
                         take = limit.min(remaining);
                         skip = remaining - take;
                     }
+                }
+            }
+            // First jump without a count cache. SQLite can count the full covering index cheaply.
+            if count && filter.sql.is_empty() && !backwards && skip == offset && offset >= 4096 {
+                let total: usize = tx
+                    .query_row("SELECT count(*) FROM activities", [], |r| r.get(0))
+                    .map_err(|e| e.to_string())?;
+                *self.count_cache.lock().unwrap() = Some(CachedCount {
+                    filter: filter.clone(),
+                    version,
+                    writes,
+                    total,
+                });
+                if offset < total && total - offset < skip {
+                    backwards = true;
+                    take = limit.min(total - offset);
+                    skip = total - offset - take;
                 }
             }
             let dir = if backwards { "ASC" } else { "DESC" };

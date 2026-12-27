@@ -104,6 +104,14 @@ impl OcrService {
     }
 
     fn recognize(&self, image_path: &Path, options: &OcrOptions) -> Result<RecognizedOcr, String> {
+        self.recognize_until(image_path, options, None)
+    }
+    fn recognize_until(
+        &self,
+        image_path: &Path,
+        options: &OcrOptions,
+        cancelled: Option<&dyn Fn() -> bool>,
+    ) -> Result<RecognizedOcr, String> {
         let id = format!(
             "ocr-{}-{}",
             Utc::now().timestamp_millis(),
@@ -124,6 +132,9 @@ impl OcrService {
         let payload = serde_json::to_string(&request).map_err(|error| error.to_string())?;
 
         let mut guard = self.0.lock().unwrap();
+        if cancelled.is_some_and(|f| f()) {
+            return Err("识别已取消".into());
+        }
         if guard.is_none() {
             let worker = spawn_worker()?;
             let pid = worker.child.id();
@@ -155,7 +166,21 @@ impl OcrService {
         writeln!(worker.stdin, "{payload}")
             .and_then(|_| worker.stdin.flush())
             .map_err(|error| format!("无法向 OCR 服务发送请求：{error}"))?;
-        let response = worker.responses.recv_timeout(OCR_TIMEOUT);
+        let response = if let Some(check) = cancelled {
+            let deadline = Instant::now() + OCR_TIMEOUT;
+            loop {
+                if check() {
+                    stop_worker(guard.take());
+                    return Err("识别已取消".into());
+                }
+                match worker.responses.recv_timeout(Duration::from_millis(100)) {
+                    Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
+                    res => break res,
+                }
+            }
+        } else {
+            worker.responses.recv_timeout(OCR_TIMEOUT)
+        };
         let response = match response {
             Ok(Ok(line)) => line,
             Ok(Err(error)) => {
@@ -915,22 +940,38 @@ mod tests {
 }
 
 #[tauri::command]
-pub async fn clipboard_ocr(app: AppHandle, id: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn clipboard_ocr(
+    app: AppHandle,
+    id: String,
+    request_id: String,
+) -> Result<String, String> {
+    let tasks = app
+        .state::<crate::translation::TranslationTaskState>()
+        .inner()
+        .clone();
+    let _registration = tasks.begin(&request_id, &id);
+    let token = request_id.clone();
+    let state = tasks.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let db = app.state::<Database>();
         let path = db
             .get_clipboard_preview(&id, 0)?
             .image_path
             .ok_or("仅支持剪贴板图片")?;
-        let result = app
-            .state::<OcrService>()
-            .recognize(Path::new(&path), &OcrOptions::default())?;
+        let result = app.state::<OcrService>().recognize_until(
+            Path::new(&path),
+            &OcrOptions::default(),
+            Some(&|| state.cancelled(&token)),
+        )?;
         db.get_clipboard_preview(&id, 0)?;
         if result.text.trim().is_empty() {
             return Err("未识别到文字".into());
         }
         Ok(result.text)
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await;
+    if !tasks.finish(&request_id) {
+        return Err("识别已取消".into());
+    }
+    result.map_err(|e| e.to_string())?
 }

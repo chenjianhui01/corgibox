@@ -533,6 +533,7 @@ pub struct ShortcutDiagnostic {
 pub struct RuntimeDiagnostics {
     accessibility: bool,
     screen_recording: bool,
+    translation_configured: Option<bool>,
     shortcuts: Vec<ShortcutDiagnostic>,
 }
 
@@ -568,6 +569,15 @@ pub async fn runtime_diagnostics(
             });
         }
         RuntimeDiagnostics {
+            translation_configured: app
+                .state::<crate::storage::Database>()
+                .get_translation_model_config()
+                .ok()
+                .map(|v| {
+                    !v.api_key.is_empty()
+                        && !v.base_url.trim().is_empty()
+                        && !v.model.trim().is_empty()
+                }),
             // 仅查询当前应用的权限，不弹出授权对话框。
             accessibility: unsafe { AXIsProcessTrusted() != 0 },
             screen_recording: core_graphics::access::ScreenCaptureAccess.preflight(),

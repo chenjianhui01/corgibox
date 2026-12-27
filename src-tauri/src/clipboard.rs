@@ -127,6 +127,26 @@ impl ClipboardMonitorState {
         })
     }
 
+    // Let Foundation map the immutable PNG when safe instead of materializing a second Rust buffer.
+    pub fn copy_png_file(&self, path: &str) -> Result<(), String> {
+        use objc2_foundation::{NSData, NSDataReadingOptions, NSString};
+        objc2::rc::autoreleasepool(|_| {
+            let data = NSData::dataWithContentsOfFile_options_error(
+                &NSString::from_str(path),
+                NSDataReadingOptions::MappedIfSafe,
+            )
+            .map_err(|_| "无法读取图片")?;
+            let mut own = self.own_change.lock().unwrap();
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            *own = write_png_data(&board, &data);
+            if own.is_some() {
+                Ok(())
+            } else {
+                Err("图片复制失败，请另存为文件".into())
+            }
+        })
+    }
+
     pub fn copy_text(&self, text: &str, record: bool) -> Result<(), String> {
         let mut own = self.own_change.lock().unwrap();
         let count = objc2::rc::autoreleasepool(|_| {
@@ -156,10 +176,16 @@ fn write_text(board: &objc2_app_kit::NSPasteboard, text: &str) -> Option<i64> {
 #[cfg(target_os = "macos")]
 fn write_png(board: &objc2_app_kit::NSPasteboard, bytes: Vec<u8>) -> Option<i64> {
     let data = objc2_foundation::NSData::from_vec(bytes);
+    write_png_data(board, &data)
+}
+fn write_png_data(
+    board: &objc2_app_kit::NSPasteboard,
+    data: &objc2_foundation::NSData,
+) -> Option<i64> {
     let change = board.clearContents();
     // SAFETY: AppKit 的全局 PNG 类型常量在进程生命周期内有效。
     board
-        .setData_forType(Some(&data), unsafe { objc2_app_kit::NSPasteboardTypePNG })
+        .setData_forType(Some(data), unsafe { objc2_app_kit::NSPasteboardTypePNG })
         .then_some(change as i64)
 }
 
@@ -375,7 +401,9 @@ impl ClipboardMonitorState {
         };
         let (excluded, text_enabled, image_enabled, filter_codes) = {
             let state = self.gate.lock().unwrap();
-            if state.require_known_source && origin.as_deref().is_none_or(|v| v.trim().is_empty()) {
+            if state.require_known_source
+                && crate::source_app::declared_origin(origin.as_deref()).is_none()
+            {
                 return Ok(None);
             }
             (
@@ -529,15 +557,17 @@ pub fn should_ignore_text(text: &str) -> bool {
     let patterns = SECRET_PATTERNS.get_or_init(|| {
         Regex::new(
             r#"(?ixm)
-            ^-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----
+            ^[\x20\t]*-----BEGIN\ [A-Z0-9\ ]*PRIVATE\ KEY-----
             |\bgh[pousr]_[A-Za-z0-9_]{30,}\b
             |\bgithub_pat_[A-Za-z0-9_]{30,}\b
             |\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b
             |\bxox[baprs]-[A-Za-z0-9-]{20,}\b
             |\b(?:AKIA|ASIA)[A-Z0-9]{16}\b
             |\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b
-            |\b(?:password|passwd|pwd|client[_-]?secret)["']?\s*[:=]\s*["']?[^\s"',}]+
+            |\b(?:password|passwd|pwd|private[_-]?key|(?:aws[_-]?)?secret[_-]?access[_-]?key|client[_-]?secret)["']?\s*[:=]\s*["']?[^\s"',}]+
             |\b(?:postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?)://[^\s/:]+:[^\s@]+@
+            |\b(?:https?|amqps?|rediss)://[^\s/:]+:[^\s@]+@
+            |\b(?:authorization|proxy-authorization)\s*:\s*basic\s+[A-Za-z0-9+/=]{8,}
             |\bbearer\s+[A-Za-z0-9._~+/=-]{16,}
             |\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|authorization|bearer)
               ["']?\s*[:=]\s*["']?[A-Za-z0-9._~+/=-]{16,}
@@ -656,6 +686,9 @@ mod tests {
             r#"{"password":"test-only"}"#,
             "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
             "postgres://user:dummy@localhost",
+            "https://example:dummy@localhost",
+            "Authorization: Basic abcdefghijklmnop",
+            "SECRET_ACCESS_KEY=test-only",
             "config\n-----BEGIN PRIVATE KEY-----",
         ] {
             assert!(should_ignore_text(sample));

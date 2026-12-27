@@ -13,7 +13,7 @@ import {
   Play,
   Settings,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAutomaticUpdates } from "./lib/updates";
 import { BrandLogo } from "./components/BrandLogo";
 import {
@@ -22,7 +22,7 @@ import {
   toggleClipboardMonitor,
 } from "./lib/tauri";
 import { useAppEvent } from "./lib/useAppEvent";
-import { ActivityView } from "./pages/ActivityView";
+import { ActivityView, type HistoryPosition } from "./pages/ActivityView";
 import { SettingsView, type SettingsTab } from "./pages/SettingsView";
 
 const sections = [
@@ -35,6 +35,7 @@ type View = (typeof sections)[number]["id"] | "settings";
 
 export default function App() {
   const language = useInterfaceLanguage();
+  const positions = useRef(new Map<string, HistoryPosition>());
   const updateVersion = useAutomaticUpdates();
   const [view, setView] = useState<View>(
     () =>
@@ -64,6 +65,7 @@ export default function App() {
     document.querySelector(".content")?.scrollTo?.(0, 0);
   }, [view, tab]);
   useAppEvent<boolean>("clipboard-paused", setPaused);
+  useAppEvent("review-settings", () => setView("settings"));
   useAppEvent<string>("navigate", (page) => {
     if (page === "awake-custom" || page === "awake-until") {
       setAwakeVisit({ kind: page === "awake-until" ? "until" : "custom" });
@@ -219,6 +221,7 @@ export default function App() {
         {current && (
           <ActivityView
             key={view}
+            positions={positions.current}
             title={t(current.label)}
             kind={
               view === "screenshots"

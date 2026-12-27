@@ -291,20 +291,33 @@ pub async fn copy_activity(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 fn copy_image_file(app: &AppHandle, path: &str) -> Result<(), String> {
-    let bytes = fs::read(path).map_err(|e| e.to_string())?;
-    #[cfg(target_os = "macos")]
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.ends_with(b"IEND\xaeB\x60\x82") {
-        if app
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut head = [0u8; 8];
+    let mut tail = [0u8; 8];
+    if file.read_exact(&mut head).is_ok()
+        && &head == b"\x89PNG\r\n\x1a\n"
+        && file.seek(SeekFrom::End(-8)).is_ok()
+        && file.read_exact(&mut tail).is_ok()
+        && &tail == b"IEND\xaeB\x60\x82"
+    {
+        let copied = app
             .state::<crate::clipboard::ClipboardMonitorState>()
-            .copy_png(bytes)
-        {
+            .copy_png_file(path);
+        if copied.is_ok() {
             return Ok(());
+        }
+        if !image::image_dimensions(path)
+            .is_ok_and(|(w, h)| u64::from(w) * u64::from(h) <= 16_000_000)
+        {
+            return copied;
         }
         return capture::copy_pixels(
             app,
             image::open(path).map_err(|e| e.to_string())?.into_rgba8(),
         );
     }
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
     capture::copy_pixels(app, image.into_rgba8())
 }
@@ -322,15 +335,28 @@ pub fn copy_clipboard_selection(
 
 #[tauri::command]
 pub async fn get_clipboard_preview(
+    window: tauri::WebviewWindow,
+    cursor: Option<usize>,
+    previous: Option<bool>,
     query: Option<String>,
     page: Option<usize>,
     database: State<'_, Database>,
     id: String,
 ) -> Result<ClipboardPreview, String> {
     let db = database.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || match query {
-        Some(q) => db.preview_search(&id, page.unwrap_or_default(), &q),
-        None => db.get_clipboard_preview(&id, page.unwrap_or_default()),
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static PREVIEWS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+    let generation = &PREVIEWS[usize::from(window.label() == "quick-panel")];
+    let ticket = generation.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        db.find_preview(
+            &id,
+            page.unwrap_or_default(),
+            query.as_deref().unwrap_or(""),
+            cursor,
+            previous.unwrap_or_default(),
+            || generation.load(Ordering::Relaxed) != ticket,
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -458,6 +484,37 @@ pub fn save_capture_annotations(
         let _ = app.emit("capture-completed", &id);
     }
     Ok(EditorDraft { version, path })
+}
+
+#[tauri::command]
+pub async fn flatten_redaction(app: AppHandle, id: String, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pending = app.state::<Database>().flatten_redaction(&id, &path)?;
+        crate::windows::invalidate_capture(&app, &id);
+        let lang = crate::settings::language(&app);
+        let msg = if pending > 0 {
+            lang.pick(
+                "遮挡已固化，仍有文件待清理，请在历史与存储中重试",
+                "Redaction applied. Retry file cleanup in History & Storage.",
+            )
+        } else {
+            lang.pick(
+                "遮挡已固化，重新打开记录可继续编辑",
+                "Redaction applied. Reopen the record to continue editing.",
+            )
+        };
+        let _ = crate::windows::show_capture_toast(
+            &app,
+            msg,
+            if pending > 0 { "error" } else { "success" },
+            4800,
+            None,
+            None,
+        );
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -640,19 +697,7 @@ pub async fn copy_merged_text(
         return Err("无效分隔符".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let mut text = String::new();
-        let db = app.state::<Database>();
-        for id in ids {
-            let row = db.get_activity(&id)?;
-            if row.kind != "clipboard" {
-                return Err("仅支持剪贴板文本".into());
-            }
-            let value = row.text.ok_or("仅支持合并文本")?;
-            if !text.is_empty() {
-                text.push_str(&separator);
-            }
-            text.push_str(&value);
-        }
+        let text = app.state::<Database>().merge_text(&ids, &separator)?;
         copy_clipboard_selection(app.state(), text)
     })
     .await

@@ -106,6 +106,10 @@ Use **Settings → About** to check GitHub Releases or enable optional daily che
 
 [Report a problem or suggest a feature](https://github.com/chenjianhui01/corgibox/issues), or use the email link under **Settings → About**. For sensitive reports, follow the [private reporting instructions](SECURITY.md).
 
+## Development preview
+
+The development branch adds permanent redaction, a 10-second undo window for manual deletion, and search across text pages. You can review and reorder merged clips, collapse date groups, export selected items, and adjust the theme in **Settings → Appearance**. These changes are not included in the v0.2.24 downloads.
+
 ## Run from source
 
 On macOS 14 or later, install Xcode tools, stable Rust, Node.js, pnpm, and Python 3. Use the pnpm version specified in [package.json](package.json). Quit any running copy before starting the desktop app.

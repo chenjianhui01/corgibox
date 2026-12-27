@@ -89,16 +89,32 @@ pub(crate) fn stream_preview(
     width: u32,
     height: u32,
 ) -> Result<DynamicImage, String> {
+    sample_png(input, Some((width, height)))
+}
+
+pub(crate) fn thumbnail(path: &Path) -> Result<DynamicImage, String> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    sample_png(BufReader::new(file), None)
+}
+fn sample_png(
+    input: impl std::io::BufRead + std::io::Seek,
+    expected: Option<(u32, u32)>,
+) -> Result<DynamicImage, String> {
     let mut reader = png::Decoder::new(input)
         .read_info()
         .map_err(|e| e.to_string())?;
     let info = reader.info();
-    if info.width != width
-        || info.height != height
+    let (width, height) = (info.width, info.height);
+    let channels = match info.color_type {
+        png::ColorType::Rgba => 4,
+        png::ColorType::Rgb if expected.is_none() => 3,
+        _ => return Err("长图尺寸或像素格式不匹配".into()),
+    };
+    if expected.is_some_and(|v| v != (width, height))
         || info.interlaced
         || info.animation_control.is_some()
         || info.bit_depth != png::BitDepth::Eight
-        || info.color_type != png::ColorType::Rgba
+        || width > 1_000_000
     {
         return Err("长图尺寸或像素格式不匹配".into());
     }
@@ -112,14 +128,19 @@ pub(crate) fn stream_preview(
         if y % step == 0 {
             for (x, pixel) in row
                 .data()
-                .chunks_exact(4)
+                .chunks_exact(channels)
                 .step_by(step as usize)
                 .enumerate()
             {
                 preview.put_pixel(
                     x as u32,
                     y / step,
-                    image::Rgba([pixel[0], pixel[1], pixel[2], pixel[3]]),
+                    image::Rgba([
+                        pixel[0],
+                        pixel[1],
+                        pixel[2],
+                        pixel.get(3).copied().unwrap_or(255),
+                    ]),
                 );
             }
         }
@@ -155,10 +176,9 @@ pub async fn finish_long_export(
         let _ = db.save_version_preview(&id, &preview, version);
         let _ = app.emit("capture-completed", &id);
         if copy {
-            let bytes = fs::read(&rendered.path).map_err(|e| e.to_string())?;
-            if !app.state::<ClipboardMonitorState>().copy_png(bytes) {
-                return Err("长图已保存，复制失败，请重试".into());
-            }
+            app.state::<ClipboardMonitorState>()
+                .copy_png_file(&rendered.path)
+                .map_err(|_| "长图已保存，复制失败，请重试")?;
         }
         Ok(rendered.path)
     })
@@ -169,6 +189,18 @@ pub async fn finish_long_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rgb_thumbnail_sampling_does_not_accept_rgb_as_editor_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rgb.png");
+        image::RgbImage::from_pixel(640, 480, image::Rgb([2, 3, 4]))
+            .save(&path)
+            .unwrap();
+        let small = thumbnail(&path).unwrap().to_rgba8();
+        assert_eq!(small.dimensions(), (320, 240));
+        assert_eq!(small.get_pixel(319, 239).0, [2, 3, 4, 255]);
+        assert!(checked_preview(&path, 640, 480).is_err());
+    }
     #[test]
     fn verifies_entire_stream_without_decoding_full_image() {
         let dir = tempfile::tempdir().unwrap();

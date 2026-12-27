@@ -20,9 +20,33 @@ impl SourceApp {
     }
 }
 
+pub fn declared_origin(origin: Option<&str>) -> Option<&str> {
+    origin.map(str::trim).filter(|id| {
+        id.len() <= 255
+            && id.contains('.')
+            && id.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            })
+    })
+}
+
+#[test]
+fn validates_declared_sources() {
+    assert_eq!(
+        declared_origin(Some(" com.example.Editor ")),
+        Some("com.example.Editor")
+    );
+    for s in ["", "abc", "a..b", "com. 中文", "com/a.b", ".abc", "a."] {
+        assert!(declared_origin(Some(s)).is_none());
+    }
+}
+
 pub fn excluded_source(rules: &[String], origin: Option<&str>) -> bool {
-    if origin.is_some_and(|s| rules.iter().any(|r| r.eq_ignore_ascii_case(s.trim()))) {
-        return true;
+    if let Some(s) = declared_origin(origin) {
+        return rules.iter().any(|r| r.eq_ignore_ascii_case(s));
     }
     #[cfg(target_os = "macos")]
     return objc2::rc::autoreleasepool(|_| {
@@ -42,13 +66,7 @@ pub fn excluded_source(rules: &[String], origin: Option<&str>) -> bool {
 
 // 优先采用粘贴板声明的来源，未声明时才使用轮询瞬间的前台应用。
 pub fn clipboard_source(icon_dir: &Path, origin: Option<&str>) -> SourceApp {
-    let Some(id) = origin.map(str::trim).filter(|id| {
-        id.contains('.')
-            && id.len() <= 255
-            && id
-                .bytes()
-                .all(|v| v.is_ascii_alphanumeric() || b".-_".contains(&v))
-    }) else {
+    let Some(id) = declared_origin(origin) else {
         return current_source_app(icon_dir);
     };
     objc2::rc::autoreleasepool(|_| {

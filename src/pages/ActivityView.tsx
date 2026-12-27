@@ -24,11 +24,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -61,7 +62,20 @@ import type {
   ClipboardPreview,
 } from "../types";
 
+export type HistoryPosition = {
+  query: string;
+  source: string;
+  contentType?: ActivityQuery["contentType"];
+  timeRange: TimeRange;
+  customStart: string;
+  customEnd: string;
+  page: number;
+  scroll: number;
+  focused?: string;
+  collapsed: string[];
+};
 interface ActivityViewProps {
+  positions?: Map<string, HistoryPosition>;
   title?: string;
   kind?: "capture" | "clipboard";
   favoritesOnly?: boolean;
@@ -277,7 +291,20 @@ function ActivityContent({
       ) : (
         <span className="activity-thumb">
           {image ? (
-            <img src={image} alt="" loading="lazy" decoding="async" />
+            <img
+              src={image}
+              className={
+                grid &&
+                item.width &&
+                item.height &&
+                item.height > 2 * item.width
+                  ? "long-thumbnail"
+                  : undefined
+              }
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
           ) : (
             <Clipboard size={20} />
           )}
@@ -305,7 +332,16 @@ export function ActivityView({
   kind,
   favoritesOnly = false,
   onBrowseAll,
+  positions,
 }: ActivityViewProps) {
+  const section = kind ?? (favoritesOnly ? "favorites" : "all");
+  const remembered = useRef(positions?.get(section)).current;
+  const [collapsed, setCollapsed] = useState(
+    () => new Set(remembered?.collapsed),
+  );
+  const groupDates = localStorage.getItem("history-groups") !== "off";
+  const focusId = useRef(remembered?.focused);
+  const [bulk, setBulk] = useState(false);
   const [density, setDensity] = useState(
     () => localStorage.getItem("grid-density") || "regular",
   );
@@ -317,14 +353,15 @@ export function ActivityView({
       return () => clearTimeout(t);
     }
   }, [copied]);
-  const [source, setSource] = useState("");
-  const [contentType, setContentType] =
-    useState<ActivityQuery["contentType"]>();
+  const [source, setSource] = useState(remembered?.source ?? "");
+  const [contentType, setContentType] = useState<ActivityQuery["contentType"]>(
+    remembered?.contentType,
+  );
   const [composing, setComposing] = useState(false);
   const [busyMode, setBusyMode] = useState<CaptureMode | null>(null);
   const [status, setStatus] = useState("");
   const [permissionDenied, setPermissionDenied] = useState(false);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(remembered?.query ?? "");
   const viewKey = "layout-" + (kind ?? (favoritesOnly ? "favorites" : "all"));
   const [grid, setGrid] = useState(
     () =>
@@ -393,12 +430,14 @@ export function ActivityView({
       window.removeEventListener("blur", hideMenu);
     };
   }, []);
-  const [timeRange, setTimeRange] = useState<TimeRange>("all");
-  const [customStart, setCustomStart] = useState("");
-  const [customEnd, setCustomEnd] = useState("");
-  const [page, setPage] = useState(1);
+  const [timeRange, setTimeRange] = useState<TimeRange>(
+    remembered?.timeRange ?? "all",
+  );
+  const [customStart, setCustomStart] = useState(remembered?.customStart ?? "");
+  const [customEnd, setCustomEnd] = useState(remembered?.customEnd ?? "");
+  const [page, setPage] = useState(remembered?.page ?? 1);
   const [pageSize, setPageSize] = usePageSize("page-size", 20);
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState(remembered?.query ?? "");
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -444,17 +483,57 @@ export function ActivityView({
     loadError,
     loadActivities,
     sources,
+    sourcesReady,
     sourceError,
     loadSources,
   } = useHistoryPage(params, dateRange.invalid, setPage);
+  // The session map lives in App. Search text never goes into persistent storage.
+  const snapshot = useRef<HistoryPosition | null>(null);
+  snapshot.current = {
+    source,
+    contentType,
+    timeRange,
+    customStart,
+    customEnd,
+    query,
+    page: query === debouncedQuery ? page : 1,
+    scroll: 0,
+    collapsed: [...collapsed],
+  };
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    const scroll = document.querySelector<HTMLElement>(".content");
+    return () => {
+      if (snapshot.current)
+        positions?.set(section, {
+          ...snapshot.current,
+          scroll: scroll?.scrollTop ?? 0,
+          focused: focusId.current,
+        });
+    };
+  }, [section, positions]);
+  useLayoutEffect(() => {
+    if (restored.current || loading || !activities.length || !remembered)
+      return;
+    restored.current = true;
+    const content = list.current?.closest<HTMLElement>(".content");
+    if (content) content.scrollTop = remembered.scroll;
+    if (remembered.focused && document.activeElement !== search.current)
+      Array.from(
+        list.current?.querySelectorAll<HTMLButtonElement>(".activity-main") ??
+          [],
+      )
+        .find((b) => b.dataset.record === remembered.focused)
+        ?.focus({ preventScroll: true });
+  }, [loading, activities, remembered]);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   useEffect(() => {
-    if (source && !sources.includes(source.slice(1))) {
+    if (sourcesReady && source && !sources.includes(source.slice(1))) {
       setSource("");
       setPage(1);
     }
-  }, [source, sources]);
+  }, [source, sources, sourcesReady]);
 
   useEffect(() => {
     if (composing || query === debouncedQuery) return;
@@ -731,7 +810,9 @@ export function ActivityView({
     try {
       if (!(await confirmAction(t("确认删除这条记录？"), t("删除记录"))))
         return;
-      reportDelete(await deleteActivity(item.id), 1);
+      const report = await deleteActivity(item.id);
+      if (report?.cancelled) return;
+      reportDelete(report, 1);
       void loadSources();
       await loadActivities([item.id]);
     } catch (error) {
@@ -775,8 +856,38 @@ export function ActivityView({
     });
   };
 
+  const batch = async (value: boolean | "export") => {
+    if (bulk || batchDeleting || !selectedIds.size) return;
+    const ids = [...selectedIds];
+    setBulk(true);
+    try {
+      if (value === "export") {
+        const n = await invoke<number | null>("export_records", { ids });
+        if (n !== null)
+          setStatus(
+            n === ids.length
+              ? t("已导出 {0} 条记录", n)
+              : t(
+                  "已导出 {0} 条，{1} 条失败，请检查文件或标注状态",
+                  n,
+                  ids.length - n,
+                ),
+          );
+      } else {
+        const n = await invoke<number>("favorite_records", { ids, value });
+        setStatus(t("已更新 {0} 条记录", n));
+        setSelectedIds(new Set());
+        setSelectionMode(false);
+        await loadActivities(ids);
+      }
+    } catch (e) {
+      setStatus(t("批量操作失败：{0}", errorText(e)));
+    } finally {
+      setBulk(false);
+    }
+  };
   const handleBatchDelete = async () => {
-    if (selectedIds.size === 0 || batchDeleting) {
+    if (selectedIds.size === 0 || batchDeleting || bulk) {
       return;
     }
     setBatchDeleting(true);
@@ -789,7 +900,9 @@ export function ActivityView({
       ) {
         return;
       }
-      reportDelete(await deleteActivities([...selectedIds]), selectedIds.size);
+      const report = await deleteActivities([...selectedIds]);
+      if (report?.cancelled) return;
+      reportDelete(report, selectedIds.size);
       void loadSources();
       setSelectedIds(new Set());
       setSelectionMode(false);
@@ -1138,6 +1251,26 @@ export function ActivityView({
                 {t("已选")} {selectedIds.size} {t("条")}
               </span>
             </label>
+            <div className="batch-options">
+              <button
+                disabled={bulk || batchDeleting || !selectedIds.size}
+                onClick={() => void batch(true)}
+              >
+                {t("批量收藏")}
+              </button>
+              <button
+                disabled={bulk || batchDeleting || !selectedIds.size}
+                onClick={() => void batch(false)}
+              >
+                {t("取消收藏")}
+              </button>
+              <button
+                disabled={bulk || batchDeleting || !selectedIds.size}
+                onClick={() => void batch("export")}
+              >
+                {bulk ? t("正在处理…") : t("导出选中")}
+              </button>
+            </div>
             <button
               type="button"
               className="danger-button"
@@ -1203,209 +1336,242 @@ export function ActivityView({
             <div
               ref={list}
               data-density={density}
+              data-icons={localStorage.getItem("history-icons")}
+              data-times={localStorage.getItem("history-times")}
               className={"activity-list" + (grid ? " grid" : "")}
             >
               {activities.map((item, i) => (
                 <Fragment key={item.id}>
-                  {(i === 0 ||
-                    dayGroup(item) !== dayGroup(activities[i - 1])) && (
-                    <h3 className="day-group">{dayGroup(item)}</h3>
-                  )}
-                  <article
-                    onContextMenu={(e) => {
-                      if (selectionMode) return;
-                      e.preventDefault();
-                      showMenu(item.id, e.clientX, e.clientY);
-                    }}
-                    className={`activity-item ${
-                      selectedIds.has(item.id) ? "selected" : ""
-                    }`}
-                  >
-                    {selectionMode && (
-                      <label className="activity-select">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.has(item.id)}
-                          onChange={() => toggleActivitySelection(item.id)}
-                          aria-label={t("选择{0}", recordTitle(item))}
-                        />
-                      </label>
-                    )}
-                    <button
-                      className="activity-main"
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing) return;
-                        if (
-                          [
-                            "ArrowDown",
-                            "ArrowUp",
-                            "ArrowRight",
-                            "ArrowLeft",
-                          ].includes(e.key)
-                        ) {
-                          const rows =
-                            list.current?.querySelectorAll<HTMLButtonElement>(
-                              ".activity-main",
-                            );
-                          if (!rows) return;
-                          e.preventDefault();
-                          const down = e.key === "ArrowDown";
-                          if (grid && (down || e.key === "ArrowUp")) {
-                            const rect =
-                              e.currentTarget.getBoundingClientRect();
-                            const target = Array.from(rows).filter((node) => {
-                              const box = node.getBoundingClientRect();
-                              return (
-                                Math.abs(box.x - rect.x) < 4 &&
-                                (down ? box.y > rect.y : box.y < rect.y)
-                              );
-                            });
-                            target[down ? 0 : target.length - 1]?.focus();
-                          } else
-                            rows[
-                              i + (down || e.key === "ArrowRight" ? 1 : -1)
-                            ]?.focus();
-                        } else if (e.key === " " && !selectionMode) {
-                          e.preventDefault();
-                          void handleClipboardPreview(item);
-                        } else if (e.metaKey && e.key.toLowerCase() === "c") {
-                          e.preventDefault();
-                          void handleCopy(item);
-                        }
-                      }}
-                      onClick={(event) => {
-                        if (event.detail > 1) return;
-                        if (selectionMode) {
-                          toggleActivitySelection(item.id);
-                        } else if (item.kind === "capture") {
-                          void editCapture(item.id);
-                        } else {
-                          void handleCopy(item);
-                        }
-                      }}
-                    >
-                      <span
-                        className="activity-source"
-                        title={item.sourceAppName ?? t("来源应用未知")}
-                      >
-                        {sourceIconSource(item) ? (
-                          <img
-                            src={sourceIconSource(item)}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        ) : (
-                          sourceInitial(item)
-                        )}
-                      </span>
-                      <ActivityContent
-                        item={item}
-                        grid={grid}
-                        highlight={highlight}
-                      />
-                      <time
-                        dateTime={item.createdAt}
-                        title={new Date(item.createdAt).toLocaleString(
-                          locale(),
-                        )}
-                      >
-                        {formatTime(item.createdAt)}
-                      </time>
-                    </button>
-                    {!selectionMode && (
-                      <div className="activity-actions">
+                  {groupDates &&
+                    (i === 0 ||
+                      dayGroup(item) !== dayGroup(activities[i - 1])) && (
+                      <h3 className="day-group">
                         <button
-                          aria-label={
-                            item.kind === "capture"
-                              ? t("预览截图")
-                              : t("预览剪贴板内容")
+                          aria-expanded={!collapsed.has(dayGroup(item))}
+                          onClick={() =>
+                            setCollapsed((before) => {
+                              const next = new Set(before);
+                              const group = dayGroup(item);
+                              if (next.has(group)) next.delete(group);
+                              else next.add(group);
+                              return next;
+                            })
                           }
-                          title={t("预览 · 空格")}
-                          onClick={() => void handleClipboardPreview(item)}
                         >
-                          <Eye size={15} />
+                          <span aria-hidden="true">
+                            {collapsed.has(dayGroup(item)) ? "›" : "⌄"}
+                          </span>
+                          {dayGroup(item)}
                         </button>
-                        <button
-                          aria-label={t("复制内容")}
-                          title={t("复制")}
-                          onClick={(e) => {
-                            if (e.detail <= 1) void handleCopy(item);
-                          }}
-                        >
-                          <Copy size={15} />
-                        </button>
-                        <button
-                          aria-label={item.favorite ? t("取消收藏") : t("收藏")}
-                          title={item.favorite ? t("取消收藏") : t("收藏")}
-                          className={item.favorite ? "active" : ""}
-                          onClick={() => void handleFavorite(item)}
-                        >
-                          <Heart size={15} />
-                        </button>
-                        <button
-                          className="more-button"
-                          aria-label={t("更多操作")}
-                          title={t("更多操作")}
-                          aria-expanded={menu?.id === item.id}
-                          onClick={(e) => {
-                            const rect =
-                              e.currentTarget.getBoundingClientRect();
-                            if (menu?.id === item.id) setMenu(null);
-                            else
-                              showMenu(
-                                item.id,
-                                rect.right - 170,
-                                rect.bottom + 4,
+                      </h3>
+                    )}
+                  {(!groupDates || !collapsed.has(dayGroup(item))) && (
+                    <article
+                      onContextMenu={(e) => {
+                        if (selectionMode) return;
+                        e.preventDefault();
+                        showMenu(item.id, e.clientX, e.clientY);
+                      }}
+                      className={`activity-item ${
+                        selectedIds.has(item.id) ? "selected" : ""
+                      }`}
+                    >
+                      {selectionMode && (
+                        <label className="activity-select">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(item.id)}
+                            onChange={() => toggleActivitySelection(item.id)}
+                            aria-label={t("选择{0}", recordTitle(item))}
+                          />
+                        </label>
+                      )}
+                      <button
+                        className="activity-main"
+                        data-record={item.id}
+                        onFocus={() => {
+                          focusId.current = item.id;
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing) return;
+                          if (
+                            [
+                              "ArrowDown",
+                              "ArrowUp",
+                              "ArrowRight",
+                              "ArrowLeft",
+                            ].includes(e.key)
+                          ) {
+                            const rows =
+                              list.current?.querySelectorAll<HTMLButtonElement>(
+                                ".activity-main",
                               );
-                          }}
-                        >
-                          <Ellipsis size={17} />
-                        </button>
-                      </div>
-                    )}
-                    {!selectionMode && menu?.id === item.id && (
-                      <div
-                        className="record-menu"
-                        style={{ left: menu.x, top: menu.y }}
-                        onClick={() => setMenu(null)}
+                            if (!rows) return;
+                            e.preventDefault();
+                            const down = e.key === "ArrowDown";
+                            const position = Array.from(rows).indexOf(
+                              e.currentTarget,
+                            );
+                            if (grid && (down || e.key === "ArrowUp")) {
+                              const rect =
+                                e.currentTarget.getBoundingClientRect();
+                              const target = Array.from(rows).filter((node) => {
+                                const box = node.getBoundingClientRect();
+                                return (
+                                  Math.abs(box.x - rect.x) < 4 &&
+                                  (down ? box.y > rect.y : box.y < rect.y)
+                                );
+                              });
+                              target[down ? 0 : target.length - 1]?.focus();
+                            } else
+                              rows[
+                                position +
+                                  (down || e.key === "ArrowRight" ? 1 : -1)
+                              ]?.focus();
+                          } else if (e.key === " " && !selectionMode) {
+                            e.preventDefault();
+                            void handleClipboardPreview(item);
+                          } else if (e.metaKey && e.key.toLowerCase() === "c") {
+                            e.preventDefault();
+                            void handleCopy(item);
+                          }
+                        }}
+                        onClick={(event) => {
+                          if (event.detail > 1) return;
+                          if (selectionMode) {
+                            toggleActivitySelection(item.id);
+                          } else if (item.kind === "capture") {
+                            void editCapture(item.id);
+                          } else {
+                            void handleCopy(item);
+                          }
+                        }}
                       >
-                        <button onClick={() => void handleCopy(item)}>
-                          <Copy size={15} />
-                          {t("复制")}
-                        </button>
-                        {item.kind === "capture" && (
-                          <>
-                            <button onClick={() => void editCapture(item.id)}>
-                              <Pencil size={15} />
-                              {t("标注截图")}
-                            </button>
-                            <button onClick={() => void handleOcr(item)}>
-                              <ScanText size={15} />
-                              {t("识别截图文字")}
-                            </button>
-                            <button
-                              onClick={() => void handlePinToDesktop(item.id)}
-                            >
-                              <Pin size={15} />
-                              {t("固定到桌面")}
-                            </button>
-                          </>
-                        )}
-                        <button onClick={() => void handlePin(item)}>
-                          <ArrowUpToLine size={15} />
-                          {item.pinned ? t("取消置顶记录") : t("置顶记录")}
-                        </button>
-                        <button
-                          className="remove-record"
-                          onClick={() => void handleDelete(item)}
+                        <span
+                          className="activity-source"
+                          title={item.sourceAppName ?? t("来源应用未知")}
                         >
-                          <Trash2 size={15} />
-                          {t("删除记录")}
-                        </button>
-                      </div>
-                    )}
-                  </article>
+                          {sourceIconSource(item) ? (
+                            <img
+                              src={sourceIconSource(item)}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                            />
+                          ) : (
+                            sourceInitial(item)
+                          )}
+                        </span>
+                        <ActivityContent
+                          item={item}
+                          grid={grid}
+                          highlight={highlight}
+                        />
+                        <time
+                          dateTime={item.createdAt}
+                          title={new Date(item.createdAt).toLocaleString(
+                            locale(),
+                          )}
+                        >
+                          {formatTime(item.createdAt)}
+                        </time>
+                      </button>
+                      {!selectionMode && (
+                        <div className="activity-actions">
+                          <button
+                            aria-label={
+                              item.kind === "capture"
+                                ? t("预览截图")
+                                : t("预览剪贴板内容")
+                            }
+                            title={t("预览 · 空格")}
+                            onClick={() => void handleClipboardPreview(item)}
+                          >
+                            <Eye size={15} />
+                          </button>
+                          <button
+                            aria-label={t("复制内容")}
+                            title={t("复制")}
+                            onClick={(e) => {
+                              if (e.detail <= 1) void handleCopy(item);
+                            }}
+                          >
+                            <Copy size={15} />
+                          </button>
+                          <button
+                            aria-label={
+                              item.favorite ? t("取消收藏") : t("收藏")
+                            }
+                            title={item.favorite ? t("取消收藏") : t("收藏")}
+                            className={item.favorite ? "active" : ""}
+                            onClick={() => void handleFavorite(item)}
+                          >
+                            <Heart size={15} />
+                          </button>
+                          <button
+                            className="more-button"
+                            aria-label={t("更多操作")}
+                            title={t("更多操作")}
+                            aria-expanded={menu?.id === item.id}
+                            onClick={(e) => {
+                              const rect =
+                                e.currentTarget.getBoundingClientRect();
+                              if (menu?.id === item.id) setMenu(null);
+                              else
+                                showMenu(
+                                  item.id,
+                                  rect.right - 170,
+                                  rect.bottom + 4,
+                                );
+                            }}
+                          >
+                            <Ellipsis size={17} />
+                          </button>
+                        </div>
+                      )}
+                      {!selectionMode && menu?.id === item.id && (
+                        <div
+                          className="record-menu"
+                          style={{ left: menu.x, top: menu.y }}
+                          onClick={() => setMenu(null)}
+                        >
+                          <button onClick={() => void handleCopy(item)}>
+                            <Copy size={15} />
+                            {t("复制")}
+                          </button>
+                          {item.kind === "capture" && (
+                            <>
+                              <button onClick={() => void editCapture(item.id)}>
+                                <Pencil size={15} />
+                                {t("标注截图")}
+                              </button>
+                              <button onClick={() => void handleOcr(item)}>
+                                <ScanText size={15} />
+                                {t("识别截图文字")}
+                              </button>
+                              <button
+                                onClick={() => void handlePinToDesktop(item.id)}
+                              >
+                                <Pin size={15} />
+                                {t("固定到桌面")}
+                              </button>
+                            </>
+                          )}
+                          <button onClick={() => void handlePin(item)}>
+                            <ArrowUpToLine size={15} />
+                            {item.pinned ? t("取消置顶记录") : t("置顶记录")}
+                          </button>
+                          <button
+                            className="remove-record"
+                            onClick={() => void handleDelete(item)}
+                          >
+                            <Trash2 size={15} />
+                            {t("删除记录")}
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  )}
                 </Fragment>
               ))}
             </div>

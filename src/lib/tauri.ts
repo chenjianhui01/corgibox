@@ -372,11 +372,26 @@ export async function toggleActivityPinned(id: string): Promise<boolean> {
   return invoke<boolean>("toggle_activity_pinned", { id });
 }
 
-export type DeleteReport = { deleted: number; pending: number };
+export type DeleteReport = {
+  deleted: number;
+  pending: number;
+  cancelled?: boolean;
+};
+async function delayedDelete(
+  count: number,
+  remove: () => Promise<DeleteReport>,
+): Promise<DeleteReport> {
+  const { deletionGracePeriod } = await import("./deletionGracePeriod");
+  return (await deletionGracePeriod(count))
+    ? remove()
+    : { deleted: 0, pending: 0, cancelled: true };
+}
 export const deleteActivity = (id: string) =>
-  invoke<DeleteReport>("delete_activity", { id });
+  delayedDelete(1, () => invoke<DeleteReport>("delete_activity", { id }));
 export const deleteActivities = (ids: string[]) =>
-  invoke<DeleteReport>("delete_activities", { ids });
+  delayedDelete(ids.length, () =>
+    invoke<DeleteReport>("delete_activities", { ids }),
+  );
 export const retryPendingDeletions = () =>
   invoke<number>("retry_pending_deletions");
 
@@ -400,11 +415,15 @@ export async function getClipboardPreview(
   id: string,
   page = 0,
   query?: string,
+  cursor?: number,
+  previous?: boolean,
 ): Promise<ClipboardPreview> {
   return invoke<ClipboardPreview>("get_clipboard_preview", {
     id,
     page,
     ...(query ? { query } : {}),
+    ...(cursor !== undefined ? { cursor } : {}),
+    ...(previous ? { previous } : {}),
   });
 }
 
@@ -779,10 +798,13 @@ export async function showWindow(label: string): Promise<void> {
 
 export const copyMergedText = (ids: string[], separator?: string) =>
   invoke<void>("copy_merged_text", { ids, separator });
-export const clipboardOcr = (id: string) =>
-  invoke<string>("clipboard_ocr", { id });
-export const clipboardTranslate = (id: string, endpoint: string) =>
-  invoke<string>("clipboard_translate", { id, endpoint });
+export const clipboardOcr = (id: string, requestId: string) =>
+  invoke<string>("clipboard_ocr", { id, requestId });
+export const clipboardTranslate = (
+  id: string,
+  endpoint: string,
+  requestId: string,
+) => invoke<string>("clipboard_translate", { id, endpoint, requestId });
 export const pastePrevious = () =>
   invoke<"scheduled" | "needsAccessibility">("paste_previous");
 

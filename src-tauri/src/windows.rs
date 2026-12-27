@@ -562,6 +562,11 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
     }
     let target = panel.clone();
     panel.on_window_event(move |event| match event {
+        tauri::WindowEvent::Destroyed => {
+            target
+                .state::<crate::translation::TranslationTaskState>()
+                .cancel_panel();
+        }
         tauri::WindowEvent::Focused(false) => {
             let _ = target.destroy();
         }
@@ -581,13 +586,20 @@ fn open_quick_panel(app: &AppHandle) -> tauri::Result<()> {
 }
 
 pub fn history_deleted(app: &AppHandle, ids: &[String]) {
+    let _ = app.emit("history-deleted", ids);
+    invalidate_windows(app, ids);
+}
+pub fn invalidate_capture(app: &AppHandle, id: &str) {
+    invalidate_windows(app, &[id.into()]);
+    let _ = app.emit("capture-completed", id);
+}
+fn invalidate_windows(app: &AppHandle, ids: &[String]) {
     let deleted: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
     if let Some(tasks) = app.try_state::<crate::translation::TranslationTaskState>() {
         for id in ids {
             tasks.cancel_capture(id);
         }
     }
-    let _ = app.emit("history-deleted", ids);
     let app = app.clone();
     let ids = deleted
         .into_iter()
@@ -662,28 +674,43 @@ pub fn paste_previous(
         return Err("无法激活原应用，已保留剪贴板内容".into());
     }
     // 仅发送至打开面板之前的进程，焦点变化时不向其他应用粘贴。
-    std::thread::spawn(move || -> Result<(), String> {
-        let src = CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "粘贴不可用")?;
-        let down = CGEvent::new_keyboard_event(src.clone(), 9, true).map_err(|_| "粘贴不可用")?;
-        let up = CGEvent::new_keyboard_event(src, 9, false).map_err(|_| "粘贴不可用")?;
+    let owner = window.app_handle().clone();
+    std::thread::Builder::new()
+        .name("clipboard-paste".into())
+        .spawn(move || {
+            let send = || -> Result<(), String> {
+                let src =
+                    CGEventSource::new(CGEventSourceStateID::Private).map_err(|_| "粘贴不可用")?;
+                let down =
+                    CGEvent::new_keyboard_event(src.clone(), 9, true).map_err(|_| "粘贴不可用")?;
+                let up = CGEvent::new_keyboard_event(src, 9, false).map_err(|_| "粘贴不可用")?;
 
-        for _ in 0..15 {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            if objc2::rc::autoreleasepool(|_| {
-                objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() == change
-                    && objc2_app_kit::NSWorkspace::sharedWorkspace()
-                        .frontmostApplication()
-                        .is_some_and(|a| a.processIdentifier() == pid)
-            }) {
-                for event in [down, up] {
-                    event.set_flags(CGEventFlags::CGEventFlagCommand);
-                    event.post_to_pid(pid);
+                for _ in 0..15 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    if objc2::rc::autoreleasepool(|_| {
+                        objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() == change
+                            && objc2_app_kit::NSWorkspace::sharedWorkspace()
+                                .frontmostApplication()
+                                .is_some_and(|a| a.processIdentifier() == pid)
+                    }) {
+                        for event in [down, up] {
+                            event.set_flags(CGEventFlags::CGEventFlagCommand);
+                            event.post_to_pid(pid);
+                        }
+                        return Ok(());
+                    }
                 }
-                break;
+                Err("timeout".into())
+            };
+            if send().is_err() {
+                let msg = crate::settings::language(&owner).pick(
+                    "未自动粘贴，请确认剪贴板内容后按 ⌘V",
+                    "Paste was skipped. Check the clipboard before pressing ⌘V.",
+                );
+                let _ = show_capture_toast(&owner, msg, "error", 4000, None, None);
             }
-        }
-        Ok(())
-    });
+        })
+        .map_err(|_| "已复制，请在目标应用中按 ⌘V")?;
     Ok(PasteOutcome::Scheduled)
 }
 

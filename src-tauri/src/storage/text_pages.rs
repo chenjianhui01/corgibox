@@ -73,6 +73,46 @@ impl PageIndex {
 }
 
 impl Database {
+    pub fn merge_text(&self, ids: &[String], separator: &str) -> Result<String, String> {
+        if ids.is_empty() {
+            return Err("请先选择要复制的文字".into());
+        }
+        let mut connection = self.read_connection.lock().unwrap();
+        let tx = connection.transaction().map_err(|e| e.to_string())?;
+        let mut query=tx.prepare_cached("SELECT octet_length(text_content) FROM clipboard_details WHERE activity_id=?1 AND content_type='text'").map_err(|e|e.to_string())?;
+        let mut bytes = separator.len().saturating_mul(ids.len() - 1);
+        const LIMIT: usize = 64 * 1024 * 1024;
+        for id in ids {
+            let size: usize = query
+                .query_row([id], |r| r.get(0))
+                .map_err(|_| "仅支持合并文本")?;
+            bytes = bytes.saturating_add(size);
+            if bytes > LIMIT {
+                return Err("合并内容超过 64 MiB，请分批复制".into());
+            }
+        }
+        let mut text = String::new();
+        text.try_reserve_exact(bytes)
+            .map_err(|_| "内存不足，请分批复制")?;
+        let mut read = tx
+            .prepare_cached("SELECT text_content FROM clipboard_details WHERE activity_id=?1")
+            .map_err(|e| e.to_string())?;
+        for (i, id) in ids.iter().enumerate() {
+            if i > 0 {
+                text.push_str(separator);
+            }
+            read.query_row([id], |r| {
+                text.push_str(
+                    r.get_ref(0)?
+                        .as_str()
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?,
+                );
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(text)
+    }
     pub fn get_clipboard_preview(&self, id: &str, page: usize) -> Result<ClipboardPreview, String> {
         self.preview_search(id, page, "")
     }
@@ -82,7 +122,21 @@ impl Database {
         page: usize,
         query: &str,
     ) -> Result<ClipboardPreview, String> {
+        self.find_preview(id, page, query, None, false, || false)
+    }
+    pub fn find_preview(
+        &self,
+        id: &str,
+        page: usize,
+        query: &str,
+        cursor: Option<usize>,
+        previous: bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<ClipboardPreview, String> {
         let mut connection = self.read_connection.lock().unwrap();
+        if cancelled() {
+            return Err("查询已取消".into());
+        }
         let tx = connection.transaction().map_err(|e| e.to_string())?;
         let (row, kind, path, width, height, created_at, source_app_name, stored, hash) = tx
             .query_row(
@@ -119,6 +173,9 @@ impl Database {
             source_app_name,
             page,
             search: query.to_string(),
+            match_offset: None,
+            match_start: 0,
+            match_end: 0,
             page_count: 1,
             first_line: 1,
             lines: 0,
@@ -151,7 +208,11 @@ impl Database {
                     None => PageIndex::scan(&mut blob)?,
                 };
                 let mut page = page;
-                if !query.trim().is_empty() && index.starts.len() > 1 {
+                let mut through = 0;
+                if !query.trim().is_empty() {
+                    if query.len() > 4096 {
+                        return Err("查找内容过长".into());
+                    }
                     let terms = query
                         .split_whitespace()
                         .take(32)
@@ -163,17 +224,64 @@ impl Database {
                         .build()
                         .map_err(|e| e.to_string())?;
                     let mut buffer = Vec::new();
-                    for (i, &(offset, _)) in index.starts.iter().enumerate() {
+                    // Only report matches starting in this page. Read a bounded tail for split UTF-8 terms.
+                    let n = index.starts.len();
+                    let first = cursor
+                        .map(|c| {
+                            index
+                                .starts
+                                .partition_point(|(o, _)| *o <= c)
+                                .saturating_sub(1)
+                        })
+                        .unwrap_or(if previous { n.saturating_sub(1) } else { 0 });
+                    for step in 0..n + usize::from(cursor.is_some()) {
+                        if cancelled() {
+                            return Err("查询已取消".into());
+                        }
+                        let i = if previous {
+                            (first + n - step) % n
+                        } else {
+                            (first + step) % n
+                        };
+                        let offset = index.starts[i].0;
                         let end = index.starts.get(i + 1).map_or(blob.len(), |next| next.0);
                         if offset > end || end > blob.len() || end - offset > 4 * MAX_UNITS {
                             return Err("无效的预览索引".into());
                         }
-                        buffer.resize(end - offset, 0);
+                        buffer.resize((end + 4 * query.len()).min(blob.len()) - offset, 0);
                         blob.read_at_exact(&mut buffer, offset)
                             .map_err(|e| e.to_string())?;
-                        if pattern
-                            .is_match(std::str::from_utf8(&buffer).map_err(|e| e.to_string())?)
-                        {
+                        let s = match std::str::from_utf8(&buffer) {
+                            Ok(s) => s,
+                            Err(e) if e.error_len().is_none() => {
+                                std::str::from_utf8(&buffer[..e.valid_up_to()]).unwrap()
+                            }
+                            Err(e) => return Err(e.to_string()),
+                        };
+                        let mut matches = pattern
+                            .find_iter(s)
+                            .take_while(|m| m.start() + offset < end)
+                            .filter(|m| {
+                                step != 0
+                                    || cursor.is_none_or(|c| {
+                                        if previous {
+                                            offset + m.start() < c
+                                        } else {
+                                            offset + m.start() > c
+                                        }
+                                    })
+                            });
+                        if let Some(m) = if previous {
+                            matches.last()
+                        } else {
+                            matches.next()
+                        } {
+                            result.match_offset = Some(offset + m.start());
+                            result.match_start =
+                                s[..m.start()].replace("\r\n", "\n").encode_utf16().count();
+                            result.match_end =
+                                result.match_start + m.as_str().encode_utf16().count();
+                            through = offset + m.end();
                             page = i;
                             break;
                         }
@@ -181,8 +289,12 @@ impl Database {
                     result.page = page;
                 }
                 let &(start, line) = index.starts.get(page).ok_or("预览页码超出范围")?;
-                let end = index.starts.get(page + 1).map_or(blob.len(), |next| next.0);
-                if start > end || end > blob.len() || end - start > 4 * MAX_UNITS {
+                let end = index
+                    .starts
+                    .get(page + 1)
+                    .map_or(blob.len(), |next| next.0)
+                    .max(through);
+                if start > end || end > blob.len() || end - start > 4 * MAX_UNITS + 16384 {
                     return Err("无效的预览索引".into());
                 }
                 let mut buffer = vec![0; end - start];

@@ -1,5 +1,6 @@
 mod deletion;
 mod history;
+pub(crate) mod selection;
 mod short_words;
 type DeleteListener = Arc<dyn Fn(&[String]) + Send + Sync>;
 mod text_pages;
@@ -122,6 +123,9 @@ pub struct ActivityPage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardPreview {
+    pub match_offset: Option<usize>,
+    pub match_start: usize,
+    pub match_end: usize,
     pub page: usize,
     pub page_count: usize,
     pub search: String,
@@ -445,6 +449,7 @@ impl Database {
                 CREATE INDEX IF NOT EXISTS idx_activities_kind
                     ON activities(kind);
                 CREATE INDEX IF NOT EXISTS idx_history_order ON activities(pinned,created_at);
+                CREATE INDEX IF NOT EXISTS idx_history_favorites ON activities(pinned,created_at) WHERE favorite=1;
                 CREATE INDEX IF NOT EXISTS idx_history_kind_order ON activities(kind,pinned,created_at);
                 DROP INDEX IF EXISTS idx_activities_pinned_created;
                 DROP INDEX IF EXISTS idx_activities_kind_pinned_created;
@@ -515,7 +520,7 @@ impl Database {
         )?;
         connection
             .execute_batch(
-                "CREATE INDEX IF NOT EXISTS idx_activities_source ON activities(source_app_name); CREATE INDEX IF NOT EXISTS idx_clipboard_files ON clipboard_details(path,preview_path) WHERE path IS NOT NULL OR preview_path IS NOT NULL;",
+                "CREATE INDEX IF NOT EXISTS idx_history_source_order ON activities(source_app_name,pinned,created_at); DROP INDEX IF EXISTS idx_activities_source; CREATE INDEX IF NOT EXISTS idx_clipboard_files ON clipboard_details(path,preview_path) WHERE path IS NOT NULL OR preview_path IS NOT NULL;",
             )
             .map_err(|e| e.to_string())?;
         let schema_version = connection
@@ -569,9 +574,9 @@ impl Database {
             tx.execute(&format!("UPDATE activities SET search_text=COALESCE(({SEARCH_CONTENT}),title) WHERE kind='capture'"),[])
                 .map_err(|e|e.to_string())?;
         }
-        short_words::initialize(&tx, schema_version < 4).map_err(|e| e.to_string())?;
-        if schema_version < 4 {
-            tx.pragma_update(None, "user_version", 4)
+        short_words::initialize(&tx, schema_version < 5).map_err(|e| e.to_string())?;
+        if schema_version < 5 {
+            tx.pragma_update(None, "user_version", 5)
                 .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
@@ -1397,7 +1402,15 @@ impl Database {
         Ok((deleted, captures, bytes))
     }
 
+    #[cfg(test)]
     pub fn backfill_missing_previews(&self, limit: usize) -> Result<usize, String> {
+        self.backfill_when_idle(limit, || Duration::ZERO)
+    }
+    pub fn backfill_when_idle(
+        &self,
+        limit: usize,
+        delay: impl Fn() -> Duration,
+    ) -> Result<usize, String> {
         let records = {
             let connection = self.read_connection.lock().unwrap();
             let mut statement = connection
@@ -1438,11 +1451,18 @@ impl Database {
 
         let mut generated = 0;
         for (i, (id, kind, source_path)) in records.into_iter().enumerate() {
-            // 分批让出 CPU，避免大量旧图片在启动时连续解码。
-            if i > 0 && i % 8 == 0 {
-                std::thread::sleep(Duration::from_millis(180));
+            if i % 8 == 0 {
+                std::thread::sleep(delay());
             }
-            let Ok(image) = image::open(&source_path) else {
+            let path = Path::new(&source_path);
+            let Ok(image) = crate::long_export::thumbnail(path).or_else(|_| {
+                // Bound full decoding for legacy TIFF/interlaced images.
+                let (w, h) = image::image_dimensions(path).map_err(|e| e.to_string())?;
+                if u64::from(w) * u64::from(h) > 16_000_000 {
+                    return Err("图片过大".into());
+                }
+                image::open(path).map_err(|e| e.to_string())
+            }) else {
                 continue;
             };
             if kind == "capture" {
@@ -1502,7 +1522,9 @@ impl Database {
         let db = self.connection.lock().unwrap();
         // 只合并全文索引分段，不重排 activities 的 rowid。
         db.execute_batch(
-            "INSERT INTO activities_fts(activities_fts) VALUES('optimize'); PRAGMA optimize;",
+            "INSERT INTO activities_fts(activities_fts) VALUES('optimize');
+             INSERT INTO han_pairs(han_pairs) VALUES('optimize');
+             PRAGMA optimize;",
         )
         .map_err(|e| format!("整理索引失败：{e}"))?;
         let busy: i64 = db
@@ -2388,6 +2410,45 @@ mod tests {
     }
 
     #[test]
+    fn merges_in_user_order_and_rejects_missing_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().into()).unwrap();
+        for (id, text) in [("a", "一"), ("b", "two")] {
+            db.record_clipboard_text(search_fixture(id, text, "2026"))
+                .unwrap();
+        }
+        assert_eq!(
+            db.merge_text(&["b".into(), "a".into()], "\n").unwrap(),
+            "two\n一"
+        );
+        assert!(db.merge_text(&["no".into()], " ").is_err());
+    }
+    #[test]
+    fn search_finds_split_terms_and_wraps_in_both_directions() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().into()).unwrap();
+        let text = format!("{}跨页查找 {}跨页查找", "a".repeat(98303), "🍎".repeat(100));
+        db.record_clipboard_text(search_fixture("split", &text, "2026"))
+            .unwrap();
+        let first = db.preview_search("split", 0, "跨页查找").unwrap();
+        assert_eq!(first.match_offset, Some(98303));
+        assert!(first.text.unwrap().ends_with("跨页查找"));
+        let next = db
+            .find_preview("split", 0, "跨页查找", first.match_offset, false, || false)
+            .unwrap();
+        assert_eq!(next.page, 1);
+        let prev = db
+            .find_preview("split", 0, "跨页查找", next.match_offset, true, || {
+                false
+            })
+            .unwrap();
+        assert_eq!(first.match_offset, prev.match_offset);
+        assert!(db
+            .find_preview("split", 0, "跨页查找", None, true, || true)
+            .is_err());
+    }
+
+    #[test]
     fn sources_cover_all_history_and_disappear_only_after_last_deletion() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(dir.path().into()).unwrap();
@@ -2428,6 +2489,9 @@ mod tests {
     fn benchmark_history_pages() {
         use std::time::Instant;
         for size in [10_000, 100_000, 500_000] {
+            if size > 100_000 && std::env::var_os("CORGIBOX_BENCH_QUICK").is_some() {
+                break;
+            }
             let dir = tempfile::tempdir().unwrap();
             let db = Database::open(dir.path().into()).unwrap();
             db.connection
@@ -2477,11 +2541,50 @@ mod tests {
                     v.sort();
                     v[18]
                 });
+                if size == 100_000 && std::env::var_os("CORGIBOX_BENCH_QUICK").is_some() {
+                    // Generous regression ceiling for shared CI runners.
+                    assert!(
+                        first < Duration::from_secs(1)
+                            && full < Duration::from_secs(2)
+                            && next < Duration::from_secs(1)
+                    );
+                }
                 eprintln!("rows={size} word={word} offset={off} n=20 p95_first={first:?} p95_full={full:?} p95_next={next:?}");
             }
         }
     }
 
+    #[test]
+    fn single_han_queries_survive_v4_upgrade_and_downgrade_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(dir.path().into()).unwrap();
+        db.record_clipboard_text(search_fixture("v4", "会议记录", "2026"))
+            .unwrap();
+        db.connection
+            .lock()
+            .unwrap()
+            .execute_batch("PRAGMA user_version=4;")
+            .unwrap();
+        drop(db);
+        for _ in 0..2 {
+            let db = Database::open(dir.path().into()).unwrap();
+            for backfill in [false, true] {
+                if backfill {
+                    db.backfill_short_words().unwrap();
+                }
+                for word in ["会", "会议", "会 记"] {
+                    let results = db
+                        .activity_page(ActivityQuery {
+                            query: Some(word.into()),
+                            ..Default::default()
+                        })
+                        .unwrap();
+                    assert_eq!(results.total, 1);
+                }
+            }
+            db.connection.lock().unwrap().execute_batch("UPDATE activities SET search_text='会议记录'; INSERT INTO han_pairs(rowid,pairs) SELECT rowid,'会议 议记 记录' FROM activities;DELETE FROM han_pending;").unwrap();
+        }
+    }
     #[test]
     fn short_index_pending_update_and_delete_keep_literal_matches() {
         let dir = tempfile::tempdir().unwrap();
@@ -2551,6 +2654,28 @@ mod tests {
             db.activity_page(q).unwrap().order,
             ["row002", "row001", "row000"]
         );
+    }
+    #[test]
+    fn seek_pagination_in_both_directions_matches_offset_with_partial_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().into()).unwrap();
+        db.connection.lock().unwrap().execute_batch("WITH RECURSIVE rows(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM rows WHERE i<117)
+          INSERT INTO activities(id,kind,title,created_at,search_text) SELECT printf('%03d',i),'clipboard','x','2026','会议' FROM rows").unwrap();
+        for offset in [0usize, 80, 20, 100, 40, 80, 0, 100, 20] {
+            let result = db
+                .activity_page(ActivityQuery {
+                    limit: Some(20),
+                    offset: Some(offset),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(
+                result.order,
+                (offset..(offset + 20).min(117))
+                    .map(|i| format!("{:03}", 117 - i))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
     #[test]
     fn adjacent_pages_preserve_ties_and_ignore_stale_cursors() {
@@ -2980,6 +3105,32 @@ mod tests {
             .unwrap();
         assert!(db.publish_render("id", v, &[]).is_err());
         assert!(db.rendered_image("id").is_err());
+    }
+
+    #[test]
+    fn permanent_mask_requires_fresh_render_and_replaces_base() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().into()).unwrap();
+        let old = dir.path().join("old.png");
+        fs::write(&old, b"original").unwrap();
+        insert_test_capture(&db, "id", old.to_str().unwrap(), "2026");
+        let v = db
+            .save_capture_annotations("id", &serde_json::json!([{"tool":"redact"}]))
+            .unwrap();
+        let new = db.publish_render("id", v, b"masked").unwrap();
+        assert!(db.flatten_redaction("id", "stale").is_err());
+        assert!(old.exists());
+        assert_eq!(db.flatten_redaction("id", &new.path).unwrap(), 0);
+        assert!(!old.exists());
+        assert_eq!(db.editor_source("id").unwrap().path, new.path);
+        assert_eq!(
+            db.get_capture_annotations("id").unwrap(),
+            serde_json::json!([])
+        );
+        assert_eq!(
+            fs::read(db.rendered_image("id").unwrap().path).unwrap(),
+            b"masked"
+        );
     }
 
     #[test]

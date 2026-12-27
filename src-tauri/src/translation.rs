@@ -53,6 +53,16 @@ struct TranslationTask {
 }
 
 impl TranslationTaskState {
+    pub(crate) fn busy(&self) -> bool {
+        !self.tasks.lock().unwrap().is_empty()
+    }
+    pub fn cancel_panel(&self) {
+        for (id, task) in self.tasks.lock().unwrap().iter() {
+            if id.starts_with("panel-") {
+                task.cancel.abort();
+            }
+        }
+    }
     pub fn cancel_capture(&self, id: &str) {
         for task in self
             .tasks
@@ -65,7 +75,14 @@ impl TranslationTaskState {
         }
     }
 
-    fn begin(&self, request_id: &str, capture_id: &str) -> AbortRegistration {
+    pub(crate) fn cancelled(&self, id: &str) -> bool {
+        self.tasks
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_none_or(|t| t.cancel.is_aborted())
+    }
+    pub(crate) fn begin(&self, request_id: &str, capture_id: &str) -> AbortRegistration {
         let (cancel, registration) = AbortHandle::new_pair();
         let mut tasks = self.tasks.lock().unwrap();
         for previous in tasks.values().filter(|t| t.capture_id == capture_id) {
@@ -81,7 +98,7 @@ impl TranslationTaskState {
         registration
     }
 
-    fn finish(&self, request_id: &str) -> bool {
+    pub(crate) fn finish(&self, request_id: &str) -> bool {
         self.tasks
             .lock()
             .unwrap()
@@ -216,9 +233,7 @@ impl TranslationService {
             )
             .map_err(|e| e.replace(&api_key, "[已隐藏]"))?;
         }
-        if stop_reason.as_deref() == Some("max_tokens") {
-            return Err("译文超过模型输出上限，请缩短截图区域后重试".to_string());
-        }
+        validate_end(stop_reason.as_deref())?;
         let translated_text = translated_text.trim().to_string();
         if translated_text.is_empty() {
             return Err("模型没有返回译文".to_string());
@@ -870,6 +885,22 @@ struct ProviderError {
     message: String,
 }
 
+fn validate_end(reason: Option<&str>) -> Result<(), String> {
+    match reason {
+        Some("end_turn" | "stop_sequence" | "complete") => Ok(()),
+        Some("max_tokens") => Err("译文超过模型输出上限，请缩短截图区域后重试".into()),
+        _ => Err("翻译中断，收到的译文可能不完整，请重试".into()),
+    }
+}
+
+#[test]
+fn rejects_truncated_streams() {
+    for r in [None, Some("refusal"), Some("max_tokens")] {
+        assert!(validate_end(r).is_err());
+    }
+    assert!(validate_end(Some("end_turn")).is_ok());
+}
+
 fn process_sse_line<F>(
     line: &str,
     translated_text: &mut String,
@@ -884,12 +915,19 @@ where
         return Ok(());
     };
     let data = data.trim();
-    if data.is_empty() || data == "[DONE]" {
+    if data == "[DONE]" {
+        stop_reason.get_or_insert_with(|| "complete".into());
+        return Ok(());
+    }
+    if data.is_empty() {
         return Ok(());
     }
     let event: StreamPayload = serde_json::from_str(data)
         .map_err(|_| "翻译响应格式无效，请检查服务接口是否兼容".to_string())?;
     match event.kind.as_str() {
+        "message_stop" => {
+            stop_reason.get_or_insert_with(|| "complete".into());
+        }
         "message_start" => {
             if let Some(event_usage) = event.message.and_then(|message| message.usage) {
                 usage.input_tokens = event_usage.input_tokens;
@@ -1055,7 +1093,7 @@ mod tests {
                     request["messages"][0]["content"],
                     "<source_language>ja</source_language>\n<source>\n設定\n</source>"
                 );
-                let data="data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"测试\"}}\n\n";
+                let data="data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"测试\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
                 write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",data.len(),data).unwrap();
             }
         });
@@ -1261,21 +1299,36 @@ pub async fn clipboard_translate(
     app: AppHandle,
     id: String,
     endpoint: String,
+    request_id: String,
 ) -> Result<String, String> {
     let db = app.state::<Database>();
-    let preview = db.get_clipboard_preview(&id, 0)?;
-    if preview.page_count != 1 {
-        return Err("文本过长，请先选取部分内容".into());
+    let tasks = app.state::<TranslationTaskState>();
+    let registration = tasks.begin(&request_id, &id);
+    let result = Abortable::new(
+        async {
+            let preview = db.get_clipboard_preview(&id, 0)?;
+            if preview.page_count != 1 {
+                return Err("文本过长，请先选取部分内容".into());
+            }
+            let text = preview.text.ok_or("仅支持文本翻译")?;
+            let config = load_model_config(&db)?;
+            if config.base_url != endpoint {
+                return Err("服务地址已变化，请重新确认".into());
+            }
+            if tasks.cancelled(&request_id) {
+                return Err("翻译已取消".to_owned());
+            }
+            app.state::<TranslationService>()
+                .translate(&text, None, &config, None, "general")
+                .await
+        },
+        registration,
+    )
+    .await;
+    if !tasks.finish(&request_id) {
+        return Err("翻译已取消".into());
     }
-    let text = preview.text.ok_or("仅支持文本翻译")?;
-    let config = load_model_config(&db)?;
-    if config.base_url != endpoint {
-        return Err("服务地址已变化，请重新确认".into());
-    }
-    let result = app
-        .state::<TranslationService>()
-        .translate(&text, None, &config, None, "general")
-        .await?;
+    let result = result.map_err(|_| "翻译已取消")??;
     db.get_clipboard_preview(&id, 0)?;
     Ok(result.translated_text)
 }

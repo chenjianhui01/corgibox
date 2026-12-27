@@ -51,6 +51,7 @@ interface Props {
   lines: number;
   onSelection?: (value: string) => void;
   search?: string;
+  hit?: ClipboardPreview;
 }
 export function LargeTextPreview({
   content,
@@ -58,7 +59,7 @@ export function LargeTextPreview({
   onSelection,
   initial,
 }: Props & { initial: ClipboardPreview }) {
-  const remote = (initial.pageCount ?? 1) > 1;
+  const remote = (initial.pageCount ?? 1) > 1 || initial.matchOffset != null;
   const pages = useMemo(
     () => (remote ? [] : pagesFor(content)),
     [remote, content],
@@ -134,6 +135,7 @@ export function LargeTextPreview({
       <TextPage
         key={page}
         search={initial.search}
+        hit={chunk}
         content={page + 1 < count ? slice.replace(/\n$/, "") : slice}
         lines={initial.lines ?? lines}
         firstLine={firstLine}
@@ -147,6 +149,7 @@ export function LargeTextPreview({
 const blockSize = 96;
 function TextPage({
   search,
+  hit,
   content,
   lines,
   firstLine,
@@ -195,9 +198,18 @@ function TextPage({
       const pattern = terms
         .map((v) => v.replace(/[.*+?^$()|{}\[\]\\]/g, "\\$&"))
         .join("|");
-      const match = pattern && new RegExp(pattern, "iu").exec(content);
+      const match =
+        hit?.matchOffset != null &&
+        hit.matchStart != null &&
+        hit.matchEnd != null
+          ? {
+              index: hit.matchStart,
+              0: content.slice(hit.matchStart, hit.matchEnd),
+            }
+          : pattern && new RegExp(pattern, "iu").exec(content);
       if (match) {
-        input.focus({ preventScroll: true });
+        if (!document.activeElement?.closest(".preview-find"))
+          input.focus({ preventScroll: true });
         input.setSelectionRange(match.index, match.index + match[0].length);
         const mirror = document.createElement("div");
         mirror.dataset.line = content.slice(0, match.index) + "\u200b";
@@ -218,7 +230,7 @@ function TextPage({
       observer?.disconnect();
       input.removeEventListener("scroll", sync);
     };
-  }, [content, search]);
+  }, [content, search, hit]);
   return (
     <div
       className="quick-text-view"

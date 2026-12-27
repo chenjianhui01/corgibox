@@ -118,6 +118,12 @@ shasum -a 256 -c CorgiBox-v0.2.24-macos-x86_64.dmg.sha256
 
 使用问题或功能建议可提交至 [GitHub Issues](https://github.com/chenjianhui01/corgibox/issues)，也可通过「设置 → 关于 → 问题反馈」发送邮件。涉及隐私或安全的问题，请按[安全反馈说明](SECURITY.md)私下联系。
 
+## 开发进度
+
+基于 v0.2.24 的开发版已加入永久遮挡、手动删除撤销、跨页查找和合并预览。历史记录支持折叠时间分组、批量收藏与导出，可在设置中选择浅色、深色或跟随系统，macOS 原生标题栏与界面同步切换。中文短词索引和大图处理也已更新。操作说明见[使用指南](docs/usage.md)。
+
+已通过自动化测试、macOS WebKit 界面检查和 Apple Silicon 本机签名构建及启动验证。下一步是双架构发布前回归。上述改动尚未包含在本页的正式版安装包中。
+
 ## 开发与贡献
 
 从源码运行或提交改动，请先阅读[贡献指南](CONTRIBUTING.md)。从 `main` 创建 `feature/*` 或 `fix/*` 分支，验证后合入主线。

@@ -13,6 +13,11 @@ vi.mock("../lib/useAppEvent", () => ({
   useAppEvent: (name: string, handler: () => void) => events.set(name, handler),
 }));
 const api = vi.hoisted(() => ({
+  cancelTranslation: vi.fn().mockResolvedValue(true),
+  mergePreview: vi.fn().mockResolvedValue([
+    ["一号", false],
+    ["二号", false],
+  ]),
   activitySources: vi.fn().mockResolvedValue(["Safari"]),
   copyMergedText: vi.fn(),
   getTranslationModelConfig: vi.fn().mockResolvedValue({
@@ -32,6 +37,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../lib/tauri", () => api);
 vi.mock("@tauri-apps/api/core", () => ({
+  invoke: api.mergePreview,
   convertFileSrc: (path: string) => path,
 }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -520,6 +526,44 @@ describe("剪贴板快速面板", () => {
       expect(api.copyClipboardSelection).toHaveBeenCalledWith("临时文字"),
     );
     expect(api.copyActivity).not.toHaveBeenCalled();
+  });
+  it("合并预览和复制同步采用调整后的顺序", async () => {
+    render(<QuickPanel />);
+    for (const text of ["一号", "二号"]) {
+      fireEvent.contextMenu(await screen.findByText(text));
+      fireEvent.click(screen.getByText("加入合并复制"));
+    }
+    fireEvent.click(screen.getByText("预览排序"));
+    const output = screen.getByLabelText("合并结果");
+    await waitFor(() => expect(output).toHaveValue("一号\n二号"));
+    fireEvent.click(screen.getByLabelText("上移第 2 条"));
+    expect(output).toHaveValue("二号\n一号");
+    fireEvent.click(screen.getByText("合并复制"));
+    await waitFor(() =>
+      expect(api.copyMergedText).toHaveBeenCalledWith(["2", "1"], "\n"),
+    );
+  });
+  it("取消翻译后迟到的结果不会覆盖新记录", async () => {
+    let resolve!: (text: string) => void;
+    api.clipboardTranslate.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    render(<QuickPanel />);
+    fireEvent.contextMenu(await screen.findByText("一号"));
+    fireEvent.click(screen.getByText("翻译文本"));
+    fireEvent.click(await screen.findByText("确认翻译"));
+    fireEvent.click(await screen.findByText("取消"));
+    expect(api.cancelTranslation).toHaveBeenCalledWith(
+      api.clipboardTranslate.mock.calls[0][2],
+    );
+    fireEvent.contextMenu(screen.getByText("二号"));
+    fireEvent.click(screen.getByText("编辑后复制"));
+    await screen.findByDisplayValue("二号完整内容");
+    await act(async () => resolve("过期结果"));
+    expect(screen.queryByDisplayValue("过期结果")).toBeNull();
+    expect(screen.getByDisplayValue("二号完整内容")).toBeVisible();
   });
   it("翻译前确认地址，合并复制按选取顺序", async () => {
     render(<QuickPanel />);

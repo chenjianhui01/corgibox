@@ -203,7 +203,8 @@ describe("OCR 翻译结果", () => {
     );
     await act(async () => refuse("翻译连接中断，请检查网络后重试"));
     expect(screen.getByRole("alert")).toHaveTextContent("翻译连接中断");
-    expect(screen.queryByDisplayValue("半段")).toBeNull();
+    expect(screen.getByDisplayValue("半段")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("译文不完整");
     api.showWindow.mockRejectedValueOnce("窗口不可用");
     fireEvent.click(screen.getByText("打开翻译设置"));
     await screen.findByText(/无法打开翻译设置/);

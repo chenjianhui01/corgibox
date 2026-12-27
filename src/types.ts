@@ -50,6 +50,7 @@ export interface ActivityRecord {
 }
 
 export interface RuntimeDiagnostics {
+  translationConfigured?: boolean | null;
   accessibility: boolean;
   screenRecording: boolean;
   shortcuts: {
@@ -81,6 +82,9 @@ export interface ActivityPage {
 }
 
 export interface ClipboardPreview {
+  matchOffset?: number | null;
+  matchStart?: number;
+  matchEnd?: number;
   search?: string;
   page?: number;
   pageCount?: number;

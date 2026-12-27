@@ -11,6 +11,7 @@ export function useHistoryPage(
 ) {
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [loadedQuery, setLoadedQuery] = useState<ActivityQuery>();
+  const [sourcesReady, ready] = useState(false);
   const [sources, setSources] = useState<string[]>([]);
   const [sourceError, setSourceError] = useState("");
   const [counting, setCounting] = useState(false);
@@ -33,6 +34,7 @@ export function useHistoryPage(
       const names = await activitySources();
       if (seq === sourceSequence.current) {
         setSources(names);
+        ready(true);
         setSourceError("");
       }
     } catch (e) {
@@ -185,6 +187,7 @@ export function useHistoryPage(
     activities,
     loadedQuery,
     sources,
+    sourcesReady,
     sourceError,
     loadSources,
     loading,

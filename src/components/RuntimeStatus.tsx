@@ -91,8 +91,9 @@ export function CheckButton({ state }: { state: Diagnostics }) {
   );
 }
 
-export function SystemPermissions() {
-  const state = useRuntimeStatus(true);
+export function SystemPermissions({ state: shared }: { state?: Diagnostics }) {
+  const own = useRuntimeStatus(!shared);
+  const state = shared ?? own;
   const [openError, setOpenError] = useState("");
   const open = async (accessibility: boolean) => {
     setOpenError("");

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "appearance",
+  "description": "由主窗口同步柯基盒的原生标题栏和界面主题。",
+  "windows": ["main"],
+  "permissions": ["core:app:allow-set-app-theme"]
+}

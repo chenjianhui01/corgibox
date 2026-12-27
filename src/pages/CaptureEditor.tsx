@@ -2,6 +2,7 @@ import { errorText, t, useInterfaceLanguage } from "../lib/i18n";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
+  ShieldCheck,
   Copy,
   Download,
   Languages,
@@ -29,6 +30,7 @@ import {
   type AnnotationCanvasSource,
 } from "../components/AnnotationCanvas";
 import {
+  confirmAction,
   chooseCaptureSavePath,
   captureSaveFileName,
   copyCaptureFile,
@@ -490,7 +492,32 @@ export function CaptureEditor() {
     }
   };
 
+  const [sealing, setSealing] = useState(false);
+  const seal = async () => {
+    if (!capture || sealing || ocrBusy || exporting.current) return;
+    const id = capture.id;
+    setSealing(true);
+    try {
+      if (
+        !(await confirmAction(
+          t(
+            "将全部标注合并到当前记录，移除原图和旧识别结果，关闭关联贴图。无法撤销，不影响已复制或另存的内容。",
+          ),
+          t("永久遮挡"),
+        ))
+      )
+        return;
+      if (lastLoadedId.current !== id) return;
+      const path = await currentCanvasSnapshot();
+      if (path) await invoke("flatten_redaction", { id, path });
+    } catch (e) {
+      setStatus(errorText(e));
+    } finally {
+      setSealing(false);
+    }
+  };
   const handleClose = async () => {
+    if (sealing) return;
     if (
       capture &&
       annotationReady &&
@@ -503,7 +530,7 @@ export function CaptureEditor() {
 
   return (
     <main className="editor-page" onPointerDown={handleBackgroundPointerDown}>
-      <section className="editor-stage">
+      <section className="editor-stage" inert={sealing}>
         <span className="editor-status">
           {part &&
             t("长截图 ") +
@@ -563,6 +590,17 @@ export function CaptureEditor() {
         </div>
         <AnnotationTools tool={tool} onSelect={selectTool} style={style} />
         <div className="editor-actions">
+          {shapes.some((s) => s.tool === "redact") && (
+            <button
+              className="icon-button"
+              disabled={ocrBusy || sealing}
+              title={t("永久遮挡")}
+              aria-label={t("永久遮挡")}
+              onClick={() => void seal()}
+            >
+              <ShieldCheck size={17} />
+            </button>
+          )}
           <button
             className="icon-button"
             aria-label={t("删除选中标注")}

@@ -1,3 +1,4 @@
+import "./appearance";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { locale, setInterfaceLanguage, type InterfaceLanguage } from "./i18n";

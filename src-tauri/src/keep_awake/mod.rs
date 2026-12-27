@@ -1,5 +1,5 @@
 mod notices;
-mod power;
+pub(crate) mod power;
 pub(crate) use notices::hide_notice_for_capture;
 use notices::notice;
 mod watch;

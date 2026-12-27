@@ -1,5 +1,7 @@
+import { AppearanceSettings } from "../components/AppearanceSettings";
 import { Toast } from "../components/Toast";
 import {
+  Palette,
   SlidersHorizontal,
   ShieldCheck,
   Scan,
@@ -140,6 +142,7 @@ function acceleratorFromEvent(event: KeyboardEvent): string | null {
 
 const sectionIcons = {
   general: SlidersHorizontal,
+  appearance: Palette,
   capture: Scan,
   clipboard: ClipboardList,
   privacy: ShieldCheck,
@@ -168,6 +171,7 @@ const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
     "historyPreserveFavorites",
     "historyPreservePinned",
   ],
+  appearance: [],
   translation: [],
   logs: [],
   about: [],
@@ -293,10 +297,37 @@ export function SettingsView({
             JSON.stringify(settings[key]) !== JSON.stringify(persisted[key]),
         );
   const dirty = changed(tab);
+  const drafts = tabs.filter(([id]) => changed(id));
+  const hasDrafts = drafts.length > 0;
+  useEffect(() => {
+    if ("__TAURI_INTERNALS__" in window)
+      void invoke("settings_dirty", { dirty: hasDrafts }).catch((e) =>
+        setStatus({ error: true, message: errorText(e) }),
+      );
+  }, [hasDrafts]);
+  useAppEvent("review-settings", () => {
+    if (drafts.length) (onTabChange ?? setTab)(drafts[0][0]);
+  });
+  const discard = () => {
+    if (tab === "translation") {
+      setTranslationConfig(persistedTranslationConfig);
+      setClearKey(false);
+      setApiKey("");
+    } else if (persisted)
+      setSettings((current) => current && mergeGroup(current, persisted, tab));
+    setStatus(null);
+    setRecording(null);
+  };
   const showDiagnostics = active && isTauri();
   const shortcuts = useRuntimeStatus(
-    showDiagnostics && tab === "shortcuts" && !!persisted && !saving,
+    showDiagnostics &&
+      (tab === "shortcuts" || tab === "general") &&
+      !!persisted &&
+      !saving,
   );
+  const translationReady = persistedTranslationConfig
+    ? !missingTranslationSetting(persistedTranslationConfig)
+    : shortcuts.value?.translationConfigured;
   const failedShortcuts =
     shortcuts.value?.shortcuts.filter((item) => !item.registered) ?? [];
   useEffect(() => {
@@ -781,6 +812,7 @@ export function SettingsView({
             inert={saving}
             aria-busy={saving}
           >
+            {tab === "appearance" && <AppearanceSettings />}
             {["capture", "clipboard", "privacy"].includes(tab) && (
               <small className="save-hint">
                 {t("开关即时生效，其他更改请点击保存。")}
@@ -788,6 +820,77 @@ export function SettingsView({
             )}
             {tab === "general" && settings && (
               <>
+                <section className="settings-section" data-setting="overview">
+                  <h2>{t("状态概览")}</h2>
+                  <div className="settings-overview">
+                    {showDiagnostics && (
+                      <button
+                        onClick={() =>
+                          navigate({ tab: "general", id: "permissions" })
+                        }
+                      >
+                        {t("屏幕录制")}
+                        <b>
+                          {!shortcuts.value
+                            ? t("待检查")
+                            : shortcuts.value.screenRecording
+                              ? t("已授权")
+                              : t("未授权")}
+                        </b>
+                      </button>
+                    )}
+                    {showDiagnostics && (
+                      <button
+                        onClick={() =>
+                          navigate({ tab: "shortcuts", id: "shortcut-status" })
+                        }
+                      >
+                        {t("快捷键注册")}
+                        <b>
+                          {!shortcuts.value
+                            ? t("待检查")
+                            : failedShortcuts.length
+                              ? t("{0} 项异常", failedShortcuts.length)
+                              : t("正常")}
+                        </b>
+                      </button>
+                    )}
+                    <button
+                      onClick={() =>
+                        navigate({ tab: "clipboard", id: "monitor" })
+                      }
+                    >
+                      {t("剪贴板监听")}
+                      <b>{monitor.message}</b>
+                    </button>
+                    <button
+                      onClick={() =>
+                        navigate({ tab: "translation", id: "model" })
+                      }
+                    >
+                      {t("翻译服务")}
+                      <b>
+                        {translationReady == null
+                          ? t("待检查")
+                          : translationReady
+                            ? t("已配置")
+                            : t("待配置")}
+                      </b>
+                    </button>
+                    <button
+                      onClick={() =>
+                        navigate({ tab: "storage", id: "history-clean" })
+                      }
+                    >
+                      {t("自动清理")}
+                      <b>
+                        {persisted?.historyAutoCleanupDays
+                          ? t("{0} 天", persisted.historyAutoCleanupDays)
+                          : t("关闭")}
+                      </b>
+                    </button>
+                  </div>
+                </section>
                 <section
                   className="settings-section language-setting"
                   data-setting="ui-language"
@@ -868,7 +971,7 @@ export function SettingsView({
                     </button>
                   </div>
                 </section>
-                {showDiagnostics && <SystemPermissions />}
+                {showDiagnostics && <SystemPermissions state={shortcuts} />}
 
                 <section className="settings-section">
                   <div className="settings-section-heading">
@@ -1470,26 +1573,46 @@ export function SettingsView({
               />
             )}
           </div>
-          <footer className="settings-actions">
-            <button
-              type="button"
-              className="icon-text-button"
-              disabled={saving}
-              onClick={restoreDefaults}
-            >
-              <RotateCcw size={16} />
-              {t("恢复本页默认")}
-            </button>
-            <button
-              type="button"
-              className="primary-button"
-              disabled={!dirty || saving || !!recording}
-              onClick={() => void save()}
-            >
-              <Save size={16} />
-              {saving ? t("正在保存…") : t("保存设置")}
-            </button>
-          </footer>
+          {tab !== "appearance" && (
+            <footer className="settings-actions">
+              {hasDrafts && (
+                <small
+                  className="draft-summary"
+                  title={drafts.map(([, label]) => t(label)).join(" · ")}
+                >
+                  {t("{0} 个分类未保存", drafts.length)}
+                </small>
+              )}
+              {dirty && (
+                <button
+                  type="button"
+                  className="icon-text-button"
+                  disabled={saving}
+                  onClick={discard}
+                >
+                  {t("放弃本页修改")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="icon-text-button"
+                disabled={saving}
+                onClick={restoreDefaults}
+              >
+                <RotateCcw size={16} />
+                {t("恢复本页默认")}
+              </button>
+              <button
+                type="button"
+                className="primary-button"
+                disabled={!dirty || saving || !!recording}
+                onClick={() => void save()}
+              >
+                <Save size={16} />
+                {saving ? t("正在保存…") : t("保存设置")}
+              </button>
+            </footer>
+          )}
         </>
       )}
     </div>

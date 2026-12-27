@@ -21,6 +21,7 @@ export function TextPreview({
   const [finding, find] = useState(false);
   const [term, setTerm] = useState(source.search ?? "");
   const [pending, setPending] = useState(false);
+  const findTicket = useRef(0);
   const [notice, setNotice] = useState("");
   const [revision, update] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -65,6 +66,50 @@ export function TextPreview({
           )),
     [content, large],
   );
+  const locate = async (previous = false) => {
+    if (!term.trim()) return;
+    const ticket = ++findTicket.current;
+    const phrase = term.trim();
+    const cursor =
+      preview.search?.trim() === phrase
+        ? (preview.matchOffset ?? undefined)
+        : undefined;
+    setPending(true);
+    setNotice("");
+    try {
+      const next =
+        cursor === undefined && !previous
+          ? await getClipboardPreview(source.id, 0, phrase)
+          : await getClipboardPreview(source.id, 0, phrase, cursor, previous);
+      if (ticket !== findTicket.current) return;
+      if (
+        next.matchOffset === null ||
+        (next.matchOffset === undefined &&
+          !phrase
+            .split(/\s+/)
+            .some((word) =>
+              next.text?.toLowerCase().includes(word.toLowerCase()),
+            ))
+      ) {
+        setNotice(t("未找到匹配文字"));
+        return;
+      }
+      if (cursor !== undefined && cursor === next.matchOffset)
+        setNotice(t("仅一处匹配"));
+      setSelection("");
+      showPreview(next);
+      update((v) => v + 1);
+    } catch (e) {
+      if (ticket === findTicket.current) setNotice(t("读取预览页失败，请重试"));
+    } finally {
+      if (ticket === findTicket.current) setPending(false);
+    }
+  };
+  const stopFind = () => {
+    findTicket.current++;
+    setPending(false);
+    find(false);
+  };
   return (
     <>
       {finding && (
@@ -72,37 +117,19 @@ export function TextPreview({
           className="text-page-controls preview-find"
           onKeyDown={(e) => {
             e.stopPropagation();
+            if (e.nativeEvent.isComposing) return;
             if (e.key === "Escape") {
               e.preventDefault();
-              find(false);
+              stopFind();
+            }
+            if (e.key === "Enter" && e.target === input.current) {
+              e.preventDefault();
+              void locate(e.shiftKey);
             }
           }}
-          onSubmit={async (e) => {
+          onSubmit={(e) => {
             e.preventDefault();
-            if (!term.trim() || pending) return;
-            setPending(true);
-            setNotice("");
-            try {
-              const next = await getClipboardPreview(source.id, 0, term.trim());
-              if (
-                !term
-                  .trim()
-                  .split(/\s+/)
-                  .some((word) =>
-                    next.text?.toLowerCase().includes(word.toLowerCase()),
-                  )
-              ) {
-                setNotice(t("未找到匹配文字"));
-                return;
-              }
-              setSelection("");
-              showPreview(next);
-              update((v) => v + 1);
-            } catch {
-              setNotice(t("读取预览页失败，请重试"));
-            } finally {
-              setPending(false);
-            }
+            void locate();
           }}
         >
           <input
@@ -112,11 +139,31 @@ export function TextPreview({
             aria-label={t("在正文中查找")}
             placeholder={t("在正文中查找")}
             value={term}
-            onChange={(e) => setTerm(e.target.value)}
+            onChange={(e) => {
+              findTicket.current++;
+              setPending(false);
+              setNotice("");
+              setTerm(e.target.value);
+            }}
           />
           <span role="status">{notice}</span>
-          <button disabled={pending || !term.trim()}>{t("查找")}</button>
-          <button type="button" onClick={() => find(false)}>
+          <button
+            type="button"
+            disabled={pending || !term.trim()}
+            onClick={() => void locate(true)}
+            aria-label={t("上一处")}
+            title={t("上一处") + " ⇧↵"}
+          >
+            ↑
+          </button>
+          <button
+            disabled={pending || !term.trim()}
+            aria-label={t("下一处")}
+            title={t("下一处") + " ↵"}
+          >
+            ↓
+          </button>
+          <button type="button" onClick={stopFind}>
             {t("关闭")}
           </button>
         </form>

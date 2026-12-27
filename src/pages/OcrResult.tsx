@@ -430,7 +430,6 @@ export function OcrResult() {
         !translationCancelled.current
       ) {
         const message = errorText(error);
-        setStreamingText("");
         setTranslationError(message);
         setStatus(t("翻译未完成"));
       }
@@ -689,7 +688,10 @@ export function OcrResult() {
   const needsSetup = !!missing && !translation && !translationBusy;
   const showRetry = !!translationError || configured;
   const showGuide =
-    !translationBusy && !translation && (needsSetup || showRetry);
+    !translationBusy &&
+    !translation &&
+    !streamingText &&
+    (needsSetup || showRetry);
   const translationEditor = showGuide ? (
     <div
       className="ocr-translation-guide"
@@ -745,9 +747,20 @@ export function OcrResult() {
         aria-label={t("模型译文")}
         placeholder={t("译文将在这里显示")}
       />
-      <div className="ocr-count">
-        {translationCharacters} {t("字符")}
-      </div>
+      {translationError && streamingText ? (
+        <div className="ocr-partial-warning" role="alert">
+          <span>
+            {t("译文不完整")} · {translationError}
+          </span>
+          <button className="text-button" onClick={() => void openSettings()}>
+            {t("打开翻译设置")}
+          </button>
+        </div>
+      ) : (
+        <div className="ocr-count">
+          {translationCharacters} {t("字符")}
+        </div>
+      )}
     </>
   );
 
