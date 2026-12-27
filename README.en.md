@@ -7,45 +7,128 @@
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 <p align="center">
-  Capture a scrolling page, extract text from an image, or find something you copied yesterday.<br>
-  A free menu bar app for macOS 14 or later · Apple Silicon and Intel
+  Capture scrolling pages, mark up screenshots, translate text in images, and find past clips from your Mac’s menu bar.<br>
+  <strong>Free and open source</strong> · macOS 14 or later · Apple Silicon and Intel
 </p>
 
 <p align="center">
   <a href="#download-and-install">Download</a> ·
-  <a href="#screenshots">Screenshots</a> ·
+  <a href="#screenshots">Feature tour</a> ·
   <a href="#switch-to-english">Switch to English</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/releases">Releases</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/issues">Feedback</a>
 </p>
 
-[![History grid with screenshots, annotations, and text snippets](docs/previews/en-history.png)](docs/previews/en-history.png)
+[![Scrolling through a lakeside itinerary as the preview tracks the latest segment and total height](docs/previews/en-scroll.gif)](docs/previews/en-scroll-result.png)
 
-## What you can do
+<p align="center">Seven stops, one image. <a href="docs/previews/en-scroll-result.png">See the full itinerary</a></p>
 
-| Task | How it works |
+## Screenshots
+
+[Scroll capture](#scroll-capture) · [Capture and annotate](#capture-and-annotate) · [OCR and translation](#local-ocr-and-translation) · [Clipboard](#clipboard-panel) · [History](#history-and-batch-export) · [Keep Awake](#keep-awake) · [Appearance](#appearance-and-shortcuts)
+
+The previews use sample data. The animation shows a sample page alongside the app’s stitching panel, with instructions added for the demo.
+
+### Scroll capture
+
+Press `⌃⌥L` and select the scrolling area of a page, chat, or log. Start at the top and scroll down, or start at the newest message and scroll up. The first successful stitch locks the direction.
+
+- The preview shows the newest segment and total height. Click to enlarge it or drag it away from the page.
+- A warning appears if you scroll too fast. If you miss a section, click **Undo**, scroll back to the preview position, and resume. Pause while the next section loads.
+- Click **Done** to copy a single image and open it in the editor. Very long captures are saved in sections in History, leaving your clipboard intact.
+
+### Capture and annotate
+
+Writing a walkthrough? Press `F1`, then click a window or drag to select an area. **Number each step** and point out controls with arrows and highlights. Double-click an empty part of the selection to copy the annotated image, ready to paste into your document.
+
+[![The editor uses arrows, numbers, a rectangle, and an ellipse to call out two settings](docs/previews/en-editor.png)](docs/previews/en-editor.png)
+
+- **Select precisely.** Use the crosshair, pixel coordinates, and 8× magnifier to align edges. Hold `⌥` to suspend window snapping. Press `C` before selecting an area to copy the hex color under the pointer.
+- **Pin a reference to your desktop.** Keep the image in view as you work. Scroll to zoom from 10% to 800%, double-click to reset, or right-click to annotate, recognize text, or translate.
+- **Cover sensitive details.** Use solid redaction, then reopen the exported image to check it. The original remains editable by default. **Apply permanent redaction** in the history editor flattens all annotations and removes that record’s original. This cannot be undone. Other copies and exports are unaffected.
+
+### Local OCR and translation
+
+Can’t select the text in a photo? Press `⌃⌥O` to recognize it on your Mac with Apple Vision. Check the text against the image or select a recognition language and try again. For a direct copy, use **Silent OCR** with `⌃⌥⇧O`. If no text is found, the clipboard stays intact.
+
+| Check the meeting time against the image | Compare the itinerary with its translation |
 | --- | --- |
-| **Capture and annotate** | Press `F1`, then click a window or drag to select an area. Add arrows, numbers, highlights, or solid redactions. Double-click an empty part of the selection to copy it. |
-| **Capture a scrolling page** | Press `⌃⌥L` and select the scrolling content. Scroll up or down. The first successful stitch locks the direction. Watch the preview, pause, or undo the last segment. |
-| **Read text from images** | Press `⌃⌥O` to recognize text locally with Apple Vision. Use `⌃⌥⇧O` for Silent OCR to copy text directly. |
-| **Translate** | Choose Translate on the capture toolbar to compare the source and translation side by side. Pick from 11 language options and add a glossary for names or technical terms. |
-| **Reuse clipboard items** | Press `⌃⌥Space` to search copied text and images. Click an item to copy it or open Preview to select a passage or zoom in. |
-| **Organize history** | Press `⌘F` to search. Filter by source app, content type, or date. Use the grid for visual browsing and pin or favorite items you want to keep handy. |
-| **Pin images to the desktop** | Keep a screenshot in view while you work. Scroll to zoom, double-click to restore its original size, or right-click to annotate, recognize text, or translate. |
-| **Keep your Mac awake** | Keep the display on for a presentation or let it turn off during a download. Right-click the menu bar icon and choose a duration or end time. |
+| [![Local OCR with the source image and editable text](docs/previews/en-ocr.png)](docs/previews/en-ocr.png) | [![Source and translation side by side](docs/previews/en-translate.png)](docs/previews/en-translate.png) |
 
-`⌃` means Control, `⌥` Option, and `⇧` Shift. Customize the defaults in **Settings → Shortcuts**. If `F1` changes brightness, try `fn + F1`.
+Choose **Translate** on the capture toolbar. Select a direction and add a glossary to keep names and technical terms consistent. The 11 options are Simplified Chinese, Traditional Chinese, English, Japanese, Korean, French, German, Spanish, Italian, Portuguese, and Russian. If translation stops early, the partial result stays visible and is marked incomplete.
 
-## What’s new in v0.2.25
+> **Screenshots and local OCR work without a model.** For online translation, enter the service URL, model, and API key in **Settings → Translation**. Your provider receives the source text, glossary, and translation instructions and may charge for requests. The screenshot stays on your Mac.
 
-- Apply permanent redaction to a screenshot to flatten its annotations and remove the original from that record. This cannot be undone. Copies and exported files are unaffected.
-- Undo manual history deletions within 10 seconds, favorite or export selected items, and return to your previous position in each section.
-- Preview and reorder merged clips, search across text pages with ⌘F, and browse large collections more efficiently.
-- Choose a theme in **Settings → Appearance**. The macOS title bar follows your choice. Interrupted translations stay visible and are marked incomplete.
+### Clipboard panel
+
+Press `⌃⌥Space` to search copied text and images. Click an item to copy it again, or hover and choose **Preview** to select a passage or zoom and pan around an image.
+
+**Turn three messages into one itinerary.** Right-click the meeting time, route, and packing reminder in turn and select **Add to group**. Open **Review order** to rearrange them. Separate items with a new line, space, comma, or blank line, then click **Copy together** to paste everything at once.
+
+| 1. Pick three clips from different apps | 2. Arrange them and check the result |
+| --- | --- |
+| [![Three text clips selected in the clipboard panel](docs/previews/en-quick.png)](docs/previews/en-quick.png) | [![Merge preview with the time, route, and reminder on separate lines](docs/previews/en-merge.png)](docs/previews/en-merge.png) |
+
+<details>
+<summary>Find and copy a few lines from a long clip</summary>
+
+Open the text preview and press `⌘F` to search across pages. Use Return for the next match and `⇧Return` for the previous one. Use the line numbers to select the passage you need. You can also right-click a regular text clip to edit a copy while keeping the original.
+
+[![Clipboard text preview with line numbers](docs/previews/en-text.png)](docs/previews/en-text.png)
+
+</details>
+
+### History and batch export
+
+Remember only the words “old bridge” from a screenshot? Press `⌘F` in the main window to search text you’ve recognized. Filter by source app, content type, or date. The grid shows readable text and image thumbnails together. Select an item and press Space to preview it or `⌘C` to copy it.
+
+[![History grid with the scrolling itinerary, text clips, a translation, and an annotated screenshot](docs/previews/en-history.png)](docs/previews/en-history.png)
+
+Pin or favorite frequent items. Each section remembers your browsing position. You have **10 seconds** to undo a manual deletion.
+
+<details>
+<summary>Export images and notes to one folder</summary>
+
+Click **Select**, check the items you want, then click **Export selected**. CorgiBox saves rendered images as PNG and text as TXT in a timestamped folder. You can also favorite multiple items at once.
+
+[![Selecting three records to export or add to favorites](docs/previews/en-batch.png)](docs/previews/en-batch.png)
+
+</details>
+
+### Keep Awake
+
+Right-click the menu bar icon. Choose **Keep display on** for a presentation or **Keep Mac awake** to let the screen turn off during a download. Set a duration in hours and minutes or choose an end time. On battery power, low battery protection ends the session at 15% by default.
+
+[![Keep Awake mode, duration, and battery protection](docs/previews/en-awake.png)](docs/previews/en-awake.png)
+
+### Appearance and shortcuts
+
+Press `⌘,` to open Settings and `⌘F` to find an option. Choose light, dark, or system appearance. Set the grid density and pick a grid or list for each section. Under **General**, choose which actions appear when you right-click the menu bar icon.
+
+<details>
+<summary>See appearance, permissions, and shortcut settings</summary>
+
+[![Theme, grid density, and per-section layouts](docs/previews/en-appearance.png)](docs/previews/en-appearance.png)
+
+| General · Permissions and clipboard status | Shortcuts · Assignment and registration |
+| --- | --- |
+| [![General settings](docs/previews/en-general.png)](docs/previews/en-general.png) | [![Global shortcuts](docs/previews/en-shortcuts.png)](docs/previews/en-shortcuts.png) |
+
+</details>
 
 ## Switch to English
 
-Open **设置 → 通用 → 界面语言**, select **English**, then click **保存设置**. Choose **跟随系统** (System default) to follow your Mac’s language after restarting the app. To switch back, open **Settings → General → Interface language**, choose **简体中文**, and click **Save settings**. This preference is independent of OCR, translation languages, and saved content.
+Open **设置 → 通用 → 界面语言**, select **English**, then click **保存设置**. Choose **跟随系统** to follow your Mac’s language. To switch back, open **Settings → General → Interface language**, choose **简体中文**, and click **Save settings**. This preference is independent of OCR, translation languages, and saved content.
+
+## First steps
+
+- **Capture.** Press `F1` for a window or an area, or `⌃⌥F` for the full screen. If `F1` changes brightness, try `fn + F1`. Check permissions in **Settings → General**.
+- **Shortcuts.** `⌃` means Control, `⌥` Option, `⇧` Shift, and `⌘` Command. Customize global shortcuts in **Settings → Shortcuts**.
+- **Privacy.** History stays on your Mac. Exclude apps in **Settings → Privacy & Security → Excluded apps**. Source detection can be imperfect, so pause clipboard history from the menu bar before copying passwords or other sensitive data.
+
+## What’s new in v0.2.25
+
+This release adds permanent redaction, undo for deletions, batch export, and merge previews. It improves short Chinese searches, deep pagination, and large image handling. The window title bar follows the selected theme. [Read the user guide in Chinese](docs/usage.md).
 
 ## Download and install
 
@@ -80,28 +163,6 @@ Look for `OK`. If verification fails, stop and check that both files match the s
 > These packages have no Apple Developer ID signature or Apple notarization. macOS may block installation. Keep system security protections enabled.
 >
 > The Intel build was tested under Rosetta on Apple Silicon. Installation on a physical Intel Mac and on macOS 14 remains unverified.
-
-## Screenshots
-
-These previews show the app with sample data. Select any image to view it at full size.
-
-| Annotate with arrows and numbered steps | Review text recognized on your Mac |
-| --- | --- |
-| [![Annotation editor](docs/previews/en-editor.png)](docs/previews/en-editor.png) | [![Local OCR results](docs/previews/en-ocr.png)](docs/previews/en-ocr.png) |
-| **Compare a translation with the original** | **Set a timer and protect battery life** |
-| [![Side-by-side translation](docs/previews/en-translate.png)](docs/previews/en-translate.png) | [![Keep Awake preferences](docs/previews/en-awake.png)](docs/previews/en-awake.png) |
-| **Find copied text and images** | **Select individual lines from a clip** |
-| [![Clipboard panel](docs/previews/en-quick.png)](docs/previews/en-quick.png) | [![Text preview with line numbers](docs/previews/en-text.png)](docs/previews/en-text.png) |
-| **Choose a language and review permissions** | **Customize global shortcuts** |
-| [![General settings](docs/previews/en-general.png)](docs/previews/en-general.png) | [![Shortcut settings](docs/previews/en-shortcuts.png)](docs/previews/en-shortcuts.png) |
-
-## Privacy and translation
-
-Screenshots, history, and OCR are processed locally. You can exclude apps in **Settings → Clipboard**. Source app detection can be imperfect, so pause clipboard history before copying passwords or other sensitive data.
-
-For online translation, enter the service URL, model, and API key in **Settings → Translation**. CorgiBox sends the source text, glossary, and translation instructions to your chosen provider. The screenshot stays on your Mac. Your provider may charge for requests. Screenshots and local OCR work without a model.
-
-Before sharing, cover sensitive areas with solid redaction. Reopen and check the exported image. Editing history may retain the original.
 
 ## Updates and feedback
 
