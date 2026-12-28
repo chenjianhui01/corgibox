@@ -291,6 +291,11 @@ pub async fn copy_activity(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 fn copy_image_file(app: &AppHandle, path: &str) -> Result<(), String> {
+    if path.ends_with(".gif") {
+        return app
+            .state::<crate::clipboard::ClipboardMonitorState>()
+            .copy_gif(path, false);
+    }
     use std::io::{Read, Seek, SeekFrom};
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut head = [0u8; 8];
@@ -525,8 +530,36 @@ pub async fn copy_capture_file(app: AppHandle, source_path: String) -> Result<()
 }
 
 #[tauri::command]
-pub fn save_capture_copy_from_file(source_path: String, path: String) -> Result<String, String> {
+pub async fn save_capture_copy_from_file(
+    source_path: String,
+    path: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || save_capture_copy_blocking(source_path, path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+pub(crate) fn save_capture_copy_blocking(
+    source_path: String,
+    path: String,
+) -> Result<String, String> {
     let mut path = std::path::PathBuf::from(path);
+    if source_path.ends_with(".gif") {
+        if path.extension().is_none() {
+            path.set_extension("gif");
+        }
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"))
+        {
+            return Err("Expected .gif".into());
+        }
+        let mut src = fs::File::open(&source_path).map_err(|e| e.to_string())?;
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid folder")?)
+            .map_err(|e| e.to_string())?;
+        std::io::copy(&mut src, &mut tmp).map_err(|e| e.to_string())?;
+        tmp.persist(&path).map_err(|e| e.to_string())?;
+        return Ok(path.display().to_string());
+    }
     if path.extension().is_none() {
         path.set_extension("png");
     }
@@ -536,6 +569,10 @@ pub fn save_capture_copy_from_file(source_path: String, path: String) -> Result<
 
 #[tauri::command]
 pub fn open_capture_editor(app: AppHandle, id: String) -> Result<(), String> {
+    if id.starts_with("gif-") {
+        let item = app.state::<Database>().get_activity(&id)?;
+        return crate::gif_capture::existing(&app, item);
+    }
     let database = app.state::<Database>();
     let capture = database.editor_source(&id)?;
     crate::windows::show_capture_editor(&app, &id, &capture.path, capture.width, capture.height)

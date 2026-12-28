@@ -27,6 +27,7 @@ jobs:
       - run: pnpm build
       - run: ./scripts/build_vision_ocr.sh && ./scripts/build_screen_capture_selection.sh
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo test --locked --manifest-path src-tauri/gif-encoder/Cargo.toml
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - run: CORGIBOX_BENCH_QUICK=1 pnpm benchmark:history
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --lib

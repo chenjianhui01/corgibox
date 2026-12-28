@@ -15,7 +15,7 @@ export interface AppInfo {
   logPath: string;
 }
 
-export type CaptureMode = "region" | "window" | "fullscreen" | "long";
+export type CaptureMode = "region" | "window" | "fullscreen" | "long" | "gif";
 
 export interface CaptureRecord {
   id: string;
@@ -29,6 +29,7 @@ export interface CaptureRecord {
 }
 
 export interface ActivityRecord {
+  gif?: import("./lib/gif").GifMeta | null;
   matchPreview?: string | null;
   previewTruncated?: boolean;
   id: string;
@@ -63,7 +64,7 @@ export interface RuntimeDiagnostics {
 
 export interface ActivityQuery {
   sourceApp?: string;
-  contentType?: "text" | "image" | "capture" | "long" | "ocr";
+  contentType?: "text" | "image" | "capture" | "long" | "gif" | "ocr";
   retainedIds?: string[];
   kind?: "capture" | "clipboard";
   favoriteOnly?: boolean;
@@ -283,6 +284,7 @@ export interface ShortcutSettings {
   windowCaptureAlt: string;
   fullscreenCapture: string;
   longCapture: string;
+  gifCapture: string;
   screenshotOcr: string;
   silentScreenshotOcr: string;
 }
@@ -307,6 +309,17 @@ export interface TranslationModelConfig extends LanguagePreferences {
 }
 
 export interface AppSettings {
+  gif?: {
+    maxMiB?:number;pauseKey?:string;
+    fps: number;
+    seconds: number;
+    maxEdge: number;
+    countdown: number;
+    cursor: boolean;
+    preview: boolean;
+    history: boolean;
+    copy: boolean;
+  };
   captureCopy?: boolean;
   ocrCopy?: boolean;
   recordOcrCopies?: boolean;

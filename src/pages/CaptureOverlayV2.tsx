@@ -38,6 +38,8 @@ import {
   prepareOverlayImage,
   type OverlayImage,
   startUnifiedLongCapture,
+  startUnifiedGifCapture,
+  getAppSettings,
   type UnifiedCaptureAction,
   type UnifiedCaptureFrameReadyEvent,
   type UnifiedCaptureIntent,
@@ -48,6 +50,8 @@ import type { EditorTool, WindowPickerWindow } from "../types";
 
 import {
   dragSelection,
+  gifArea,
+  validGifArea,
   handles,
   moveSelection,
   windowAt,
@@ -154,6 +158,41 @@ function OverlaySession({
   const drag = useRef<Drag | null>(null);
   const snapTarget = useRef<Selection | null>(null);
   const [dragging, setDragging] = useState(false);
+  const areaKey =
+    "gif-area-" +
+    displayId +
+    "-" +
+    initial.logicalWidth +
+    "x" +
+    initial.logicalHeight +
+    "-" +
+    initial.scale;
+  const [prior] = useState(() =>
+    intent === "gif"
+      ? validGifArea(localStorage.getItem(areaKey), initial)
+      : null,
+  );
+  const [ratio, setRatio] = useState("free");
+  const [dimensions, setDimensions] = useState({ width: 640, height: 360 });
+  const [gifEdge, setGifEdge] = useState(960);
+  const [gifStart, setGifStart] = useState<{ fps: number; cursor: boolean }>();
+  useEffect(() => {
+    if (intent !== "gif") return;
+    let alive = true;
+    void getAppSettings()
+      .then(({ gif }) => {
+        if (alive) {
+          setGifEdge(gif?.maxEdge ?? 960);
+          setGifStart({ fps: gif?.fps ?? 8, cursor: gif?.cursor ?? true });
+        }
+      })
+      .catch(() => {
+        if (alive) setGifStart({ fps: 8, cursor: true });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [intent]);
   const [claimed, setClaimed] = useState(false);
   const pending = useRef<{
     action: UnifiedCaptureAction;
@@ -311,7 +350,7 @@ function OverlaySession({
   }, [displayId, payload]);
 
   useEffect(() => {
-    if (intent === "region") {
+    if (intent === "region" || intent === "gif") {
       void getUnifiedWindowCandidates(payload.id, displayId)
         .then(setWindowCandidates)
         .catch((error: unknown) => {
@@ -437,6 +476,27 @@ function OverlaySession({
     observer.observe(element);
     return () => observer.disconnect();
   }, [toolbarVisible, editing, editorTool]);
+  const constrainGif = (next: Selection, gesture: Drag) =>
+    intent === "gif" && ratio !== "free"
+      ? gifArea(
+          next,
+          payload,
+          ratio,
+          gesture,
+          ratio === "fixed"
+            ? {
+                width: dimensions.width / payload.scale,
+                height: dimensions.height / payload.scale,
+              }
+            : undefined,
+        )
+      : next;
+  const outputScale = selection
+    ? Math.min(
+        payload.scale,
+        gifEdge / Math.max(selection.width, selection.height),
+      )
+    : 1;
   const toolbarLeft = Math.max(
     8,
     Math.min(selection?.x ?? 8, window.innerWidth - toolbarSize.width - 8),
@@ -448,7 +508,10 @@ function OverlaySession({
       : Math.max(8, (selection?.y ?? 0) - toolbarSize.height - 8);
 
   const adjustable =
-    intent === "region" && !hasEditor && !activeAction && !selectionLocked;
+    (intent === "region" || intent === "gif") &&
+    !hasEditor &&
+    !activeAction &&
+    !selectionLocked;
   const claimSelection = () => {
     if (claimed) return;
     claiming.current = true;
@@ -484,7 +547,10 @@ function OverlaySession({
       return;
     }
     if (selectionLocked || claiming.current) return;
-    if (intent !== "region" || (!selection && !drag.current)) {
+    if (
+      (intent !== "region" && intent !== "gif") ||
+      (!selection && !drag.current)
+    ) {
       await closeUnifiedCaptureOverlay(payload.id);
       return;
     }
@@ -521,10 +587,14 @@ function OverlaySession({
       return;
     }
     if (
-      action === "long" &&
+      (action === "long" || action === "gif") &&
       (hasAnnotations || annotationRef.current?.getShapes().length)
     ) {
-      setActionError(t("请先撤销标注，完成长截图后再添加遮挡或标注"));
+      setActionError(
+        action === "gif"
+          ? t("请先撤销标注，录制不会保留遮挡")
+          : t("请先撤销标注，完成长截图后再添加遮挡或标注"),
+      );
       return;
     }
     pending.current = { action, startedAt: performance.now() };
@@ -561,6 +631,20 @@ function OverlaySession({
     startedAt: number,
   ) => {
     try {
+      if (action === "gif") {
+        try {
+          localStorage.setItem(areaKey, JSON.stringify(selectionOverride));
+        } catch {}
+        if (intent === "gif")
+          await startUnifiedGifCapture(
+            id,
+            displayId,
+            selectionOverride,
+            gifStart ?? { fps: 8, cursor: true },
+          );
+        else await startUnifiedGifCapture(id, displayId, selectionOverride);
+        return;
+      }
       if (action === "long") {
         await startUnifiedLongCapture(id, displayId, selectionOverride);
         return;
@@ -589,6 +673,7 @@ function OverlaySession({
         copy: t("复制"),
         edit: t("编辑"),
         long: t("长截图"),
+        gif: t("GIF 录制"),
         ocr: "OCR",
         pin: t("贴图"),
         save: t("保存"),
@@ -659,7 +744,10 @@ function OverlaySession({
         (event.metaKey && event.key.toLowerCase() === "c" && !event.shiftKey)
       ) {
         event.preventDefault();
-        if (!event.repeat) completeSelection("copy");
+        if (!event.repeat)
+          completeSelection(
+            intent === "gif" && event.key === "Enter" ? "gif" : "copy",
+          );
         return;
       }
       if (!adjustable || event.metaKey || !event.key.startsWith("Arrow"))
@@ -747,7 +835,7 @@ function OverlaySession({
           );
           if (event.altKey || next.width > 3 || next.height > 3)
             snapTarget.current = null;
-          setSelection(next);
+          setSelection(constrainGif(next, drag.current));
         }
       }}
       onPointerUp={(event) => {
@@ -769,7 +857,7 @@ function OverlaySession({
         }
         // 空白处单击或取消手势不应锁住其他屏幕。
         if (adjustable) claimSelection();
-        setSelection(next);
+        setSelection(constrainGif(next, gesture));
         void writeDiagnosticLog(
           "capture",
           `overlay-v2 selection x=${next.x} y=${next.y} width=${next.width} height=${next.height}`,
@@ -785,6 +873,25 @@ function OverlaySession({
         setDragging(false);
       }}
     >
+      {intent === "gif" &&
+        prior &&
+        interactive &&
+        !selection &&
+        !selectionLocked &&
+        !dragging && (
+          <button
+            type="button"
+            className="gif-reuse"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => {
+              claimSelection();
+              setSelection(prior);
+            }}
+          >
+            {t("使用上次选区")} · {Math.round(prior.width * payload.scale)} ×{" "}
+            {Math.round(prior.height * payload.scale)}
+          </button>
+        )}
       {payload?.previewPath && (
         <img
           ref={previewFrame}
@@ -856,7 +963,7 @@ function OverlaySession({
                 !hasEditor &&
                 event.target === event.currentTarget
               )
-                completeSelection("copy");
+                completeSelection(intent === "gif" ? "gif" : "copy");
             }}
             style={{
               pointerEvents:
@@ -930,7 +1037,7 @@ function OverlaySession({
           <div
             ref={toolbarRef}
             hidden={dragging || !claimed}
-            className={`capture-overlay-v2-toolbar${editing ? " is-editing" : ""}`}
+            className={`capture-overlay-v2-toolbar${editing ? " is-editing" : ""}${intent === "gif" ? " gif-controls" : ""}`}
             data-tooltip-placement={toolbarTop < 48 ? "bottom" : "top"}
             style={{
               left: toolbarLeft,
@@ -938,160 +1045,330 @@ function OverlaySession({
             }}
             onPointerDown={(event) => event.stopPropagation()}
           >
-            {editing ? (
+            {intent === "gif" ? (
               <>
+                <span
+                  className="gif-resolution"
+                  title={
+                    t("当前选区") +
+                    " " +
+                    Math.round(selection.width * payload.scale) +
+                    " × " +
+                    Math.round(selection.height * payload.scale)
+                  }
+                >
+                  {t("输出")} {Math.round(selection.width * outputScale)} ×{" "}
+                  {Math.round(selection.height * outputScale)}
+                </span>
+                <select
+                  aria-label={t("选区比例")}
+                  value={ratio}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setRatio(value);
+                    const size = {
+                      width: Math.round(selection.width * payload.scale),
+                      height: Math.round(selection.height * payload.scale),
+                    };
+                    setDimensions(size);
+                    if (value !== "fixed")
+                      setSelection(gifArea(selection, payload, value));
+                  }}
+                >
+                  <option value="free">{t("自由")}</option>
+                  {["16:9", "4:3", "1:1", "9:16"].map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                  <option value="fixed">{t("固定尺寸")}</option>
+                </select>
+                {ratio === "fixed" &&
+                  (["width", "height"] as const).map((k) => (
+                    <input
+                      key={k}
+                      type="number"
+                      min={Math.ceil(5 * payload.scale)}
+                      max={Math.round(
+                        (k === "width"
+                          ? payload.logicalWidth
+                          : payload.logicalHeight) * payload.scale,
+                      )}
+                      aria-label={t(k === "width" ? "宽度" : "高度")}
+                      value={dimensions[k] || ""}
+                      onChange={(e) => {
+                        const value = {
+                          ...dimensions,
+                          [k]: Math.round(
+                            Math.min(
+                              Number(e.target.max),
+                              Math.max(0, Number(e.target.value)),
+                            ),
+                          ),
+                        };
+                        setDimensions(value);
+                        if (
+                          Math.min(value.width, value.height) >=
+                          5 * payload.scale
+                        )
+                          setSelection(
+                            gifArea(selection, payload, "fixed", undefined, {
+                              width: value.width / payload.scale,
+                              height: value.height / payload.scale,
+                            }),
+                          );
+                      }}
+                      onBlur={() =>
+                        setDimensions({
+                          width: Math.round(selection.width * payload.scale),
+                          height: Math.round(selection.height * payload.scale),
+                        })
+                      }
+                    />
+                  ))}
+
+                {gifStart && (
+                  <>
+                    <select
+                      aria-label={t("录制帧率")}
+                      style={{
+                        background: "transparent",
+                        color: "inherit",
+                        border: 0,
+                        fontSize: 12,
+                      }}
+                      value={gifStart.fps}
+                      onChange={(e) =>
+                        setGifStart({
+                          ...gifStart,
+                          fps: Number(e.target.value),
+                        })
+                      }
+                    >
+                      {[5, 8, 10].map((rate) => (
+                        <option key={rate} value={rate}>
+                          {rate} FPS
+                        </option>
+                      ))}
+                    </select>
+                    <label
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        fontSize: 12,
+                        gap: 3,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={gifStart.cursor}
+                        onChange={(e) =>
+                          setGifStart({ ...gifStart, cursor: e.target.checked })
+                        }
+                      />
+                      {t("鼠标")}
+                    </label>
+                  </>
+                )}
                 <button
                   type="button"
-                  aria-label={t("退出编辑")}
-                  data-tooltip={t("退出编辑")}
                   disabled={activeAction !== null}
-                  onClick={() => setEditing(false)}
+                  onClick={() => completeSelection("gif")}
+                  style={{
+                    width: "auto",
+                    paddingInline: 12,
+                    fontWeight: 600,
+                    background: "#c6472e",
+                    color: "white",
+                  }}
                 >
-                  <ChevronLeft size={16} />
+                  {t("开始录制")} ↵
                 </button>
-                <span className="capture-overlay-v2-toolbar-divider" />
-                <AnnotationTools
-                  tool={editorTool}
-                  onSelect={setEditorTool}
-                  style={annotationStyle}
-                  overlay
+                <button
+                  type="button"
+                  aria-label={t("关闭覆盖层")}
                   disabled={activeAction !== null}
-                />
+                  onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
+                >
+                  <X size={16} />
+                </button>
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  aria-label={t("编辑截图")}
-                  data-tooltip={t("编辑截图")}
-                  disabled={activeAction !== null}
-                  onClick={() => {
-                    setActionError("");
-                    setHasEditor(true);
-                    setEditing(true);
-                  }}
-                >
-                  <Pencil size={16} />
-                </button>
-                <span className="capture-overlay-v2-toolbar-divider" />
+                {editing ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={t("退出编辑")}
+                      data-tooltip={t("退出编辑")}
+                      disabled={activeAction !== null}
+                      onClick={() => setEditing(false)}
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <span className="capture-overlay-v2-toolbar-divider" />
+                    <AnnotationTools
+                      tool={editorTool}
+                      onSelect={setEditorTool}
+                      style={annotationStyle}
+                      overlay
+                      disabled={activeAction !== null}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={t("编辑截图")}
+                      data-tooltip={t("编辑截图")}
+                      disabled={activeAction !== null}
+                      onClick={() => {
+                        setActionError("");
+                        setHasEditor(true);
+                        setEditing(true);
+                      }}
+                    >
+                      <Pencil size={16} />
+                    </button>
+                    <span className="capture-overlay-v2-toolbar-divider" />
+                  </>
+                )}
+                <div className="annotation-commands">
+                  {editing && (
+                    <>
+                      <span className="capture-overlay-v2-toolbar-divider" />
+                      <button
+                        type="button"
+                        aria-label={t("删除选中标注")}
+                        data-tooltip={t("删除选中标注")}
+                        disabled={
+                          !hasSelectedAnnotation || activeAction !== null
+                        }
+                        onClick={() => annotationRef.current?.deleteSelected()}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("撤销")}
+                        data-tooltip={t("撤销")}
+                        disabled={undoDepth === 0 || activeAction !== null}
+                        onClick={() => annotationRef.current?.undo()}
+                      >
+                        <Undo2 size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t("重做")}
+                        data-tooltip={t("重做")}
+                        disabled={redoDepth === 0 || activeAction !== null}
+                        onClick={() => annotationRef.current?.redo()}
+                      >
+                        <Redo2 size={16} />
+                      </button>
+                      <span className="capture-overlay-v2-toolbar-divider" />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={t("复制截图")}
+                    data-tooltip={t("复制截图（⌘C / Enter）")}
+                    disabled={
+                      activeAction !== null || (hasEditor && !annotationReady)
+                    }
+                    onClick={() => void completeSelection("copy")}
+                  >
+                    <Copy size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("贴到桌面")}
+                    data-tooltip={t("贴到桌面")}
+                    disabled={
+                      activeAction !== null || (hasEditor && !annotationReady)
+                    }
+                    onClick={() => void completeSelection("pin")}
+                  >
+                    <Pin size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("另存截图")}
+                    data-tooltip={t("另存截图")}
+                    disabled={
+                      activeAction !== null || (hasEditor && !annotationReady)
+                    }
+                    onClick={() => void completeSelection("save")}
+                  >
+                    <Save size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("识别截图文字")}
+                    data-tooltip={t("识别截图文字")}
+                    disabled={
+                      activeAction !== null || (hasEditor && !annotationReady)
+                    }
+                    onClick={() => void completeSelection("ocr")}
+                  >
+                    <ScanText size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("长截图")}
+                    data-tooltip={
+                      hasAnnotations
+                        ? t("请先撤销标注，完成长截图后再标注")
+                        : t("长截图")
+                    }
+                    disabled={
+                      hasAnnotations ||
+                      activeAction !== null ||
+                      (hasEditor && !annotationReady)
+                    }
+                    onClick={() => void completeSelection("long")}
+                  >
+                    <GalleryVerticalEnd size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("GIF 录制")}
+                    data-tooltip={
+                      hasAnnotations
+                        ? t("请先撤销标注，录制不会保留遮挡")
+                        : t("GIF 录制")
+                    }
+                    disabled={
+                      hasAnnotations ||
+                      activeAction !== null ||
+                      (hasEditor && !annotationReady)
+                    }
+                    onClick={() => completeSelection("gif")}
+                    style={{ fontWeight: 700, fontSize: 11 }}
+                  >
+                    GIF
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("翻译截图")}
+                    data-tooltip={t("翻译截图")}
+                    disabled={
+                      activeAction !== null || (hasEditor && !annotationReady)
+                    }
+                    onClick={() => void completeSelection("translate")}
+                  >
+                    <Languages size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("关闭覆盖层")}
+                    data-tooltip={t("关闭覆盖层（Esc）")}
+                    disabled={activeAction !== null}
+                    onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
               </>
             )}
-            <div className="annotation-commands">
-              {editing && (
-                <>
-                  <span className="capture-overlay-v2-toolbar-divider" />
-                  <button
-                    type="button"
-                    aria-label={t("删除选中标注")}
-                    data-tooltip={t("删除选中标注")}
-                    disabled={!hasSelectedAnnotation || activeAction !== null}
-                    onClick={() => annotationRef.current?.deleteSelected()}
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("撤销")}
-                    data-tooltip={t("撤销")}
-                    disabled={undoDepth === 0 || activeAction !== null}
-                    onClick={() => annotationRef.current?.undo()}
-                  >
-                    <Undo2 size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={t("重做")}
-                    data-tooltip={t("重做")}
-                    disabled={redoDepth === 0 || activeAction !== null}
-                    onClick={() => annotationRef.current?.redo()}
-                  >
-                    <Redo2 size={16} />
-                  </button>
-                  <span className="capture-overlay-v2-toolbar-divider" />
-                </>
-              )}
-              <button
-                type="button"
-                aria-label={t("复制截图")}
-                data-tooltip={t("复制截图（⌘C / Enter）")}
-                disabled={
-                  activeAction !== null || (hasEditor && !annotationReady)
-                }
-                onClick={() => void completeSelection("copy")}
-              >
-                <Copy size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("贴到桌面")}
-                data-tooltip={t("贴到桌面")}
-                disabled={
-                  activeAction !== null || (hasEditor && !annotationReady)
-                }
-                onClick={() => void completeSelection("pin")}
-              >
-                <Pin size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("另存截图")}
-                data-tooltip={t("另存截图")}
-                disabled={
-                  activeAction !== null || (hasEditor && !annotationReady)
-                }
-                onClick={() => void completeSelection("save")}
-              >
-                <Save size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("识别截图文字")}
-                data-tooltip={t("识别截图文字")}
-                disabled={
-                  activeAction !== null || (hasEditor && !annotationReady)
-                }
-                onClick={() => void completeSelection("ocr")}
-              >
-                <ScanText size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("长截图")}
-                data-tooltip={
-                  hasAnnotations
-                    ? t("请先撤销标注，完成长截图后再标注")
-                    : t("长截图")
-                }
-                disabled={
-                  hasAnnotations ||
-                  activeAction !== null ||
-                  (hasEditor && !annotationReady)
-                }
-                onClick={() => void completeSelection("long")}
-              >
-                <GalleryVerticalEnd size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("翻译截图")}
-                data-tooltip={t("翻译截图")}
-                disabled={
-                  activeAction !== null || (hasEditor && !annotationReady)
-                }
-                onClick={() => void completeSelection("translate")}
-              >
-                <Languages size={16} />
-              </button>
-              <button
-                type="button"
-                aria-label={t("关闭覆盖层")}
-                data-tooltip={t("关闭覆盖层（Esc）")}
-                disabled={activeAction !== null}
-                onClick={() => void closeUnifiedCaptureOverlay(payload.id)}
-              >
-                <X size={16} />
-              </button>
-            </div>
           </div>
           {actionError && (
             <div

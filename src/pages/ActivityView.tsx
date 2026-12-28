@@ -1,3 +1,5 @@
+import { GifThumbnail } from "../components/GifThumbnail";
+import { formatGifSize } from "../lib/gif";
 import { errorText, t, locale } from "../lib/i18n";
 import { Pagination, usePageSize } from "../components/Pagination";
 import { useHistoryPage } from "../lib/useHistoryPage";
@@ -115,6 +117,7 @@ export function recordTitle(item: ActivityRecord) {
     return ["剪贴板图片", "剪贴板文本"].includes(item.title)
       ? t(item.title)
       : item.title;
+  if (item.mode === "gif") return t("GIF 录制");
   const part = /^长截图（(\d+)\/(\d+)）$/.exec(item.title);
   if (part) return t("长截图（{0}/{1}）", part[1], part[2]);
   return ["截图", "全屏截图", "窗口截图", "长截图", "重复上次区域"].includes(
@@ -222,6 +225,7 @@ function previewSource(item: ActivityRecord): string {
   if (item.previewPath && isTauri()) {
     return convertFileSrc(item.previewPath);
   }
+  if (item.mode === "gif") return "";
   if (item.path && isTauri()) {
     return convertFileSrc(item.path);
   }
@@ -240,6 +244,8 @@ function sourceInitial(item: ActivityRecord): string {
 }
 
 function activitySummary(item: ActivityRecord): string {
+  if (item.gif)
+    return `${item.width} × ${item.height} · ${(item.gif.duration / 1000).toFixed(1)}s · ${formatGifSize(item.gif.bytes)}`;
   if (item.kind === "capture" && item.path === null) {
     return t("标注待渲染，打开编辑器并保存后可复制或识别");
   }
@@ -288,6 +294,8 @@ function ActivityContent({
             {item.previewTruncated && "…"}
           </span>
         </span>
+      ) : item.mode === "gif" ? (
+        <GifThumbnail grid={grid} item={item} poster={image} />
       ) : (
         <span className="activity-thumb">
           {image ? (
@@ -378,7 +386,7 @@ export function ActivityView({
     setMenu({
       id,
       x: Math.max(4, Math.min(x, window.innerWidth - 180)),
-      y: Math.max(4, Math.min(y, window.innerHeight - 250)),
+      y: Math.max(4, Math.min(y, window.innerHeight - 310)),
     });
   useEffect(() => {
     const dismiss = (event: Event) => {
@@ -582,6 +590,28 @@ export function ActivityView({
     setBusyMode(null);
     setStatus(t("截图失败 · ") + errorText(error));
   });
+  const gifCommand = async (item: ActivityRecord, action: string) => {
+    try {
+      if (action === "save") {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const file = await save({
+          defaultPath: item.id + ".gif",
+          filters: [{ name: "GIF", extensions: ["gif"] }],
+        });
+        if (!file) return;
+        await invoke("save_capture_copy_from_file", {
+          sourcePath: item.path,
+          path: file,
+        });
+        setStatus(t("GIF 已保存"));
+      } else {
+        await invoke("gif_file_action", { id: item.id, action });
+        if (action === "copy") setStatus(t("已复制文件"));
+      }
+    } catch (e) {
+      setStatus(errorText(e));
+    }
+  };
   const editCapture = (id: string) =>
     openCaptureEditor(id).catch((e) =>
       setStatus(t("打开编辑器失败：") + errorText(e)),
@@ -617,12 +647,12 @@ export function ActivityView({
     }
   };
 
-  const handleLongCapture = async () => {
-    setBusyMode("long");
+  const handleLongCapture = async (mode: "long" | "gif" = "long") => {
+    setBusyMode(mode);
     setPermissionDenied(false);
     setStatus("");
     try {
-      await startUnifiedCapture("long");
+      await startUnifiedCapture(mode);
     } catch (error) {
       const message = errorText(error);
       if (message.includes("SCREEN_CAPTURE_DENIED")) {
@@ -632,7 +662,9 @@ export function ActivityView({
           setStatus(t("权限提示失败：") + errorText(e)),
         );
       } else {
-        setStatus(t("长截图失败：{0}", message));
+        setStatus(
+          t(mode === "long" ? "长截图失败：{0}" : "GIF 录制失败：{0}", message),
+        );
       }
     } finally {
       setBusyMode(null);
@@ -978,6 +1010,15 @@ export function ActivityView({
             {t("长截图")}
           </button>
           <button
+            className="secondary-button"
+            title={t("GIF 录制")}
+            aria-label={t("GIF 录制")}
+            disabled={busyMode !== null}
+            onClick={() => void handleLongCapture("gif")}
+          >
+            GIF
+          </button>
+          <button
             className="primary-button"
             disabled={busyMode !== null}
             onClick={() => void runCapture("region")}
@@ -1025,6 +1066,7 @@ export function ActivityView({
           {kind !== "clipboard" && (
             <>
               {!kind && <option value="capture">{t("全部截图")}</option>}
+              <option value="gif">GIF</option>
               <option value="long">{t("长图")}</option>
               <option value="ocr">{t("已识别文字")}</option>
             </>
@@ -1177,6 +1219,7 @@ export function ActivityView({
                   image: t("图片"),
                   capture: t("截图"),
                   ocr: t("已识别文字"),
+                  gif: "GIF",
                   long: t("长图"),
                 }[contentType]
               }{" "}
@@ -1539,23 +1582,51 @@ export function ActivityView({
                             <Copy size={15} />
                             {t("复制")}
                           </button>
-                          {item.kind === "capture" && (
+                          {item.mode === "gif" ? (
                             <>
-                              <button onClick={() => void editCapture(item.id)}>
-                                <Pencil size={15} />
-                                {t("标注截图")}
-                              </button>
-                              <button onClick={() => void handleOcr(item)}>
-                                <ScanText size={15} />
-                                {t("识别截图文字")}
+                              <button
+                                onClick={() => void gifCommand(item, "copy")}
+                              >
+                                {t("复制文件")}
                               </button>
                               <button
-                                onClick={() => void handlePinToDesktop(item.id)}
+                                onClick={() => void gifCommand(item, "save")}
                               >
-                                <Pin size={15} />
-                                {t("固定到桌面")}
+                                {t("另存为")}
+                              </button>
+                              <button
+                                onClick={() => void gifCommand(item, "reveal")}
+                              >
+                                {t("在 Finder 中显示")}
+                              </button>
+                              <button onClick={() => void editCapture(item.id)}>
+                                <Eye size={15} />
+                                {t("GIF 预览")}
                               </button>
                             </>
+                          ) : (
+                            item.kind === "capture" && (
+                              <>
+                                <button
+                                  onClick={() => void editCapture(item.id)}
+                                >
+                                  <Pencil size={15} />
+                                  {t("标注截图")}
+                                </button>
+                                <button onClick={() => void handleOcr(item)}>
+                                  <ScanText size={15} />
+                                  {t("识别截图文字")}
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    void handlePinToDesktop(item.id)
+                                  }
+                                >
+                                  <Pin size={15} />
+                                  {t("固定到桌面")}
+                                </button>
+                              </>
+                            )
                           )}
                           <button onClick={() => void handlePin(item)}>
                             <ArrowUpToLine size={15} />

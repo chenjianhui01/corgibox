@@ -1,0 +1,6 @@
+{
+  "identifier": "gif-preview",
+  "description": "在保存或明确丢弃临时动图后关闭预览。",
+  "windows": ["preview-gif-*"],
+  "permissions": ["core:window:allow-destroy"]
+}

@@ -656,124 +656,128 @@ Rust  ghash 0.5.1  ·  Apache-2.0 OR MIT
   [L004] [L095]
   https://crates.io/api/v1/crates/ghash/0.5.1/download
 
+Rust  gif 0.13.3  ·  MIT OR Apache-2.0
+  [L008] [L096]
+  https://crates.io/api/v1/crates/gif/0.13.3/download
+
 Rust  glob 0.3.4  ·  MIT OR Apache-2.0
   [L008] [L028]
   https://crates.io/api/v1/crates/glob/0.3.4/download
 
 Rust  global-hotkey 0.8.0  ·  Apache-2.0 OR MIT
-  [L008] [L096] [L097]
+  [L008] [L097] [L098]
   https://crates.io/api/v1/crates/global-hotkey/0.8.0/download
 
 Rust  half 2.7.1  ·  MIT OR Apache-2.0
-  [L015] [L098]
+  [L015] [L099]
   https://crates.io/api/v1/crates/half/2.7.1/download
 
 Rust  hashbrown 0.12.3  ·  MIT OR Apache-2.0
-  [L008] [L099]
+  [L008] [L100]
   https://crates.io/api/v1/crates/hashbrown/0.12.3/download
 
 Rust  hashbrown 0.14.5  ·  MIT OR Apache-2.0
-  [L008] [L099]
+  [L008] [L100]
   https://crates.io/api/v1/crates/hashbrown/0.14.5/download
 
 Rust  hashbrown 0.17.1  ·  MIT OR Apache-2.0
-  [L008] [L099]
+  [L008] [L100]
   https://crates.io/api/v1/crates/hashbrown/0.17.1/download
 
 Rust  hashlink 0.9.1  ·  MIT OR Apache-2.0
-  [L026] [L100]
+  [L026] [L101]
   https://crates.io/api/v1/crates/hashlink/0.9.1/download
 
 Rust  heck 0.5.0  ·  MIT OR Apache-2.0
-  [L008] [L101]
+  [L008] [L102]
   https://crates.io/api/v1/crates/heck/0.5.0/download
 
 Rust  hex 0.4.3  ·  MIT OR Apache-2.0
-  [L056] [L102]
+  [L056] [L103]
   https://crates.io/api/v1/crates/hex/0.4.3/download
 
 Rust  html5ever 0.39.0  ·  MIT OR Apache-2.0
-  [L008] [L103]
+  [L008] [L104]
   https://crates.io/api/v1/crates/html5ever/0.39.0/download
 
 Rust  http 1.5.0  ·  MIT OR Apache-2.0
-  [L104] [L105]
+  [L105] [L106]
   https://crates.io/api/v1/crates/http/1.5.0/download
 
 Rust  http-body 1.1.0  ·  MIT
-  [L106]
+  [L107]
   https://crates.io/api/v1/crates/http-body/1.1.0/download
 
 Rust  http-body-util 0.1.5  ·  MIT
-  [L106]
+  [L107]
   https://crates.io/api/v1/crates/http-body-util/0.1.5/download
 
 Rust  http-range 0.1.6  ·  MIT
-  [L107]
+  [L108]
   https://crates.io/api/v1/crates/http-range/0.1.6/download
 
 Rust  httparse 1.10.1  ·  MIT OR Apache-2.0
-  [L008] [L108]
+  [L008] [L109]
   https://crates.io/api/v1/crates/httparse/1.10.1/download
 
 Rust  hyper 1.12.0  ·  MIT
-  [L109]
+  [L110]
   https://crates.io/api/v1/crates/hyper/1.12.0/download
 
 Rust  hyper-rustls 0.27.10  ·  Apache-2.0 OR ISC OR MIT
-  [L008] [L110] [L111]
+  [L008] [L111] [L112]
   https://crates.io/api/v1/crates/hyper-rustls/0.27.10/download
 
 Rust  hyper-util 0.1.21  ·  MIT
-  [L112]
+  [L113]
   https://crates.io/api/v1/crates/hyper-util/0.1.21/download
 
 Rust  iana-time-zone 0.1.65  ·  MIT OR Apache-2.0
-  [L113] [L114]
+  [L114] [L115]
   https://crates.io/api/v1/crates/iana-time-zone/0.1.65/download
 
 Rust  ico 0.6.0  ·  MIT
-  [L115]
+  [L116]
   https://crates.io/api/v1/crates/ico/0.6.0/download
 
 Rust  icu_collections 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_collections/2.4.0/download
 
 Rust  icu_locale_core 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_locale_core/2.4.0/download
 
 Rust  icu_normalizer 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_normalizer/2.4.0/download
 
 Rust  icu_normalizer_data 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_normalizer_data/2.4.0/download
 
 Rust  icu_properties 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_properties/2.4.0/download
 
 Rust  icu_properties_data 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_properties_data/2.4.0/download
 
 Rust  icu_provider 2.4.0  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/icu_provider/2.4.0/download
 
 Rust  ident_case 1.0.1  ·  MIT/Apache-2.0
-  [L098]
+  [L099]
   https://crates.io/api/v1/crates/ident_case/1.0.1/download
 
 Rust  idna 1.1.0  ·  MIT OR Apache-2.0
-  [L008] [L117]
+  [L008] [L118]
   https://crates.io/api/v1/crates/idna/1.1.0/download
 
 Rust  idna_adapter 1.2.2  ·  Apache-2.0 OR MIT
-  [L008] [L118]
+  [L008] [L119]
   https://crates.io/api/v1/crates/idna_adapter/1.2.2/download
 
 Rust  image 0.25.10  ·  MIT OR Apache-2.0
@@ -781,23 +785,23 @@ Rust  image 0.25.10  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/image/0.25.10/download
 
 Rust  indexmap 1.9.3  ·  Apache-2.0 OR MIT
-  [L008] [L119]
+  [L008] [L120]
   https://crates.io/api/v1/crates/indexmap/1.9.3/download
 
 Rust  indexmap 2.14.2  ·  Apache-2.0 OR MIT
-  [L008] [L119]
+  [L008] [L120]
   https://crates.io/api/v1/crates/indexmap/2.14.2/download
 
 Rust  infer 0.22.0  ·  MIT
-  [L120]
+  [L121]
   https://crates.io/api/v1/crates/infer/0.22.0/download
 
 Rust  inout 0.1.4  ·  MIT OR Apache-2.0
-  [L004] [L121]
+  [L004] [L122]
   https://crates.io/api/v1/crates/inout/0.1.4/download
 
 Rust  ipnet 2.12.2  ·  MIT OR Apache-2.0
-  [L122] [L123]
+  [L123] [L124]
   https://crates.io/api/v1/crates/ipnet/2.12.2/download
 
 Rust  itoa 1.0.19  ·  MIT OR Apache-2.0
@@ -817,39 +821,39 @@ Rust  jobserver 0.1.35  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/jobserver/0.1.35/download
 
 Rust  json-patch 4.2.0  ·  MIT/Apache-2.0
-  [L056] [L124]
+  [L056] [L125]
   https://crates.io/api/v1/crates/json-patch/4.2.0/download
 
 Rust  jsonptr 0.7.1  ·  MIT OR Apache-2.0
-  [L125] [L126]
+  [L126] [L127]
   https://crates.io/api/v1/crates/jsonptr/0.7.1/download
 
 Rust  keyboard-types 0.7.0  ·  MIT OR Apache-2.0
-  [L008] [L127]
+  [L008] [L128]
   https://crates.io/api/v1/crates/keyboard-types/0.7.0/download
 
 Rust  keyboard-types 0.8.3  ·  MIT OR Apache-2.0
-  [L008] [L127]
+  [L008] [L128]
   https://crates.io/api/v1/crates/keyboard-types/0.8.3/download
 
 Rust  keyring 3.6.3  ·  MIT OR Apache-2.0
-  [L128] [L129]
+  [L129] [L130]
   https://crates.io/api/v1/crates/keyring/3.6.3/download
 
 Rust  libc 0.2.191  ·  MIT OR Apache-2.0
-  [L014] [L130]
+  [L014] [L131]
   https://crates.io/api/v1/crates/libc/0.2.191/download
 
 Rust  libsqlite3-sys 0.30.1  ·  MIT
-  [L131] [L132]
+  [L132] [L133]
   https://crates.io/api/v1/crates/libsqlite3-sys/0.30.1/download
 
 Rust  litemap 0.8.3  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/litemap/0.8.3/download
 
 Rust  lock_api 0.4.14  ·  MIT OR Apache-2.0
-  [L008] [L133]
+  [L008] [L134]
   https://crates.io/api/v1/crates/lock_api/0.4.14/download
 
 Rust  log 0.4.35  ·  MIT OR Apache-2.0
@@ -857,11 +861,11 @@ Rust  log 0.4.35  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/log/0.4.35/download
 
 Rust  lru-slab 0.1.3  ·  MIT OR Apache-2.0 OR Zlib
-  [L074] [L134] [L135]
+  [L074] [L135] [L136]
   https://crates.io/api/v1/crates/lru-slab/0.1.3/download
 
 Rust  markup5ever 0.39.0  ·  MIT OR Apache-2.0
-  [L008] [L103]
+  [L008] [L104]
   https://crates.io/api/v1/crates/markup5ever/0.39.0/download
 
 Rust  memchr 2.8.3  ·  Unlicense OR MIT
@@ -869,39 +873,39 @@ Rust  memchr 2.8.3  ·  Unlicense OR MIT
   https://crates.io/api/v1/crates/memchr/2.8.3/download
 
 Rust  mime 0.3.18  ·  MIT OR Apache-2.0
-  [L008] [L136]
+  [L008] [L137]
   https://crates.io/api/v1/crates/mime/0.3.18/download
 
 Rust  miniz_oxide 0.8.9  ·  MIT OR Zlib OR Apache-2.0
-  [L137] [L015] [L138] [L139]
+  [L138] [L015] [L139] [L140]
   https://crates.io/api/v1/crates/miniz_oxide/0.8.9/download
 
 Rust  miniz_oxide 0.9.1  ·  MIT OR Zlib OR Apache-2.0
-  [L137] [L015] [L138] [L139]
+  [L138] [L015] [L139] [L140]
   https://crates.io/api/v1/crates/miniz_oxide/0.9.1/download
 
 Rust  mio 1.2.5  ·  MIT
-  [L140]
+  [L141]
   https://crates.io/api/v1/crates/mio/1.2.5/download
 
 Rust  moxcms 0.8.1  ·  BSD-3-Clause OR Apache-2.0
-  [L141] [L142]
+  [L142] [L143]
   https://crates.io/api/v1/crates/moxcms/0.8.1/download
 
 Rust  muda 0.20.0  ·  Apache-2.0 OR MIT
-  [L008] [L096] [L143]
+  [L008] [L097] [L144]
   https://crates.io/api/v1/crates/muda/0.20.0/download
 
 Rust  new_debug_unreachable 1.0.6  ·  MIT
-  [L144]
+  [L145]
   https://crates.io/api/v1/crates/new_debug_unreachable/1.0.6/download
 
 Rust  nix 0.31.4  ·  MIT
-  [L145]
+  [L146]
   https://crates.io/api/v1/crates/nix/0.31.4/download
 
 Rust  num-conv 0.2.2  ·  MIT OR Apache-2.0
-  [L015] [L146]
+  [L015] [L147]
   https://crates.io/api/v1/crates/num-conv/0.2.2/download
 
 Rust  num-traits 0.2.19  ·  MIT OR Apache-2.0
@@ -981,47 +985,47 @@ Rust  once_cell 1.21.4  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/once_cell/1.21.4/download
 
 Rust  opaque-debug 0.3.1  ·  MIT OR Apache-2.0
-  [L004] [L147]
+  [L004] [L148]
   https://crates.io/api/v1/crates/opaque-debug/0.3.1/download
 
 Rust  option-ext 0.2.0  ·  MPL-2.0
-  [L148]
+  [L149]
   https://crates.io/api/v1/crates/option-ext/0.2.0/download
 
 Rust  os_info 3.15.0  ·  MIT
-  [L149]
+  [L150]
   https://crates.io/api/v1/crates/os_info/3.15.0/download
 
 Rust  parking_lot 0.12.5  ·  MIT OR Apache-2.0
-  [L008] [L133]
+  [L008] [L134]
   https://crates.io/api/v1/crates/parking_lot/0.12.5/download
 
 Rust  parking_lot_core 0.9.12  ·  MIT OR Apache-2.0
-  [L008] [L133]
+  [L008] [L134]
   https://crates.io/api/v1/crates/parking_lot_core/0.9.12/download
 
 Rust  percent-encoding 2.3.2  ·  MIT OR Apache-2.0
-  [L008] [L117]
+  [L008] [L118]
   https://crates.io/api/v1/crates/percent-encoding/2.3.2/download
 
 Rust  phf 0.13.1  ·  MIT
-  [L150]
+  [L151]
   https://crates.io/api/v1/crates/phf/0.13.1/download
 
 Rust  phf_codegen 0.13.1  ·  MIT
-  [L150]
+  [L151]
   https://crates.io/api/v1/crates/phf_codegen/0.13.1/download
 
 Rust  phf_generator 0.13.1  ·  MIT
-  [L150]
+  [L151]
   https://crates.io/api/v1/crates/phf_generator/0.13.1/download
 
 Rust  phf_macros 0.13.1  ·  MIT
-  [L150]
+  [L151]
   https://crates.io/api/v1/crates/phf_macros/0.13.1/download
 
 Rust  phf_shared 0.13.1  ·  MIT
-  [L150]
+  [L151]
   https://crates.io/api/v1/crates/phf_shared/0.13.1/download
 
 Rust  pin-project-lite 0.2.17  ·  Apache-2.0 OR MIT
@@ -1033,31 +1037,31 @@ Rust  pkg-config 0.3.34  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/pkg-config/0.3.34/download
 
 Rust  plist 1.10.3  ·  MIT
-  [L151]
+  [L152]
   https://crates.io/api/v1/crates/plist/1.10.3/download
 
 Rust  png 0.18.1  ·  MIT OR Apache-2.0
-  [L008] [L152]
+  [L008] [L153]
   https://crates.io/api/v1/crates/png/0.18.1/download
 
 Rust  polyval 0.6.2  ·  Apache-2.0 OR MIT
-  [L004] [L153]
+  [L004] [L154]
   https://crates.io/api/v1/crates/polyval/0.6.2/download
 
 Rust  potential_utf 0.1.6  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/potential_utf/0.1.6/download
 
 Rust  powerfmt 0.2.1  ·  MIT OR Apache-2.0
-  [L154] [L155]
+  [L155] [L156]
   https://crates.io/api/v1/crates/powerfmt/0.2.1/download
 
 Rust  ppv-lite86 0.2.21  ·  MIT OR Apache-2.0
-  [L156] [L157]
+  [L157] [L158]
   https://crates.io/api/v1/crates/ppv-lite86/0.2.21/download
 
 Rust  precomputed-hash 0.1.1  ·  MIT
-  [L158]
+  [L159]
   https://crates.io/api/v1/crates/precomputed-hash/0.1.1/download
 
 Rust  proc-macro2 1.0.107  ·  MIT OR Apache-2.0
@@ -1065,27 +1069,27 @@ Rust  proc-macro2 1.0.107  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/proc-macro2/1.0.107/download
 
 Rust  pxfm 0.1.30  ·  BSD-3-Clause OR Apache-2.0
-  [L141] [L142]
+  [L142] [L143]
   https://crates.io/api/v1/crates/pxfm/0.1.30/download
 
 Rust  quick-error 2.0.1  ·  MIT/Apache-2.0
-  [L056] [L159]
+  [L056] [L160]
   https://crates.io/api/v1/crates/quick-error/2.0.1/download
 
 Rust  quick-xml 0.42.0  ·  MIT
-  [L160]
+  [L161]
   https://crates.io/api/v1/crates/quick-xml/0.42.0/download
 
 Rust  quinn 0.11.12  ·  MIT OR Apache-2.0
-  [L074] [L161]
+  [L074] [L162]
   https://crates.io/api/v1/crates/quinn/0.11.12/download
 
 Rust  quinn-proto 0.11.19  ·  MIT OR Apache-2.0
-  [L074] [L161]
+  [L074] [L162]
   https://crates.io/api/v1/crates/quinn-proto/0.11.19/download
 
 Rust  quinn-udp 0.5.16  ·  MIT OR Apache-2.0
-  [L074] [L161]
+  [L074] [L162]
   https://crates.io/api/v1/crates/quinn-udp/0.5.16/download
 
 Rust  quote 1.0.47  ·  MIT OR Apache-2.0
@@ -1093,31 +1097,31 @@ Rust  quote 1.0.47  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/quote/1.0.47/download
 
 Rust  rand 0.10.4  ·  MIT OR Apache-2.0
-  [L162] [L163] [L164]
+  [L163] [L164] [L165]
   https://crates.io/api/v1/crates/rand/0.10.4/download
 
 Rust  rand 0.8.8  ·  MIT OR Apache-2.0
-  [L162] [L163] [L164]
+  [L163] [L164] [L165]
   https://crates.io/api/v1/crates/rand/0.8.8/download
 
 Rust  rand_chacha 0.3.1  ·  MIT OR Apache-2.0
-  [L162] [L091] [L164]
+  [L163] [L091] [L165]
   https://crates.io/api/v1/crates/rand_chacha/0.3.1/download
 
 Rust  rand_core 0.10.1  ·  MIT OR Apache-2.0
-  [L165] [L166] [L167]
+  [L166] [L167] [L168]
   https://crates.io/api/v1/crates/rand_core/0.10.1/download
 
 Rust  rand_core 0.6.4  ·  MIT OR Apache-2.0
-  [L162] [L166] [L164]
+  [L163] [L167] [L165]
   https://crates.io/api/v1/crates/rand_core/0.6.4/download
 
 Rust  rand_pcg 0.10.2  ·  MIT OR Apache-2.0
-  [L162] [L166] [L168]
+  [L163] [L167] [L169]
   https://crates.io/api/v1/crates/rand_pcg/0.10.2/download
 
 Rust  raw-window-handle 0.6.2  ·  MIT OR Apache-2.0 OR Zlib
-  [L015] [L169] [L170]
+  [L015] [L170] [L171]
   https://crates.io/api/v1/crates/raw-window-handle/0.6.2/download
 
 Rust  ref-cast 1.0.27  ·  MIT OR Apache-2.0
@@ -1137,23 +1141,23 @@ Rust  regex-automata 0.4.18  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/regex-automata/0.4.18/download
 
 Rust  regex-syntax 0.8.11  ·  MIT OR Apache-2.0
-  [L008] [L028] [L171]
+  [L008] [L028] [L172]
   https://crates.io/api/v1/crates/regex-syntax/0.8.11/download
 
 Rust  reqwest 0.13.5  ·  MIT OR Apache-2.0
-  [L172] [L173]
+  [L173] [L174]
   https://crates.io/api/v1/crates/reqwest/0.13.5/download
 
 Rust  rfd 0.17.2  ·  MIT
-  [L174] [L175]
+  [L175] [L176]
   https://crates.io/api/v1/crates/rfd/0.17.2/download
 
 Rust  ring 0.17.14  ·  Apache-2.0 AND ISC
-  [L176] [L177] [L178] [L008] [L179] [L180]
+  [L177] [L178] [L179] [L008] [L180] [L181]
   https://crates.io/api/v1/crates/ring/0.17.14/download
 
 Rust  rusqlite 0.32.1  ·  MIT
-  [L131]
+  [L132]
   https://crates.io/api/v1/crates/rusqlite/0.32.1/download
 
 Rust  rustc-hash 2.1.3  ·  Apache-2.0 OR MIT
@@ -1161,59 +1165,59 @@ Rust  rustc-hash 2.1.3  ·  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/rustc-hash/2.1.3/download
 
 Rust  rustc_version 0.4.1  ·  MIT OR Apache-2.0
-  [L008] [L133]
+  [L008] [L134]
   https://crates.io/api/v1/crates/rustc_version/0.4.1/download
 
 Rust  rustix 1.1.6  ·  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
-  [L181] [L008] [L182] [L003]
+  [L182] [L008] [L183] [L003]
   https://crates.io/api/v1/crates/rustix/1.1.6/download
 
 Rust  rustls 0.23.46  ·  Apache-2.0 OR ISC OR MIT
-  [L008] [L110] [L111]
+  [L008] [L111] [L112]
   https://crates.io/api/v1/crates/rustls/0.23.46/download
 
 Rust  rustls-pki-types 1.16.0  ·  MIT OR Apache-2.0
-  [L183] [L184]
+  [L184] [L185]
   https://crates.io/api/v1/crates/rustls-pki-types/1.16.0/download
 
 Rust  rustls-platform-verifier 0.7.1  ·  MIT OR Apache-2.0
-  [L074] [L185]
+  [L074] [L186]
   https://crates.io/api/v1/crates/rustls-platform-verifier/0.7.1/download
 
 Rust  rustls-webpki 0.103.17  ·  ISC
-  [L186]
+  [L187]
   https://crates.io/api/v1/crates/rustls-webpki/0.103.17/download
 
 Rust  same-file 1.0.6  ·  Unlicense/MIT
-  [L010] [L187] [L012]
+  [L010] [L188] [L012]
   https://crates.io/api/v1/crates/same-file/1.0.6/download
 
 Rust  schemars 0.8.22  ·  MIT
-  [L188]
+  [L189]
   https://crates.io/api/v1/crates/schemars/0.8.22/download
 
 Rust  schemars 0.9.0  ·  MIT
-  [L188]
+  [L189]
   https://crates.io/api/v1/crates/schemars/0.9.0/download
 
 Rust  schemars 1.2.3  ·  MIT
-  [L188]
+  [L189]
   https://crates.io/api/v1/crates/schemars/1.2.3/download
 
 Rust  schemars_derive 0.8.22  ·  MIT
-  [L188]
+  [L189]
   https://crates.io/api/v1/crates/schemars_derive/0.8.22/download
 
 Rust  scopeguard 1.2.0  ·  MIT OR Apache-2.0
-  [L008] [L189]
+  [L008] [L190]
   https://crates.io/api/v1/crates/scopeguard/1.2.0/download
 
 Rust  security-framework 3.7.0  ·  MIT OR Apache-2.0
-  [L008] [L190] [L191]
+  [L008] [L191] [L192]
   https://crates.io/api/v1/crates/security-framework/3.7.0/download
 
 Rust  security-framework-sys 2.17.0  ·  MIT OR Apache-2.0
-  [L008] [L190]
+  [L008] [L191]
   https://crates.io/api/v1/crates/security-framework-sys/2.17.0/download
 
 Rust  selectors 0.38.0  ·  MPL-2.0
@@ -1253,23 +1257,23 @@ Rust  serde_repr 0.1.21  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/serde_repr/0.1.21/download
 
 Rust  serde_spanned 1.1.3  ·  MIT OR Apache-2.0
-  [L192] [L193]
+  [L193] [L194]
   https://crates.io/api/v1/crates/serde_spanned/1.1.3/download
 
 Rust  serde_with 3.24.0  ·  MIT OR Apache-2.0
-  [L008] [L194]
+  [L008] [L195]
   https://crates.io/api/v1/crates/serde_with/3.24.0/download
 
 Rust  serde_with_macros 3.24.0  ·  MIT OR Apache-2.0
-  [L008] [L194]
+  [L008] [L195]
   https://crates.io/api/v1/crates/serde_with_macros/3.24.0/download
 
 Rust  serialize-to-javascript 0.1.2  ·  MIT OR Apache-2.0
-  [L074] [L195]
+  [L074] [L196]
   https://crates.io/api/v1/crates/serialize-to-javascript/0.1.2/download
 
 Rust  serialize-to-javascript-impl 0.1.2  ·  MIT OR Apache-2.0
-  [L074] [L195]
+  [L074] [L196]
   https://crates.io/api/v1/crates/serialize-to-javascript-impl/0.1.2/download
 
 Rust  servo_arc 0.4.3  ·  MIT OR Apache-2.0
@@ -1277,31 +1281,31 @@ Rust  servo_arc 0.4.3  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/servo_arc/0.4.3/download
 
 Rust  sha2 0.10.9  ·  MIT OR Apache-2.0
-  [L004] [L196]
+  [L004] [L197]
   https://crates.io/api/v1/crates/sha2/0.10.9/download
 
 Rust  shlex 2.0.1  ·  MIT OR Apache-2.0
-  [L197] [L198]
+  [L198] [L199]
   https://crates.io/api/v1/crates/shlex/2.0.1/download
 
 Rust  simd-adler32 0.3.10  ·  MIT
-  [L199]
+  [L200]
   https://crates.io/api/v1/crates/simd-adler32/0.3.10/download
 
 Rust  siphasher 1.0.4  ·  MIT OR Apache-2.0
-  [L200] [L074] [L201]
+  [L201] [L074] [L202]
   https://crates.io/api/v1/crates/siphasher/1.0.4/download
 
 Rust  slab 0.4.12  ·  MIT
-  [L202]
+  [L203]
   https://crates.io/api/v1/crates/slab/0.4.12/download
 
 Rust  smallvec 1.16.5  ·  MIT OR Apache-2.0
-  [L008] [L203]
+  [L008] [L204]
   https://crates.io/api/v1/crates/smallvec/1.16.5/download
 
 Rust  smappservice-rs 0.1.3  ·  MIT
-  [L204]
+  [L205]
   https://crates.io/api/v1/crates/smappservice-rs/0.1.3/download
 
 Rust  socket2 0.6.5  ·  MIT OR Apache-2.0
@@ -1309,11 +1313,11 @@ Rust  socket2 0.6.5  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/socket2/0.6.5/download
 
 Rust  stable_deref_trait 1.2.1  ·  MIT OR Apache-2.0
-  [L008] [L205]
+  [L008] [L206]
   https://crates.io/api/v1/crates/stable_deref_trait/1.2.1/download
 
 Rust  static_vcruntime 3.0.0  ·  MIT OR Apache-2.0 OR Zlib
-  [L206] [L037] [L207] [L208] [L015]
+  [L207] [L037] [L208] [L209] [L015]
   https://crates.io/api/v1/crates/static_vcruntime/3.0.0/download
 
 Rust  string_cache 0.9.0  ·  MIT OR Apache-2.0
@@ -1325,15 +1329,15 @@ Rust  string_cache_codegen 0.6.1  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/string_cache_codegen/0.6.1/download
 
 Rust  strsim 0.11.1  ·  MIT
-  [L209]
+  [L210]
   https://crates.io/api/v1/crates/strsim/0.11.1/download
 
 Rust  subtle 2.6.1  ·  BSD-3-Clause
-  [L210]
+  [L211]
   https://crates.io/api/v1/crates/subtle/2.6.1/download
 
 Rust  swift-rs 1.0.9  ·  MIT OR Apache-2.0
-  [L211] [L212]
+  [L212] [L213]
   https://crates.io/api/v1/crates/swift-rs/1.0.9/download
 
 Rust  syn 2.0.119  ·  MIT OR Apache-2.0
@@ -1349,83 +1353,83 @@ Rust  sync_wrapper 1.0.2  ·  Apache-2.0
   https://crates.io/api/v1/crates/sync_wrapper/1.0.2/download
 
 Rust  synstructure 0.14.0  ·  MIT
-  [L213]
+  [L214]
   https://crates.io/api/v1/crates/synstructure/0.14.0/download
 
 Rust  system-configuration 0.7.0  ·  MIT OR Apache-2.0
-  [L008] [L214]
+  [L008] [L215]
   https://crates.io/api/v1/crates/system-configuration/0.7.0/download
 
 Rust  system-configuration-sys 0.6.0  ·  MIT OR Apache-2.0
-  [L008] [L214]
+  [L008] [L215]
   https://crates.io/api/v1/crates/system-configuration-sys/0.6.0/download
 
 Rust  tao 0.37.2  ·  Apache-2.0
-  [L056] [L215]
+  [L056] [L216]
   https://crates.io/api/v1/crates/tao/0.37.2/download
 
 Rust  tauri 2.12.5  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri/2.12.5/download
 
 Rust  tauri-build 2.7.4  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri-build/2.7.4/download
 
 Rust  tauri-codegen 2.7.4  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri-codegen/2.7.4/download
 
 Rust  tauri-macros 2.7.4  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri-macros/2.7.4/download
 
 Rust  tauri-plugin 2.7.2  ·  Apache-2.0 OR MIT
-  [L216] [L015]
+  [L217] [L015]
   https://crates.io/api/v1/crates/tauri-plugin/2.7.2/download
 
 Rust  tauri-plugin-autostart 2.7.0  ·  Apache-2.0 OR MIT
-  [L217] [L015] [L216]
+  [L218] [L015] [L217]
   https://crates.io/api/v1/crates/tauri-plugin-autostart/2.7.0/download
 
 Rust  tauri-plugin-dialog 2.8.4  ·  Apache-2.0 OR MIT
-  [L217] [L015] [L216]
+  [L218] [L015] [L217]
   https://crates.io/api/v1/crates/tauri-plugin-dialog/2.8.4/download
 
 Rust  tauri-plugin-fs 2.7.1  ·  Apache-2.0 OR MIT
-  [L217] [L015] [L216]
+  [L218] [L015] [L217]
   https://crates.io/api/v1/crates/tauri-plugin-fs/2.7.1/download
 
 Rust  tauri-plugin-global-shortcut 2.4.1  ·  Apache-2.0 OR MIT
-  [L217] [L015] [L216]
+  [L218] [L015] [L217]
   https://crates.io/api/v1/crates/tauri-plugin-global-shortcut/2.4.1/download
 
 Rust  tauri-plugin-single-instance 2.5.5  ·  Apache-2.0 OR MIT
-  [L217] [L015] [L218]
+  [L218] [L015] [L219]
   https://crates.io/api/v1/crates/tauri-plugin-single-instance/2.5.5/download
 
 Rust  tauri-runtime 2.12.2  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri-runtime/2.12.2/download
 
 Rust  tauri-runtime-wry 2.12.3  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri-runtime-wry/2.12.3/download
 
 Rust  tauri-utils 2.10.2  ·  Apache-2.0 OR MIT
-  [L015] [L216]
+  [L015] [L217]
   https://crates.io/api/v1/crates/tauri-utils/2.10.2/download
 
 Rust  tauri-winres 0.3.7  ·  MIT
-  [L219]
+  [L220]
   https://crates.io/api/v1/crates/tauri-winres/0.3.7/download
 
 Rust  tempfile 3.27.0  ·  MIT OR Apache-2.0
-  [L008] [L220]
+  [L008] [L221]
   https://crates.io/api/v1/crates/tempfile/3.27.0/download
 
 Rust  tendril 0.5.1  ·  MIT OR Apache-2.0
-  [L008] [L221]
+  [L008] [L222]
   https://crates.io/api/v1/crates/tendril/0.5.1/download
 
 Rust  thiserror 2.0.21  ·  MIT OR Apache-2.0
@@ -1437,23 +1441,23 @@ Rust  thiserror-impl 2.0.21  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/thiserror-impl/2.0.21/download
 
 Rust  tiff 0.11.3  ·  MIT
-  [L222] [L223]
+  [L223] [L224]
   https://crates.io/api/v1/crates/tiff/0.11.3/download
 
 Rust  time 0.3.55  ·  MIT OR Apache-2.0
-  [L015] [L224]
+  [L015] [L225]
   https://crates.io/api/v1/crates/time/0.3.55/download
 
 Rust  time-core 0.1.9  ·  MIT OR Apache-2.0
-  [L015] [L224]
+  [L015] [L225]
   https://crates.io/api/v1/crates/time-core/0.1.9/download
 
 Rust  time-macros 0.2.32  ·  MIT OR Apache-2.0
-  [L015] [L224]
+  [L015] [L225]
   https://crates.io/api/v1/crates/time-macros/0.2.32/download
 
 Rust  tinystr 0.8.5  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/tinystr/0.8.5/download
 
 Rust  tinyvec 1.13.3  ·  Zlib OR Apache-2.0 OR MIT
@@ -1461,67 +1465,67 @@ Rust  tinyvec 1.13.3  ·  Zlib OR Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tinyvec/1.13.3/download
 
 Rust  tokio 1.54.1  ·  MIT
-  [L225]
+  [L226]
   https://crates.io/api/v1/crates/tokio/1.54.1/download
 
 Rust  tokio-rustls 0.26.6  ·  MIT OR Apache-2.0
-  [L226] [L227]
+  [L227] [L228]
   https://crates.io/api/v1/crates/tokio-rustls/0.26.6/download
 
 Rust  tokio-util 0.7.20  ·  MIT
-  [L225]
+  [L226]
   https://crates.io/api/v1/crates/tokio-util/0.7.20/download
 
 Rust  toml 1.2.1+spec-1.1.0  ·  MIT OR Apache-2.0
-  [L192] [L193]
+  [L193] [L194]
   https://crates.io/api/v1/crates/toml/1.2.1+spec-1.1.0/download
 
 Rust  toml_datetime 1.1.3+spec-1.1.0  ·  MIT OR Apache-2.0
-  [L192] [L193]
+  [L193] [L194]
   https://crates.io/api/v1/crates/toml_datetime/1.1.3+spec-1.1.0/download
 
 Rust  toml_parser 1.1.5+spec-1.1.0  ·  MIT OR Apache-2.0
-  [L192] [L193]
+  [L193] [L194]
   https://crates.io/api/v1/crates/toml_parser/1.1.5+spec-1.1.0/download
 
 Rust  toml_writer 1.2.0+spec-1.1.0  ·  MIT OR Apache-2.0
-  [L192] [L193]
+  [L193] [L194]
   https://crates.io/api/v1/crates/toml_writer/1.2.0+spec-1.1.0/download
 
 Rust  tower 0.5.3  ·  MIT
-  [L228]
+  [L229]
   https://crates.io/api/v1/crates/tower/0.5.3/download
 
 Rust  tower-http 0.6.11  ·  MIT
-  [L229]
+  [L230]
   https://crates.io/api/v1/crates/tower-http/0.6.11/download
 
 Rust  tower-layer 0.3.3  ·  MIT
-  [L228]
+  [L229]
   https://crates.io/api/v1/crates/tower-layer/0.3.3/download
 
 Rust  tower-service 0.3.3  ·  MIT
-  [L228]
+  [L229]
   https://crates.io/api/v1/crates/tower-service/0.3.3/download
 
 Rust  tracing 0.1.44  ·  MIT
-  [L230]
+  [L231]
   https://crates.io/api/v1/crates/tracing/0.1.44/download
 
 Rust  tracing-attributes 0.1.31  ·  MIT
-  [L230]
+  [L231]
   https://crates.io/api/v1/crates/tracing-attributes/0.1.31/download
 
 Rust  tracing-core 0.1.36  ·  MIT
-  [L230] [L231]
+  [L231] [L232]
   https://crates.io/api/v1/crates/tracing-core/0.1.36/download
 
 Rust  tray-icon 0.25.1  ·  MIT OR Apache-2.0
-  [L008] [L096] [L232]
+  [L008] [L097] [L233]
   https://crates.io/api/v1/crates/tray-icon/0.25.1/download
 
 Rust  try-lock 0.2.5  ·  MIT
-  [L233]
+  [L234]
   https://crates.io/api/v1/crates/try-lock/0.2.5/download
 
 Rust  typeid 1.0.3  ·  MIT OR Apache-2.0
@@ -1529,51 +1533,51 @@ Rust  typeid 1.0.3  ·  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/typeid/1.0.3/download
 
 Rust  typenum 1.20.1  ·  MIT OR Apache-2.0
-  [L234] [L235] [L236]
+  [L235] [L236] [L237]
   https://crates.io/api/v1/crates/typenum/1.20.1/download
 
 Rust  unicode-ident 1.0.27  ·  (MIT OR Apache-2.0) AND Unicode-3.0
-  [L014] [L003] [L237]
+  [L014] [L003] [L238]
   https://crates.io/api/v1/crates/unicode-ident/1.0.27/download
 
 Rust  unicode-segmentation 1.13.3  ·  MIT OR Apache-2.0
-  [L238] [L008] [L101]
+  [L239] [L008] [L102]
   https://crates.io/api/v1/crates/unicode-segmentation/1.13.3/download
 
 Rust  universal-hash 0.5.1  ·  MIT OR Apache-2.0
-  [L004] [L239]
+  [L004] [L240]
   https://crates.io/api/v1/crates/universal-hash/0.5.1/download
 
 Rust  untrusted 0.9.0  ·  ISC
-  [L240]
+  [L241]
   https://crates.io/api/v1/crates/untrusted/0.9.0/download
 
 Rust  url 2.5.8  ·  MIT OR Apache-2.0
-  [L008] [L117]
+  [L008] [L118]
   https://crates.io/api/v1/crates/url/2.5.8/download
 
 Rust  urlpattern 0.6.0  ·  MIT
-  [L241]
+  [L242]
   https://crates.io/api/v1/crates/urlpattern/0.6.0/download
 
 Rust  utf8_iter 1.1.0  ·  Apache-2.0 OR MIT
-  [L242] [L074] [L243]
+  [L243] [L074] [L244]
   https://crates.io/api/v1/crates/utf8_iter/1.1.0/download
 
 Rust  utf_types 1.0.0  ·  Apache-2.0 OR MIT
-  [L244] [L074] [L243]
+  [L245] [L074] [L244]
   https://crates.io/api/v1/crates/utf_types/1.0.0/download
 
 Rust  uuid 1.29.2  ·  Apache-2.0 OR MIT
-  [L008] [L245]
+  [L008] [L246]
   https://crates.io/api/v1/crates/uuid/1.29.2/download
 
 Rust  vcpkg 0.2.15  ·  MIT/Apache-2.0
-  [L008] [L246]
+  [L008] [L247]
   https://crates.io/api/v1/crates/vcpkg/0.2.15/download
 
 Rust  version_check 0.9.5  ·  MIT/Apache-2.0
-  [L008] [L247]
+  [L008] [L248]
   https://crates.io/api/v1/crates/version_check/0.9.5/download
 
 Rust  walkdir 2.5.0  ·  Unlicense/MIT
@@ -1581,79 +1585,79 @@ Rust  walkdir 2.5.0  ·  Unlicense/MIT
   https://crates.io/api/v1/crates/walkdir/2.5.0/download
 
 Rust  want 0.3.2  ·  MIT
-  [L248]
+  [L249]
   https://crates.io/api/v1/crates/want/0.3.2/download
 
 Rust  web-time 1.1.0  ·  MIT OR Apache-2.0
-  [L249] [L250]
+  [L250] [L251]
   https://crates.io/api/v1/crates/web-time/1.1.0/download
 
 Rust  web_atoms 0.2.6  ·  MIT OR Apache-2.0
-  [L008] [L103]
+  [L008] [L104]
   https://crates.io/api/v1/crates/web_atoms/0.2.6/download
 
 Rust  weezl 0.1.12  ·  MIT OR Apache-2.0
-  [L008] [L251]
+  [L008] [L252]
   https://crates.io/api/v1/crates/weezl/0.1.12/download
 
 Rust  window-vibrancy 0.8.1  ·  Apache-2.0 OR MIT
-  [L008] [L252] [L253]
+  [L008] [L253] [L254]
   https://crates.io/api/v1/crates/window-vibrancy/0.8.1/download
 
 Rust  winnow 1.0.5  ·  MIT
-  [L254]
+  [L255]
   https://crates.io/api/v1/crates/winnow/1.0.5/download
 
 Rust  writeable 0.6.4  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/writeable/0.6.4/download
 
 Rust  wry 0.57.2  ·  Apache-2.0 OR MIT
-  [L008] [L255] [L256]
+  [L008] [L256] [L257]
   https://crates.io/api/v1/crates/wry/0.57.2/download
 
 Rust  yoke 0.8.4  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/yoke/0.8.4/download
 
 Rust  yoke-derive 0.8.4  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/yoke-derive/0.8.4/download
 
 Rust  zerocopy 0.8.63  ·  BSD-2-Clause OR Apache-2.0 OR MIT
-  [L257] [L258] [L259]
+  [L258] [L259] [L260]
   https://crates.io/api/v1/crates/zerocopy/0.8.63/download
 
 Rust  zerocopy-derive 0.8.63  ·  BSD-2-Clause OR Apache-2.0 OR MIT
-  [L257] [L258] [L259]
+  [L258] [L259] [L260]
   https://crates.io/api/v1/crates/zerocopy-derive/0.8.63/download
 
 Rust  zerofrom 0.1.8  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/zerofrom/0.1.8/download
 
 Rust  zerofrom-derive 0.1.8  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/zerofrom-derive/0.1.8/download
 
 Rust  zeroize 1.9.1  ·  Apache-2.0 OR MIT
-  [L074] [L260]
+  [L074] [L261]
   https://crates.io/api/v1/crates/zeroize/1.9.1/download
 
 Rust  zerotrie 0.2.5  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/zerotrie/0.2.5/download
 
 Rust  zerovec 0.11.9  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/zerovec/0.11.9/download
 
 Rust  zerovec-derive 0.11.7  ·  Unicode-3.0
-  [L116]
+  [L117]
   https://crates.io/api/v1/crates/zerovec-derive/0.11.7/download
 
 Rust  zlib-rs 0.6.8  ·  Zlib
-  [L261]
+  [L262]
   https://crates.io/api/v1/crates/zlib-rs/0.6.8/download
 
 Rust  zmij 1.0.23  ·  MIT
@@ -1661,35 +1665,35 @@ Rust  zmij 1.0.23  ·  MIT
   https://crates.io/api/v1/crates/zmij/1.0.23/download
 
 Rust  zune-core 0.5.3  ·  MIT OR Apache-2.0 OR Zlib
-  [L074] [L262] [L263]
+  [L074] [L263] [L264]
   https://crates.io/api/v1/crates/zune-core/0.5.3/download
 
 Rust  zune-jpeg 0.5.15  ·  MIT OR Apache-2.0 OR Zlib
-  [L074] [L262] [L263]
+  [L074] [L263] [L264]
   https://crates.io/api/v1/crates/zune-jpeg/0.5.15/download
 
 npm  @tauri-apps/api 2.12.4  ·  Apache-2.0 OR MIT
-  [L015] [L216] [L264]
+  [L015] [L217] [L265]
   https://www.npmjs.com/package/@tauri-apps/api/v/2.12.4
 
 npm  @tauri-apps/plugin-dialog 2.8.4  ·  MIT OR Apache-2.0
-  [L217] [L216] [L015]
+  [L218] [L217] [L015]
   https://www.npmjs.com/package/@tauri-apps/plugin-dialog/v/2.8.4
 
 npm  lucide-react 0.468.0  ·  ISC
-  [L265]
+  [L266]
   https://www.npmjs.com/package/lucide-react/v/0.468.0
 
 npm  react 19.3.1  ·  MIT
-  [L266]
+  [L267]
   https://www.npmjs.com/package/react/v/19.3.1
 
 npm  react-dom 19.3.1  ·  MIT
-  [L266]
+  [L267]
   https://www.npmjs.com/package/react-dom/v/19.3.1
 
 npm  scheduler 0.28.0  ·  MIT
-  [L266]
+  [L267]
   https://www.npmjs.com/package/scheduler/v/0.28.0
 
 ========================================================================
@@ -8735,6 +8739,31 @@ DEALINGS IN THE SOFTWARE.
 ========================================================================
 [L096]
 
+The MIT License (MIT)
+
+Copyright (c) 2015 nwin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+[L097]
+
 MIT License
 
 Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
@@ -8758,7 +8787,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L097]
+[L098]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -8781,7 +8810,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/global-hotkey.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L098]
+[L099]
 
 MIT License
 
@@ -8804,7 +8833,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L099]
+[L100]
 
 Copyright (c) 2016 Amanieu d'Antras
 
@@ -8833,7 +8862,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L100]
+[L101]
 
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
 2015 The Rust Project Developers
@@ -8863,7 +8892,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L101]
+[L102]
 
 Copyright (c) 2015 The Rust Project Developers
 
@@ -8892,7 +8921,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L102]
+[L103]
 
 Copyright (c) 2013-2014 The Rust Project Developers.
 Copyright (c) 2015-2020 The rust-hex Developers
@@ -8916,7 +8945,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L103]
+[L104]
 
 Copyright (c) 2014 The html5ever Project Developers
 
@@ -8945,7 +8974,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L104]
+[L105]
 
 Apache License
                         Version 2.0, January 2004
@@ -9150,7 +9179,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L105]
+[L106]
 
 Copyright (c) 2017 http-rs authors
 
@@ -9179,7 +9208,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L106]
+[L107]
 
 Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
 
@@ -9208,7 +9237,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L107]
+[L108]
 
 MIT License
 
@@ -9233,7 +9262,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L108]
+[L109]
 
 Copyright (c) 2015-2025 Sean McArthur
 
@@ -9256,7 +9285,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L109]
+[L110]
 
 Copyright (c) 2014-2026 Sean McArthur
 
@@ -9279,7 +9308,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L110]
+[L111]
 
 ISC License (ISC)
 Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
@@ -9298,7 +9327,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ========================================================================
-[L111]
+[L112]
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -9327,7 +9356,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L112]
+[L113]
 
 Copyright (c) 2023-2025 Sean McArthur
 
@@ -9350,7 +9379,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L113]
+[L114]
 
 Apache License
                         Version 2.0, January 2004
@@ -9555,7 +9584,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L114]
+[L115]
 
 Copyright (c) 2020 Andrew D. Straw
 
@@ -9584,7 +9613,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L115]
+[L116]
 
 MIT License
 
@@ -9609,7 +9638,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L116]
+[L117]
 
 UNICODE LICENSE V3
 
@@ -9659,7 +9688,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 ========================================================================
-[L117]
+[L118]
 
 Copyright (c) 2013-2025 The rust-url developers
 
@@ -9688,7 +9717,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L118]
+[L119]
 
 Copyright (c) The rust-url developers
 
@@ -9717,7 +9746,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L119]
+[L120]
 
 Copyright (c) 2016--2017
 
@@ -9746,7 +9775,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L120]
+[L121]
 
 MIT License
 
@@ -9771,7 +9800,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L121]
+[L122]
 
 Copyright (c) 2022 The RustCrypto Project Developers
 Copyright (c) 2022 Artyom Pavlov
@@ -9801,7 +9830,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L122]
+[L123]
 
 Apache License
                            Version 2.0, January 2004
@@ -10006,7 +10035,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L123]
+[L124]
 
 Copyright 2017 Juniper Networks, Inc.
 
@@ -10017,7 +10046,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L124]
+[L125]
 
 MIT License
 
@@ -10042,7 +10071,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L125]
+[L126]
 
 Apache License
                            Version 2.0, January 2004
@@ -10247,7 +10276,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L126]
+[L127]
 
 MIT License
 
@@ -10272,7 +10301,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L127]
+[L128]
 
 Copyright (c) 2017 Pyfisch
 
@@ -10295,7 +10324,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L128]
+[L129]
 
 Apache License
                         Version 2.0, January 2004
@@ -10500,7 +10529,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L129]
+[L130]
 
 Copyright (c) 2016 keyring Developers
 
@@ -10529,7 +10558,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L130]
+[L131]
 
 Copyright (c) The Rust Project Developers
 
@@ -10558,7 +10587,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L131]
+[L132]
 
 Copyright (c) 2014-2021 The rusqlite developers
 
@@ -10581,7 +10610,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L132]
+[L133]
 
 Copyright (c) 2008-2020 Zetetic LLC
 All rights reserved.
@@ -10609,7 +10638,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-[L133]
+[L134]
 
 Copyright (c) 2016 The Rust Project Developers
 
@@ -10638,7 +10667,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L134]
+[L135]
 
 Copyright (c) 2024 The lru-slab Developers
 
@@ -10649,7 +10678,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L135]
+[L136]
 
 Copyright (c) 2024 The lru-slab Developers
 
@@ -10672,7 +10701,7 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ========================================================================
-[L136]
+[L137]
 
 Copyright (c) 2014 Sean McArthur
 
@@ -10695,35 +10724,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L137]
-
-MIT License
-
-Copyright 2013-2014 RAD Game Tools and Valve Software
-Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
-Copyright (c) 2017 Frommi
-Copyright (c) 2017-2024 oyvindln
-
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-========================================================================
 [L138]
 
 MIT License
@@ -10732,6 +10732,7 @@ Copyright 2013-2014 RAD Game Tools and Valve Software
 Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
 Copyright (c) 2017 Frommi
 Copyright (c) 2017-2024 oyvindln
+
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -10754,6 +10755,34 @@ SOFTWARE.
 ========================================================================
 [L139]
 
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
+[L140]
+
 Copyright 2013-2014 RAD Game Tools and Valve Software
 Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
 Copyright (c) 2020 Frommi
@@ -10770,7 +10799,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ========================================================================
-[L140]
+[L141]
 
 Copyright (c) 2014 Carl Lerche and other MIO contributors
 
@@ -10793,7 +10822,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L141]
+[L142]
 
 Apache License
                            Version 2.0, January 2004
@@ -10998,7 +11027,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L142]
+[L143]
 
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
 
@@ -11028,7 +11057,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-[L143]
+[L144]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -11051,7 +11080,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/muda.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L144]
+[L145]
 
 Copyright (c) 2015 Jonathan Reem
 
@@ -11080,7 +11109,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L145]
+[L146]
 
 The MIT License (MIT)
 
@@ -11105,7 +11134,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L146]
+[L147]
 
 Copyright (c) Jacob Pratt
 
@@ -11128,7 +11157,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L147]
+[L148]
 
 Copyright (c) 2018-2024 The RustCrypto Project Developers
 
@@ -11157,7 +11186,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L148]
+[L149]
 
 Mozilla Public License Version 2.0
 ==================================
@@ -11534,7 +11563,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ========================================================================
-[L149]
+[L150]
 
 The MIT License (MIT)
 
@@ -11559,7 +11588,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L150]
+[L151]
 
 The MIT License (MIT)
 
@@ -11583,7 +11612,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L151]
+[L152]
 
 Copyright (c) 2015 Edward Barnard
 
@@ -11606,7 +11635,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L152]
+[L153]
 
 Copyright (c) 2015 nwin
 
@@ -11635,7 +11664,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L153]
+[L154]
 
 Copyright (c) 2019-2023 RustCrypto Developers
 
@@ -11664,7 +11693,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L154]
+[L155]
 
 Apache License
                            Version 2.0, January 2004
@@ -11869,7 +11898,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L155]
+[L156]
 
 Copyright (c) 2023 Jacob Pratt et al.
 
@@ -11892,7 +11921,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L156]
+[L157]
 
 Apache License
                         Version 2.0, January 2004
@@ -12097,7 +12126,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L157]
+[L158]
 
 Copyright (c) 2019 The CryptoCorrosion Contributors
 
@@ -12126,7 +12155,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L158]
+[L159]
 
 MIT License
 
@@ -12151,7 +12180,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L159]
+[L160]
 
 Copyright (c) 2015 The quick-error Developers
 
@@ -12174,7 +12203,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L160]
+[L161]
 
 The MIT License (MIT)
 
@@ -12201,7 +12230,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L161]
+[L162]
 
 Copyright (c) 2018 The quinn Developers
 
@@ -12212,7 +12241,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L162]
+[L163]
 
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -12228,7 +12257,7 @@ The Rand project includes code from the Rust project
 published under these same licenses.
 
 ========================================================================
-[L163]
+[L164]
 
 Apache License
                         Version 2.0, January 2004
@@ -12408,7 +12437,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ========================================================================
-[L164]
+[L165]
 
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
@@ -12438,7 +12467,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L165]
+[L166]
 
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
@@ -12451,7 +12480,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
 ========================================================================
-[L166]
+[L167]
 
 Apache License
                         Version 2.0, January 2004
@@ -12642,7 +12671,7 @@ APPENDIX: How to apply the Apache License to your work.
    identification within third-party archives.
 
 ========================================================================
-[L167]
+[L168]
 
 Copyright (c) 2018-2026 The Rand Project Developers
 
@@ -12671,7 +12700,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L168]
+[L169]
 
 Copyright (c) 2014-2017 Melissa O'Neill and PCG Project contributors
 Copyright 2018 Developers of the Rand project
@@ -12701,7 +12730,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L169]
+[L170]
 
 MIT License
 
@@ -12726,7 +12755,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L170]
+[L171]
 
 Copyright (c) 2020 Osspial
 
@@ -12741,7 +12770,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ========================================================================
-[L171]
+[L172]
 
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
 
@@ -12802,7 +12831,7 @@ use or other dealings in these Data Files or Software without prior
 written authorization of the copyright holder.
 
 ========================================================================
-[L172]
+[L173]
 
 Apache License
                         Version 2.0, January 2004
@@ -13007,7 +13036,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L173]
+[L174]
 
 Copyright (c) 2016-2026 Sean McArthur
 
@@ -13030,7 +13059,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L174]
+[L175]
 
 MIT License
 
@@ -13055,7 +13084,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L175]
+[L176]
 
 MIT License
 
@@ -13080,7 +13109,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L176]
+[L177]
 
 *ring* uses an "ISC" license, like BoringSSL used to use, for new code
 files. See LICENSE-other-bits for the text of that license.
@@ -13093,7 +13122,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 
 ========================================================================
-[L177]
+[L178]
 
 Apache License
                            Version 2.0, January 2004
@@ -13368,7 +13397,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-[L178]
+[L179]
 
 Copyright 2015-2025 Brian Smith.
 
@@ -13385,7 +13414,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ========================================================================
-[L179]
+[L180]
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -13412,7 +13441,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L180]
+[L181]
 
 The Apache License, Version 2.0 (Apache-2.0)
 
@@ -13431,7 +13460,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L181]
+[L182]
 
 Short version for non-lawyers:
 
@@ -13464,7 +13493,7 @@ is licensed under:
 at your option.
 
 ========================================================================
-[L182]
+[L183]
 
 Apache License
                            Version 2.0, January 2004
@@ -13686,7 +13715,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 
 ========================================================================
-[L183]
+[L184]
 
 Apache License
                         Version 2.0, January 2004
@@ -13891,7 +13920,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L184]
+[L185]
 
 Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 
@@ -13920,7 +13949,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L185]
+[L186]
 
 MIT License
 
@@ -13945,7 +13974,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L186]
+[L187]
 
 Except as otherwise noted, this project is licensed under the following
 (ISC-style) terms:
@@ -13968,7 +13997,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 
 ========================================================================
-[L187]
+[L188]
 
 The MIT License (MIT)
 
@@ -13993,7 +14022,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L188]
+[L189]
 
 MIT License
 
@@ -14018,7 +14047,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L189]
+[L190]
 
 Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 
@@ -14047,7 +14076,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L190]
+[L191]
 
 The MIT License (MIT)
 
@@ -14071,7 +14100,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L191]
+[L192]
 
 This project contains documentation adapted from Apple Inc.'s Security Framework
 under the following license:
@@ -14178,7 +14207,7 @@ This file contains Original Code and/or Modifications of Original Code as define
 The Original Code and all software distributed under the License are distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES, INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.  Please see the License for the specific language governing rights and limitations under the License."
 
 ========================================================================
-[L192]
+[L193]
 
 Apache License
                            Version 2.0, January 2004
@@ -14383,7 +14412,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L193]
+[L194]
 
 Copyright (c) Individual contributors
 
@@ -14406,7 +14435,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L194]
+[L195]
 
 Copyright (c) 2015
 
@@ -14435,7 +14464,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L195]
+[L196]
 
 MIT License
 
@@ -14460,7 +14489,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L196]
+[L197]
 
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
@@ -14491,7 +14520,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L197]
+[L198]
 
 Copyright 2015 Nicholas Allegra (comex).
 
@@ -14508,7 +14537,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L198]
+[L199]
 
 The MIT License (MIT)
 
@@ -14533,7 +14562,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L199]
+[L200]
 
 MIT License
 
@@ -14558,7 +14587,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L200]
+[L201]
 
 Copyright 2012-2016 The Rust Project Developers.
 Copyright 2016-2026 Frank Denis.
@@ -14569,7 +14598,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option.
 
 ========================================================================
-[L201]
+[L202]
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -14590,7 +14619,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L202]
+[L203]
 
 Copyright (c) 2019 Carl Lerche
 
@@ -14619,7 +14648,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L203]
+[L204]
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -14648,7 +14677,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L204]
+[L205]
 
 MIT License
 
@@ -14673,7 +14702,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L205]
+[L206]
 
 Copyright (c) 2017 Robert Grosse
 
@@ -14702,12 +14731,12 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L206]
+[L207]
 
 MIT OR Apache-2.0 OR Zlib
 
 ========================================================================
-[L207]
+[L208]
 
 MIT License
 
@@ -14720,7 +14749,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L208]
+[L209]
 
 Copyright (c) 2021 Chris Denton.
 
@@ -14735,7 +14764,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ========================================================================
-[L209]
+[L210]
 
 The MIT License (MIT)
 
@@ -14762,7 +14791,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L210]
+[L211]
 
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
 Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
@@ -14795,7 +14824,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-[L211]
+[L212]
 
 Apache License
                            Version 2.0, January 2004
@@ -15000,7 +15029,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L212]
+[L213]
 
 Copyright (c) 2023 The swift-rs Developers
 
@@ -15023,7 +15052,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L213]
+[L214]
 
 Copyright 2016 Nika Layzell
 
@@ -15034,7 +15063,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L214]
+[L215]
 
 Copyright (c) 2024 Mullvad VPN AB
 
@@ -15063,7 +15092,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L215]
+[L216]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -15085,7 +15114,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tao.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L216]
+[L217]
 
 MIT License
 
@@ -15110,7 +15139,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L217]
+[L218]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -15134,7 +15163,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L218]
+[L219]
 
 MIT License
 
@@ -15159,7 +15188,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L219]
+[L220]
 
 The MIT License (MIT)
 
@@ -15191,7 +15220,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L220]
+[L221]
 
 Copyright (c) 2015 Steven Allen
 
@@ -15220,7 +15249,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L221]
+[L222]
 
 Copyright (c) 2015 Keegan McAllister
 
@@ -15249,7 +15278,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L222]
+[L223]
 
 MIT License
 
@@ -15274,7 +15303,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L223]
+[L224]
 
 subsubifd.tif:
   url: https://data.kitware.com/api/v1/file/hashsum/sha512/372ca32735c8a8fdbe2286dabead9e779da63f10ba81eda84625e5273f76d74ca1a47a978f67e9c00c12f7f72009c7b2c07a641e643bb0c463812f4ae7f15d6e/download
@@ -15286,7 +15315,7 @@ usda/*.tif
   license: Public Domain
 
 ========================================================================
-[L224]
+[L225]
 
 Copyright (c) Jacob Pratt et al.
 
@@ -15309,7 +15338,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L225]
+[L226]
 
 MIT License
 
@@ -15334,7 +15363,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L226]
+[L227]
 
 Apache License
                         Version 2.0, January 2004
@@ -15539,7 +15568,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L227]
+[L228]
 
 Copyright (c) 2017 quininer kel
 
@@ -15568,7 +15597,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L228]
+[L229]
 
 Copyright (c) 2019 Tower Contributors
 
@@ -15597,7 +15626,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L229]
+[L230]
 
 Copyright (c) 2019-2021 Tower Contributors
 
@@ -15626,7 +15655,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L230]
+[L231]
 
 Copyright (c) 2019 Tokio Contributors
 
@@ -15655,7 +15684,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L231]
+[L232]
 
 The MIT License (MIT)
 
@@ -15680,7 +15709,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L232]
+[L233]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -15703,7 +15732,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tray-icon.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L233]
+[L234]
 
 Copyright (c) 2018-2023 Sean McArthur
 Copyright (c) 2016 Alex Crichton
@@ -15727,12 +15756,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L234]
+[L235]
 
 MIT OR Apache-2.0
 
 ========================================================================
-[L235]
+[L236]
 
 Apache License
                         Version 2.0, January 2004
@@ -15937,7 +15966,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ========================================================================
-[L236]
+[L237]
 
 The MIT License (MIT)
 
@@ -15962,7 +15991,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L237]
+[L238]
 
 UNICODE LICENSE V3
 
@@ -16005,7 +16034,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ========================================================================
-[L238]
+[L239]
 
 Licensed under the Apache License, Version 2.0
 <LICENSE-APACHE or
@@ -16016,7 +16045,7 @@ notice may not be copied, modified, or distributed except
 according to those terms.
 
 ========================================================================
-[L239]
+[L240]
 
 Copyright (c) 2019-2020 RustCrypto Developers
 
@@ -16045,7 +16074,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L240]
+[L241]
 
 // Copyright 2015-2016 Brian Smith.
 //
@@ -16062,7 +16091,7 @@ DEALINGS IN THE SOFTWARE.
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ========================================================================
-[L241]
+[L242]
 
 MIT License
 
@@ -16087,7 +16116,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L242]
+[L243]
 
 Copyright Mozilla Foundation
 
@@ -16133,7 +16162,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
 ========================================================================
-[L243]
+[L244]
 
 Copyright Mozilla Foundation
 
@@ -16162,7 +16191,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L244]
+[L245]
 
 Copyright Mozilla Foundation
 
@@ -16186,7 +16215,7 @@ Test code is dedicated to the Public Domain when so designated (see
 the individual files for PD/CC0-dedicated sections).
 
 ========================================================================
-[L245]
+[L246]
 
 Copyright (c) 2014 The Rust Project Developers
 Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
@@ -16216,7 +16245,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L246]
+[L247]
 
 Copyright (c) 2017 Jim McGrath
 
@@ -16245,7 +16274,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L247]
+[L248]
 
 The MIT License (MIT)
 Copyright (c) 2017-2018 Sergio Benitez
@@ -16268,7 +16297,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L248]
+[L249]
 
 Copyright (c) 2018-2019 Sean McArthur
 
@@ -16291,7 +16320,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ========================================================================
-[L249]
+[L250]
 
 Apache License
                            Version 2.0, January 2004
@@ -16496,7 +16525,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L250]
+[L251]
 
 MIT License
 
@@ -16521,7 +16550,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L251]
+[L252]
 
 The MIT License (MIT)
 
@@ -16546,7 +16575,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L252]
+[L253]
 
 MIT License
 
@@ -16571,7 +16600,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L253]
+[L254]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -16594,7 +16623,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/window-vibrancy.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L254]
+[L255]
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -16616,7 +16645,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L255]
+[L256]
 
 MIT License
 
@@ -16641,7 +16670,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L256]
+[L257]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -16665,7 +16694,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L257]
+[L258]
 
 Apache License
                            Version 2.0, January 2004
@@ -16870,7 +16899,7 @@ Apache License
    limitations under the License.
 
 ========================================================================
-[L258]
+[L259]
 
 Copyright 2019 The Fuchsia Authors.
 
@@ -16898,7 +16927,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ========================================================================
-[L259]
+[L260]
 
 Copyright 2023 The Fuchsia Authors
 
@@ -16927,7 +16956,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L260]
+[L261]
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
@@ -16956,7 +16985,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-[L261]
+[L262]
 
 (C) 2024 Trifecta Tech Foundation
 
@@ -16979,7 +17008,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ========================================================================
-[L262]
+[L263]
 
 MIT License
 
@@ -17004,7 +17033,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================================================================
-[L263]
+[L264]
 
 zlib License
 
@@ -17027,7 +17056,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ========================================================================
-[L264]
+[L265]
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -17051,7 +17080,7 @@ PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
 Creator: Person: Daniel Thompson-Yvetot
 
 ========================================================================
-[L265]
+[L266]
 
 ISC License
 
@@ -17070,7 +17099,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ========================================================================
-[L266]
+[L267]
 
 MIT License
 

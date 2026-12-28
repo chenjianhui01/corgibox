@@ -38,6 +38,11 @@ fn visible_groups(settings: &AppSettings) -> Vec<Vec<Entry<'_>>> {
                 &keys.long_capture,
             ),
             (
+                "gif",
+                lang.pick("GIF 录制", "Record GIF"),
+                &keys.gif_capture,
+            ),
+            (
                 "ocr",
                 lang.pick("截图 OCR", "Capture Text (OCR)"),
                 &keys.screenshot_ocr,
@@ -336,6 +341,7 @@ fn dispatch(app: &AppHandle, id: &str) {
         }
         "capture" => execute_shortcut(app, ShortcutAction::RegionCapture),
         "full" => execute_shortcut(app, ShortcutAction::FullscreenCapture),
+        "gif" => execute_shortcut(app, ShortcutAction::GifCapture),
         "long" => execute_shortcut(app, ShortcutAction::LongCapture),
         "ocr" => execute_shortcut(app, ShortcutAction::ScreenshotOcr),
         "silent" => execute_shortcut(app, ShortcutAction::SilentScreenshotOcr),
@@ -488,6 +494,7 @@ mod tests {
                     "capture",
                     "full",
                     "long",
+                    "gif",
                     "ocr",
                     "silent",
                     "screenshots",
@@ -504,7 +511,7 @@ mod tests {
         assert_eq!(
             ids(&settings),
             vec![
-                vec!["capture", "long", "ocr", "silent", "screenshots"],
+                vec!["capture", "long", "gif", "ocr", "silent", "screenshots"],
                 vec!["settings", "logs", "quit"],
             ]
         );
@@ -539,7 +546,7 @@ pub fn all_legacy_hidden(settings: &AppSettings) -> bool {
     visible_groups(settings)
         .iter()
         .flatten()
-        .all(|(id, _, _)| matches!(*id, "settings" | "quit" | "awake"))
+        .all(|(id, _, _)| matches!(*id, "settings" | "quit" | "awake" | "gif"))
 }
 
 fn end_label(lang: UiLanguage, time: &str) -> String {

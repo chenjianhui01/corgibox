@@ -57,6 +57,7 @@ impl Filter {
                 args.push(kind.into());
             }
             Some("capture") => clauses.push("a.kind='capture'".into()),
+            Some("gif") => clauses.push("EXISTS (SELECT 1 FROM capture_details c WHERE c.activity_id=a.id AND c.mode='gif')".into()),
             Some("long") => clauses.push("EXISTS (SELECT 1 FROM capture_details c WHERE c.activity_id=a.id AND c.mode='long')".into()),
             Some("ocr") => clauses.push("EXISTS (SELECT 1 FROM capture_details c JOIN ocr_documents o ON o.capture_id=c.activity_id AND o.content_version=c.content_version WHERE c.activity_id=a.id AND c.rendered_version=c.content_version)".into()),
             None => (),
@@ -371,7 +372,7 @@ impl Database {
                     ],
                     |row| {
                         let mut record = activity_from_row(row)?;
-                        record.match_preview = row.get(15)?;
+                        record.match_preview = row.get(16)?;
                         let head_cut = truncate_preview(&mut record.text);
                         record.preview_truncated = if record.match_preview.is_some() {
                             truncate_preview(&mut record.match_preview)

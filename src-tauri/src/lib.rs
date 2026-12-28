@@ -1,6 +1,7 @@
 mod capture;
 mod clipboard;
 mod commands;
+mod gif_capture;
 mod keep_awake;
 mod languages;
 mod logging;
@@ -228,6 +229,8 @@ pub fn run() {
             app.manage(translation::TranslationService::new()?);
             app.manage(translation::TranslationTaskState::default());
             app.manage(native_selection::NativeSelectionState::default());
+            app.manage(gif_capture::State::default());
+            gif_capture::cleanup(app.handle());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayState::default());
             app.manage(unified_capture_overlay::UnifiedCaptureOverlayPaintState::default());
             app.manage(unified_capture_overlay::WarmResources::default());
@@ -320,6 +323,10 @@ pub fn run() {
             commands::copy_capture_file,
             commands::save_capture_copy_from_file,
             commands::open_capture_editor,
+            gif_capture::gif_session,
+            gif_capture::gif_chunk,
+            gif_capture::gif_file_action,
+            gif_capture::copy_gif,
             commands::get_editor_session,
             windows::get_capture_toast,
             commands::pin_capture,

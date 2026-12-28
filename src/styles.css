@@ -3706,3 +3706,11 @@ html:lang(en) .ocr-panel-tools .ocr-select select {
 html:lang(en) .ocr-recognition {
   flex-wrap: wrap;
 }
+.capture-overlay-v2-toolbar.gif-controls {
+  max-width:calc(100vw - 16px);width:max-content;align-items:center;flex-wrap:wrap;
+  color:white;gap:8px;font-size:12px;padding:6px 9px;border-radius:12px;
+}
+.gif-controls input[type=number],.gif-controls select {appearance:auto;color:white;background:#36393c;border-radius:5px;border:none;font:inherit;padding:3px}
+.gif-controls input[type=number]{width:60px}
+.gif-controls .gif-resolution{font-variant-numeric:tabular-nums;white-space:nowrap}
+.gif-reuse{position:absolute;z-index:8;bottom:42px;left:50%;transform:translateX(-50%);padding:9px 18px;border-radius:20px;background:#202325eb;color:white;cursor:pointer;border:1px solid #ffffff52;font:500 13px -apple-system,sans-serif}

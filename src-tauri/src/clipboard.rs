@@ -127,7 +127,45 @@ impl ClipboardMonitorState {
         })
     }
 
-    // Let Foundation map the immutable PNG when safe instead of materializing a second Rust buffer.
+    pub fn copy_gif(&self, path: &str, as_file: bool) -> Result<(), String> {
+        use objc2_foundation::{NSData, NSDataReadingOptions, NSString};
+        objc2::rc::autoreleasepool(|_| {
+            let url = tauri::Url::from_file_path(path).map_err(|_| "Invalid GIF path")?;
+            let data = if as_file {
+                if !std::path::Path::new(path).is_file() {
+                    return Err("GIF unavailable".into());
+                }
+                None
+            } else {
+                Some(
+                    NSData::dataWithContentsOfFile_options_error(
+                        &NSString::from_str(path),
+                        NSDataReadingOptions::MappedIfSafe,
+                    )
+                    .map_err(|_| "GIF unavailable")?,
+                )
+            };
+            let mut own = self.own_change.lock().unwrap();
+            let board = objc2_app_kit::NSPasteboard::generalPasteboard();
+            board.clearContents();
+            let ok = if let Some(data) = data {
+                board.setData_forType(Some(&data), &NSString::from_str("com.compuserve.gif"))
+            } else {
+                board.setString_forType(
+                    &NSString::from_str(url.as_str()),
+                    &NSString::from_str("public.file-url"),
+                )
+            };
+            *own = Some(board.changeCount() as i64);
+            if ok {
+                Ok(())
+            } else {
+                Err("GIF 复制失败".into())
+            }
+        })
+    }
+
+    // Map the immutable PNG when safe instead of materializing a second Rust buffer.
     pub fn copy_png_file(&self, path: &str) -> Result<(), String> {
         use objc2_foundation::{NSData, NSDataReadingOptions, NSString};
         objc2::rc::autoreleasepool(|_| {

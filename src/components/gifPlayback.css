@@ -1,0 +1,46 @@
+.quick-image:has(.gif-playback) {
+  margin-bottom: 38px;
+  overflow: visible;
+  clip-path: inset(0 0 -38px);
+}
+.quick-image canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+}
+.gif-playback {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.gif-playback input[type="range"] {
+  --range-track: color-mix(in srgb, var(--text) 20%, transparent);
+  flex: 1;
+  min-width: 44px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.gif-playback button {
+  background: transparent;
+  border: none;
+  color: var(--text);
+  padding: 5px;
+  display: inline-flex;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.gif-playback button:hover {
+  background: var(--surface-muted);
+}

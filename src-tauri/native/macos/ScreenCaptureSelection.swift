@@ -2062,6 +2062,10 @@ struct ScreenCaptureSelectionCLI {
             }
             return
         }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--gif-region" {
+            GifCaptureController.run(Data(CommandLine.arguments[2].utf8), application)
+            return
+        }
         if CommandLine.arguments.count == 3,
            CommandLine.arguments[1] == "--scroll-region" {
             let startedAt = ProcessInfo.processInfo.systemUptime

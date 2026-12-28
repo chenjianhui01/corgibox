@@ -8,7 +8,7 @@ SELECT
         ELSE COALESCE(c.editor_base_path,c.path, b.path)
     END,
     COALESCE(c.preview_path, b.preview_path),
-    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path,
+    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path, c.gif_info,
     CASE
         WHEN ?1 = '' THEN NULL
         -- 来源和标题也能命中。只从正文取片段，纯来源命中时返回 NULL。

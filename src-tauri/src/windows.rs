@@ -594,6 +594,11 @@ pub fn invalidate_capture(app: &AppHandle, id: &str) {
     let _ = app.emit("capture-completed", id);
 }
 fn invalidate_windows(app: &AppHandle, ids: &[String]) {
+    for id in ids.iter().filter(|id| id.starts_with("gif-")) {
+        if let Some(window) = app.get_webview_window(&format!("preview-{id}")) {
+            let _ = window.destroy();
+        }
+    }
     let deleted: std::collections::HashSet<_> = ids.iter().map(String::as_str).collect();
     if let Some(tasks) = app.try_state::<crate::translation::TranslationTaskState>() {
         for id in ids {
@@ -735,6 +740,7 @@ pub fn refresh_titles(app: &AppHandle, lang: crate::settings::UiLanguage) {
                     lang.pick("OCR 结果", "OCR Results")
                 }
             }
+            id if id.starts_with("preview-gif-") => lang.pick("GIF 预览", "GIF Preview"),
             id if id.starts_with("pin-") => lang.pick("柯基盒贴图", "Pinned Image"),
             _ => continue,
         };

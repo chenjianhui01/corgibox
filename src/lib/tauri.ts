@@ -33,6 +33,18 @@ export const defaultAppSettings: AppSettings = {
   captureCopy: true,
   ocrCopy: true,
   recordOcrCopies: false,
+  gif: {
+    maxMiB: 0,
+    pauseKey: "Control+Alt+P",
+    fps: 8,
+    seconds: 30,
+    maxEdge: 960,
+    countdown: 3,
+    cursor: true,
+    preview: true,
+    history: true,
+    copy: false,
+  },
   capturePrewarm: true,
   windowSnap: true,
   monitorText: true,
@@ -69,6 +81,7 @@ export const defaultAppSettings: AppSettings = {
     windowCapture: "",
     windowCaptureAlt: "",
     fullscreenCapture: "Control+Alt+F",
+    gifCapture: "Control+Alt+G",
     longCapture: "Control+Alt+L",
     screenshotOcr: "Control+Alt+O",
     silentScreenshotOcr: "Control+Alt+Shift+O",
@@ -472,6 +485,7 @@ export interface UnifiedCaptureSelection {
 export type UnifiedCaptureAction =
   | "copy"
   | "edit"
+  | "gif"
   | "long"
   | "ocr"
   | "pin"
@@ -482,6 +496,7 @@ export type UnifiedCaptureAction =
 export type UnifiedCaptureIntent =
   | "region"
   | "fullscreen"
+  | "gif"
   | "long"
   | "ocr"
   | "silent-ocr";
@@ -574,6 +589,21 @@ export async function startUnifiedLongCapture(
   selection: UnifiedCaptureSelection,
 ): Promise<void> {
   await invoke("start_unified_long_capture", { id, displayId, selection });
+}
+
+export async function startUnifiedGifCapture(
+  id: string,
+  displayId: number,
+  selection: UnifiedCaptureSelection,
+  gifStart?: { fps: number; cursor: boolean },
+): Promise<void> {
+  await invoke("start_unified_long_capture", {
+    id,
+    displayId,
+    selection,
+    gif: true,
+    gifStart,
+  });
 }
 
 export async function completeUnifiedAnnotatedCapture(

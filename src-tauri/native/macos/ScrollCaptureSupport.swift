@@ -1175,62 +1175,6 @@ private final class HUDButton: NSButton {
     }
 }
 
-private final class ScrollCaptureOutlineView: NSView {
-    override var isOpaque: Bool { false }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        NSColor.black.withAlphaComponent(0.55).setStroke()
-        let outer = NSBezierPath(rect: bounds.insetBy(dx: 1, dy: 1))
-        outer.lineWidth = 4
-        outer.stroke()
-
-        NSColor.systemOrange.setStroke()
-        let inner = NSBezierPath(rect: bounds.insetBy(dx: 2, dy: 2))
-        inner.lineWidth = 2
-        inner.stroke()
-    }
-}
-
-private final class ScrollCaptureOutlineController {
-    private let panel: NSPanel
-
-    init(selectionScreenRect: NSRect) {
-        panel = NSPanel(
-            contentRect: selectionScreenRect.insetBy(dx: -3, dy: -3),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = false
-        panel.level = .screenSaver
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.ignoresMouseEvents = true
-        panel.animationBehavior = .none
-        panel.sharingType = .none
-        panel.collectionBehavior = [
-            .canJoinAllSpaces,
-            .fullScreenAuxiliary,
-            .stationary,
-            .ignoresCycle,
-        ]
-        panel.contentView = ScrollCaptureOutlineView(
-            frame: NSRect(origin: .zero, size: panel.frame.size)
-        )
-    }
-
-    func show() {
-        panel.orderFrontRegardless()
-    }
-
-    func close() {
-        panel.orderOut(nil)
-    }
-}
-
 private enum ScrollHUDLayout {
     static func frame(selection: NSRect, visible: NSRect) -> NSRect {
         let safe = visible.insetBy(dx: 10, dy: 10)
@@ -1601,7 +1545,7 @@ final class ScrollCaptureController {
     private let globalSelection: NSRect
     private let cropRect: CGRect
     private let hud: ScrollCaptureHUDController
-    private let selectionOutline: ScrollCaptureOutlineController
+    private let selectionOutline: CaptureOutlineController
     private var stitcher: ScrollStitcher?
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
@@ -1673,7 +1617,7 @@ final class ScrollCaptureController {
         hud = ScrollCaptureHUDController(
             selectionScreenRect: globalSelection, displayId: displayId
         )
-        selectionOutline = ScrollCaptureOutlineController(
+        selectionOutline = CaptureOutlineController(
             selectionScreenRect: globalSelection
         )
         hud.onExpand = { [weak self] in

@@ -128,11 +128,19 @@ pub fn commit_captures(
     db: &Database,
     items: &[crate::storage::NewCapture],
 ) -> Result<(), String> {
-    if db.insert_capture_batch(items).is_ok() {
+    commit_with_meta(app, db, items, None)
+}
+pub fn commit_with_meta(
+    app: &AppHandle,
+    db: &crate::storage::Database,
+    items: &[crate::storage::NewCapture],
+    meta: Option<&crate::gif_capture::Meta>,
+) -> Result<(), String> {
+    if db.insert_with_meta(items, meta).is_ok() {
         return Ok(());
     }
     std::thread::sleep(std::time::Duration::from_millis(120));
-    let Err(error) = db.insert_capture_batch(items) else {
+    let Err(error) = db.insert_with_meta(items, meta) else {
         return Ok(());
     };
     let _ = app.state::<LogStore>().append(

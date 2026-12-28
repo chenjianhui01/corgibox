@@ -38,7 +38,7 @@ def dependencies():
                          "--manifest-path", "src-tauri/Cargo.toml",
                          "--filter-platform", target + "-apple-darwin")
         for p in data["packages"]:
-            if p["id"] == data["resolve"]["root"]:
+            if p["id"] == data["resolve"]["root"] or Path(p["manifest_path"]) == ROOT / "src-tauri/gif-encoder/Cargo.toml":
                 if project_license != "Apache-2.0" or p["license"] != project_license:
                     raise ValueError("请核对 package.json 与 src-tauri/Cargo.toml 的项目许可")
                 continue

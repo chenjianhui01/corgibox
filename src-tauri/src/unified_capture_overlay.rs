@@ -28,6 +28,7 @@ pub enum UnifiedCaptureIntent {
     Region,
     Fullscreen,
     Long,
+    Gif,
     Ocr,
     SilentOcr,
 }
@@ -38,6 +39,7 @@ impl UnifiedCaptureIntent {
             "region" | "window" => Ok(Self::Region),
             "fullscreen" => Ok(Self::Fullscreen),
             "long" => Ok(Self::Long),
+            "gif" => Ok(Self::Gif),
             "ocr" => Ok(Self::Ocr),
             "silent-ocr" => Ok(Self::SilentOcr),
             _ => Err(format!("不支持的统一截图模式：{mode}")),
@@ -49,6 +51,7 @@ impl UnifiedCaptureIntent {
             Self::Region => "region",
             Self::Fullscreen => "fullscreen",
             Self::Long => "long",
+            Self::Gif => "gif",
             Self::Ocr => "ocr",
             Self::SilentOcr => "silent-ocr",
         }
@@ -416,6 +419,9 @@ pub fn start_background(app: AppHandle, intent: UnifiedCaptureIntent) {
     let started_at = Instant::now();
     let state = app.state::<NativeSelectionState>().inner().clone();
     let store = app.state::<LogStore>().inner().clone();
+    if crate::gif_capture::handle_active(&app, intent == UnifiedCaptureIntent::Gif) {
+        return;
+    }
     if !state.try_begin() {
         let _ = store.append(
             LogLevel::Info,
@@ -1664,9 +1670,13 @@ pub fn overlay_pointer(
         let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState).ok()?;
         let point = CGEvent::new(source).ok()?.location();
         let guard = lock_session(&state);
-        let session = guard
-            .as_ref()
-            .filter(|s| s.id == id && s.intent == UnifiedCaptureIntent::Region)?;
+        let session = guard.as_ref().filter(|s| {
+            s.id == id
+                && matches!(
+                    s.intent,
+                    UnifiedCaptureIntent::Region | UnifiedCaptureIntent::Gif
+                )
+        })?;
         session.displays.iter().find_map(|d| {
             let x = point.x - d.position_x;
             let y = point.y - d.position_y;
@@ -1732,7 +1742,10 @@ pub fn copy_overlay_color(app: AppHandle, id: String, color: String) -> Result<(
             .as_ref()
             .filter(|s| {
                 s.id == id
-                    && s.intent == UnifiedCaptureIntent::Region
+                    && matches!(
+                        s.intent,
+                        UnifiedCaptureIntent::Region | UnifiedCaptureIntent::Gif
+                    )
                     && !s.processing
                     && s.selected_display_id.is_none()
             })
@@ -1759,7 +1772,10 @@ pub async fn get_unified_window_candidates(
         if session.id != id {
             return Err("截图覆盖层请求已失效".to_string());
         }
-        if !matches!(session.intent, UnifiedCaptureIntent::Region) {
+        if !matches!(
+            session.intent,
+            UnifiedCaptureIntent::Region | UnifiedCaptureIntent::Gif
+        ) {
             return Err("当前模式不支持窗口识别".to_string());
         }
         session
@@ -1880,6 +1896,8 @@ pub async fn complete_unified_capture_selection(
 #[tauri::command]
 pub fn start_unified_long_capture(
     app: AppHandle,
+    gif: Option<bool>,
+    gif_start: Option<crate::gif_capture::Start>,
     id: String,
     display_id: u32,
     selection: UnifiedCaptureSelection,
@@ -1900,6 +1918,17 @@ pub fn start_unified_long_capture(
     };
     let (_, source_app, _) = begin_completion(&app, &id, display_id)?;
     cleanup_overlay(&app, false);
+    if gif.unwrap_or(false) {
+        crate::gif_capture::launch(
+            app,
+            display_id,
+            selection,
+            source_app,
+            restore_main_window,
+            gif_start,
+        );
+        return Ok(());
+    }
     crate::long_capture::start_background_from_region(
         app,
         crate::long_capture::LongCaptureRegion {

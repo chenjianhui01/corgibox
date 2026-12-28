@@ -21,7 +21,7 @@ impl Database {
                 "SELECT CASE WHEN a.kind='capture' THEN
             CASE WHEN c.rendered_version=c.content_version THEN COALESCE(c.annotated_path,
             CASE WHEN c.annotations_json='[]' THEN COALESCE(c.editor_base_path,c.path) END) END
-            ELSE b.path END, b.text_content
+            ELSE b.path END, b.text_content, c.mode
             FROM activities a LEFT JOIN capture_details c ON a.id=c.activity_id
             LEFT JOIN clipboard_details b ON a.id=b.activity_id WHERE a.id=?1",
             )
@@ -35,7 +35,16 @@ impl Database {
         let ext = if let Some(path) = row.get::<_, Option<String>>(0).map_err(|e| e.to_string())? {
             let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
             std::io::copy(&mut file, &mut out).map_err(|e| e.to_string())?;
-            "png"
+            if row
+                .get::<_, Option<String>>(2)
+                .map_err(|e| e.to_string())?
+                .as_deref()
+                == Some("gif")
+            {
+                "gif"
+            } else {
+                "png"
+            }
         } else {
             let bytes = row
                 .get_ref(1)
@@ -146,4 +155,51 @@ fn batch_export_uses_only_current_render_and_never_overwrites() {
     db.export_one(id, dir.path(), 1).unwrap();
     assert!(db.export_one(id, dir.path(), 1).is_err());
     assert_eq!(fs::read(dir.path().join("0001.png")).unwrap(), b"masked");
+}
+
+#[test]
+fn gif_history_preserves_metadata_and_exports_original_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_in_memory(dir.path().into()).unwrap();
+    fs::create_dir_all(dir.path().join("captures")).unwrap();
+    let original = dir.path().join("captures/record.gif");
+    let bytes = b"GIF89a...;";
+    fs::write(&original, bytes).unwrap();
+    let id = "gif-test";
+    let meta = crate::gif_capture::Meta {
+        duration: 1250,
+        fps: 8,
+        bytes: bytes.len() as u64,
+    };
+    db.insert_with_meta(
+        &[NewCapture {
+            id: id.into(),
+            path: original.to_string_lossy().into(),
+            mode: "gif".into(),
+            width: 4,
+            height: 3,
+            copied_to_clipboard: false,
+            created_at: "2026".into(),
+            source_app_name: None,
+            source_app_bundle_id: None,
+            source_app_icon_path: None,
+        }],
+        Some(&meta),
+    )
+    .unwrap();
+    let records = db
+        .list_activities(ActivityQuery {
+            content_type: Some("gif".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].gif.as_ref().unwrap().duration, 1250);
+    db.favorite_records(&[id.into()], true).unwrap();
+    assert!(db.get_activity(id).unwrap().favorite);
+    db.export_one(id, dir.path(), 1).unwrap();
+    assert_eq!(fs::read(dir.path().join("0001.gif")).unwrap(), bytes);
+    db.delete_activity(id).unwrap();
+    assert!(db.get_activity(id).is_err());
+    assert!(!original.exists());
 }

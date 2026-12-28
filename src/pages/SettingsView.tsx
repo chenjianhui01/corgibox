@@ -42,6 +42,7 @@ import {
   SystemPermissions,
   useRuntimeStatus,
 } from "../components/RuntimeStatus";
+import { GifSettings } from "./GifSettings";
 import { Select, FailureNotice } from "../components/Controls";
 import { AboutSettings } from "./AboutSettings";
 import { LogsView } from "./LogsView";
@@ -156,7 +157,7 @@ const sectionIcons = {
 const groups: Record<SettingsTab, (keyof AppSettings)[]> = {
   general: ["uiLanguage", "trayClick", "trayHiddenItems"],
   awake: ["keepAwake"],
-  capture: ["capturePrewarm", "windowSnap", "captureCopy", "ocrCopy"],
+  capture: ["gif", "capturePrewarm", "windowSnap", "captureCopy", "ocrCopy"],
   clipboard: [
     "monitorText",
     "monitorImages",
@@ -813,7 +814,7 @@ export function SettingsView({
             aria-busy={saving}
           >
             {tab === "appearance" && <AppearanceSettings />}
-            {["capture", "clipboard", "privacy"].includes(tab) && (
+            {["clipboard", "privacy"].includes(tab) && (
               <small className="save-hint">
                 {t("开关即时生效，其他更改请点击保存。")}
               </small>
@@ -1028,6 +1029,7 @@ export function SettingsView({
             {(tab === "capture" || tab === "clipboard") && settings && (
               <section className="settings-section">
                 <h2>{tab === "capture" ? t("截图与识别") : t("记录内容")}</h2>
+                {tab === "capture" && <small>{t("本组开关即时生效")}</small>}
                 {choices[tab].map(([key, label, detail]) => (
                   <label
                     data-setting={key}
@@ -1047,6 +1049,12 @@ export function SettingsView({
                   </label>
                 ))}
               </section>
+            )}
+            {tab === "capture" && settings && (
+              <GifSettings
+                options={settings.gif}
+                change={(gif) => setSettings({ ...settings, gif })}
+              />
             )}
             {tab === "clipboard" && settings && (
               <section

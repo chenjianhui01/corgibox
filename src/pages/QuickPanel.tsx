@@ -1,4 +1,5 @@
 import { errorText, t, locale, useInterfaceLanguage } from "../lib/i18n";
+import {formatGifSize} from "../lib/gif";
 import { useSearchHighlight } from "../components/SearchHighlight";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -49,6 +50,7 @@ const tabs = [
   ["all", "全部", Clipboard],
   ["text", "文本", FileText],
   ["image", "图片", ImageIcon],
+  ["gif", "GIF", ImageIcon],
   ["favorites", "收藏", Heart],
 ] as const;
 
@@ -166,6 +168,9 @@ export function QuickPanel() {
     if (current && ids.includes(current.id)) setPreviewing(false);
     setRefresh((v) => v + 1);
   });
+  useAppEvent("capture-completed", () => {
+    if (tab === "gif") setRefresh((v) => v + 1);
+  });
   useAppEvent("clipboard-updated", () => {
     if (previewing) deferredRefresh.current = true;
     else setRefresh((value) => value + 1);
@@ -184,7 +189,8 @@ export function QuickPanel() {
     const timer = window.setTimeout(
       () => {
         void listActivities({
-          kind: "clipboard",
+          kind: tab === "gif" ? "capture" : "clipboard",
+          contentType: tab === "gif" ? "gif" : undefined,
           query: query.trim(),
           favoriteOnly: tab === "favorites",
           clipboardType: tab === "text" || tab === "image" ? tab : undefined,
@@ -452,7 +458,7 @@ export function QuickPanel() {
                 input.current?.focus();
               }}
             >
-              <Icon size={14} />
+              {key !== "gif" && <Icon size={14} />}
               {t(label)}
             </button>
           ))}
@@ -519,12 +525,17 @@ export function QuickPanel() {
                       {marked.includes(item.id) && "✓ "}
                       {item.pinned && t("置顶 · ")}
                       {highlight(
-                        item.matchPreview?.trim() || item.text || item.title,
+                        item.matchPreview?.trim() ||
+                          item.text ||
+                          (item.mode === "gif" ? t("GIF 录制") : item.title),
                       )}
                     </strong>
                     <small>
-                      {highlight(item.sourceAppName || t("剪贴板"))} ·{" "}
-                      {dateFormat.format(new Date(item.createdAt))}
+                      {highlight(
+                        item.sourceAppName ||
+                          (item.mode === "gif" ? "GIF" : t("剪贴板")),
+                      )}{" "}
+                      · {dateFormat.format(new Date(item.createdAt))}{item.gif&&" · "+(item.gif.duration/1000).toFixed(1)+" s · "+formatGifSize(item.gif.bytes)}
                     </small>
                   </span>
                   {item.favorite && <Heart size={13} fill="currentColor" />}
@@ -831,7 +842,10 @@ export function QuickPanel() {
                 >
                   {menu.pinned ? t("取消置顶") : t("置顶")}
                 </button>
-                {menu.text ? (
+                {menu.mode === "gif"?<>
+                <button onClick={()=>void perform(async()=>{await invoke("gif_file_action",{id:menu.id,action:"copy"});dismiss();await close()})}>{t("复制文件")}</button>
+                <button onClick={()=>void perform(async()=>{await invoke("open_capture_editor",{id:menu.id});dismiss()})}>{t("GIF 预览")}</button>
+                </>: menu.text ? (
                   <>
                     <button
                       onClick={() =>

@@ -22,6 +22,8 @@ const captureApi = vi.hoisted(() => ({
   markUnifiedCaptureOverlayPainted: vi.fn(),
   prepareOverlayImage: vi.fn(),
   startUnifiedLongCapture: vi.fn(),
+  startUnifiedGifCapture: vi.fn(),
+  getAppSettings:vi.fn(async()=>({gif:{fps:8,cursor:true}})),
   writeDiagnosticLog: vi.fn(),
 }));
 const eventApi = vi.hoisted(() => ({
@@ -52,7 +54,9 @@ describe("统一截图覆盖层", () => {
     captureApi.overlayPointer.mockReset().mockResolvedValue(null);
     captureApi.sampleOverlayPixels.mockReset();
     captureApi.copyOverlayColor.mockReset().mockResolvedValue(undefined);
-    captureApi.releaseUnifiedCaptureOverlay.mockReset().mockResolvedValue(undefined);
+    captureApi.releaseUnifiedCaptureOverlay
+      .mockReset()
+      .mockResolvedValue(undefined);
     captureApi.claimUnifiedCaptureOverlay.mockReset();
     captureApi.claimUnifiedCaptureOverlay.mockResolvedValue(true);
     captureApi.closeUnifiedCaptureOverlay.mockReset();
@@ -80,6 +84,7 @@ describe("统一截图覆盖层", () => {
       previewDataUrl: "",
     });
     captureApi.startUnifiedLongCapture.mockClear();
+    captureApi.startUnifiedGifCapture.mockClear();
     captureApi.prepareOverlayImage.mockReset();
     captureApi.prepareOverlayImage.mockResolvedValue({
       path: "/tmp/crop.png",
@@ -378,42 +383,57 @@ describe("统一截图覆盖层", () => {
   async function openMarkup() {
     const root = await selectOnPreview();
     loadOriginal(root);
-    fireEvent.click(screen.getByRole("button", {name:"编辑截图"}));
-    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-editor-canvas")).toHaveClass("is-ready"));
+    fireEvent.click(screen.getByRole("button", { name: "编辑截图" }));
+    await waitFor(() =>
+      expect(
+        root.querySelector(".capture-overlay-v2-editor-canvas"),
+      ).toHaveClass("is-ready"),
+    );
     const canvas = root.querySelector("canvas")!;
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(50, 100, 200, 100));
-    return {root, canvas};
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(50, 100, 200, 100),
+    );
+    return { root, canvas };
   }
 
   it("右键逐级退回，释放选区后可重新框选，空白时退出", async () => {
-    const {root,canvas} = await openMarkup();
+    const { root, canvas } = await openMarkup();
     expect(fireEvent.contextMenu(canvas)).toBe(false);
-    expect(screen.getByRole("button",{name:"编辑截图"})).toBeEnabled();
+    expect(screen.getByRole("button", { name: "编辑截图" })).toBeEnabled();
     expect(captureApi.releaseUnifiedCaptureOverlay).not.toHaveBeenCalled();
     fireEvent.contextMenu(root);
-    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull());
-    expect(captureApi.releaseUnifiedCaptureOverlay).toHaveBeenCalledWith("freeze-1",1);
+    await waitFor(() =>
+      expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull(),
+    );
+    expect(captureApi.releaseUnifiedCaptureOverlay).toHaveBeenCalledWith(
+      "freeze-1",
+      1,
+    );
     expect(captureApi.closeUnifiedCaptureOverlay).not.toHaveBeenCalled();
-    fireEvent.pointerDown(root,{clientX:130,clientY:220});
-    fireEvent.pointerUp(root,{clientX:410,clientY:420});
-    await screen.findByRole("button",{name:"编辑截图"});
+    fireEvent.pointerDown(root, { clientX: 130, clientY: 220 });
+    fireEvent.pointerUp(root, { clientX: 410, clientY: 420 });
+    await screen.findByRole("button", { name: "编辑截图" });
     expect(captureApi.claimUnifiedCaptureOverlay).toHaveBeenCalledTimes(2);
     fireEvent.contextMenu(root);
-    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull());
+    await waitFor(() =>
+      expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull(),
+    );
     fireEvent.contextMenu(root);
     expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledOnce();
   });
 
   it("双击标注不复制，双击空白复制当前遮挡结果", async () => {
-    const {canvas} = await openMarkup();
-    fireEvent.click(screen.getByRole("button",{name:"实色遮挡"}));
-    fireEvent.pointerDown(canvas,{button:0,clientX:75,clientY:125});
-    fireEvent.pointerMove(canvas,{clientX:125,clientY:150});
-    fireEvent.pointerUp(canvas,{clientX:125,clientY:150});
-    fireEvent.doubleClick(canvas,{clientX:95,clientY:130});
+    const { canvas } = await openMarkup();
+    fireEvent.click(screen.getByRole("button", { name: "实色遮挡" }));
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 75, clientY: 125 });
+    fireEvent.pointerMove(canvas, { clientX: 125, clientY: 150 });
+    fireEvent.pointerUp(canvas, { clientX: 125, clientY: 150 });
+    fireEvent.doubleClick(canvas, { clientX: 95, clientY: 130 });
     expect(captureApi.completeUnifiedAnnotatedCapture).not.toHaveBeenCalled();
-    fireEvent.doubleClick(canvas,{clientX:180,clientY:165});
-    await waitFor(() => expect(captureApi.completeUnifiedAnnotatedCapture).toHaveBeenCalledOnce());
+    fireEvent.doubleClick(canvas, { clientX: 180, clientY: 165 });
+    await waitFor(() =>
+      expect(captureApi.completeUnifiedAnnotatedCapture).toHaveBeenCalledOnce(),
+    );
     expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
     expect(captureApi.closeUnifiedCaptureOverlay).toHaveBeenCalledOnce();
   });
@@ -422,7 +442,9 @@ describe("统一截图覆盖层", () => {
     const root = await selectOnPreview();
     fireEvent.doubleClick(root.querySelector(".capture-overlay-v2-selection")!);
     fireEvent.contextMenu(root);
-    await waitFor(() => expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull());
+    await waitFor(() =>
+      expect(root.querySelector(".capture-overlay-v2-selection")).toBeNull(),
+    );
     loadOriginal(root);
     expect(captureApi.completeUnifiedCaptureSelection).not.toHaveBeenCalled();
   });
@@ -582,14 +604,24 @@ describe("统一截图覆盖层", () => {
       container.querySelector(".capture-overlay-v2-toolbar"),
     ).toHaveAttribute("data-tooltip-placement", "top");
 
-    const canvas = container.querySelector(".capture-overlay-v2-editor-canvas canvas")!;
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 720, 450));
+    const canvas = container.querySelector(
+      ".capture-overlay-v2-editor-canvas canvas",
+    )!;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(100, 100, 720, 450),
+    );
     fireEvent.click(screen.getByRole("button", { name: "实色遮挡" }));
-    fireEvent.pointerDown(canvas, { button: 0, pointerId: 2, clientX: 140, clientY: 135 });
+    fireEvent.pointerDown(canvas, {
+      button: 0,
+      pointerId: 2,
+      clientX: 140,
+      clientY: 135,
+    });
     fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 320, clientY: 220 });
     fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 320, clientY: 220 });
     const long = screen.getByRole("button", { name: "长截图" });
     expect(long).toBeDisabled();
+    expect(screen.getByRole("button", { name: "GIF 录制" })).toBeDisabled();
     fireEvent.click(long);
     expect(captureApi.startUnifiedLongCapture).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "撤销" }));
@@ -633,8 +665,17 @@ describe("统一截图覆盖层", () => {
     ).toBeInTheDocument();
   });
 
-  it("区域截图选区完成后可以再次点击长截图", async () => {
-    const { container } = render(<CaptureOverlayV2 displayId={1} />);
+  it.each([
+    ["长截图", "startUnifiedLongCapture"],
+    ["GIF 录制", "startUnifiedGifCapture"],
+    ["Enter", "startUnifiedGifCapture"],
+  ] as const)("区域截图选区完成后可以再次点击%s", async (label, method) => {
+    const { container } = render(
+      <CaptureOverlayV2
+        displayId={1}
+        intent={label === "Enter" ? "gif" : "region"}
+      />,
+    );
     await waitFor(() =>
       expect(container.querySelector("img.is-final")).not.toBeNull(),
     );
@@ -671,70 +712,86 @@ describe("统一截图覆盖层", () => {
       clientY: 600,
     });
 
-    fireEvent.click(await screen.findByRole("button", { name: "长截图" }));
+    if (label === "Enter") {
+      await screen.findByRole("button", { name: /开始录制/ });
+      expect(screen.queryByRole("button", { name: "编辑截图" })).toBeNull();
+      fireEvent.keyDown(window, { key: "Enter" });
+    } else fireEvent.click(await screen.findByRole("button", { name: label }));
 
     await waitFor(() =>
-      expect(captureApi.startUnifiedLongCapture).toHaveBeenCalledWith(
+      expect(captureApi[method]).toHaveBeenCalledWith(
         "freeze-1",
         1,
         expect.objectContaining({ x: 100, y: 100, width: 700, height: 500 }),
+        ...(label==="Enter"?[{fps:8,cursor:true}]:[]),
       ),
     );
   });
 
-  it.each(["ocr", "silent-ocr"] as const)("%s 模式在选区完成后直接提交对应动作", async (intent) => {
-    const { container } = render(
-      <CaptureOverlayV2 displayId={1} intent={intent} />,
-    );
-    await waitFor(() =>
-      expect(container.querySelector("img.is-final")).not.toBeNull(),
-    );
-    fireEvent.load(container.querySelector("img.is-final")!);
-    const root = container.querySelector(".capture-overlay-v2")!;
-    vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
-      x: 0,
-      y: 0,
-      left: 0,
-      top: 0,
-      right: 1440,
-      bottom: 900,
-      width: 1440,
-      height: 900,
-      toJSON: () => ({}),
-    });
-    fireEvent.pointerDown(root, {
-      button: 0,
-      pointerId: 1,
-      clientX: 100,
-      clientY: 100,
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    fireEvent.pointerMove(root, {
-      pointerId: 1,
-      clientX: 600,
-      clientY: 500,
-    });
-    fireEvent.pointerUp(root, {
-      pointerId: 1,
-      clientX: 600,
-      clientY: 500,
-    });
+  it.each(["ocr", "silent-ocr"] as const)(
+    "%s 模式在选区完成后直接提交对应动作",
+    async (intent) => {
+      const { container } = render(
+        <CaptureOverlayV2 displayId={1} intent={intent} />,
+      );
+      await waitFor(() =>
+        expect(container.querySelector("img.is-final")).not.toBeNull(),
+      );
+      fireEvent.load(container.querySelector("img.is-final")!);
+      const root = container.querySelector(".capture-overlay-v2")!;
+      vi.spyOn(root, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 1440,
+        bottom: 900,
+        width: 1440,
+        height: 900,
+        toJSON: () => ({}),
+      });
+      fireEvent.pointerDown(root, {
+        button: 0,
+        pointerId: 1,
+        clientX: 100,
+        clientY: 100,
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      fireEvent.pointerMove(root, {
+        pointerId: 1,
+        clientX: 600,
+        clientY: 500,
+      });
+      fireEvent.pointerUp(root, {
+        pointerId: 1,
+        clientX: 600,
+        clientY: 500,
+      });
 
-    await waitFor(() =>
-      expect(captureApi.completeUnifiedCaptureSelection).toHaveBeenCalledWith(
-        "freeze-1",
-        1,
-        expect.objectContaining({ x: 100, y: 100, width: 500, height: 400 }),
-        intent,
-      ),
-    );
-  });
+      await waitFor(() =>
+        expect(captureApi.completeUnifiedCaptureSelection).toHaveBeenCalledWith(
+          "freeze-1",
+          1,
+          expect.objectContaining({ x: 100, y: 100, width: 500, height: 400 }),
+          intent,
+        ),
+      );
+    },
+  );
   async function assistFrame() {
     captureApi.getUnifiedCaptureOverlay.mockResolvedValue(memorySession);
     captureApi.getUnifiedWindowCandidates.mockResolvedValue([
-      { id: 7, ownerName: "测试窗口", title: "项目文档", x: 20, y: 30, width: 420, height: 210 },
+      {
+        id: 7,
+        ownerName: "测试窗口",
+        title: "项目文档",
+        x: 20,
+        y: 30,
+        width: 420,
+        height: 210,
+      },
     ]);
     const tile = new Uint8Array(17 * 13 * 4);
     tile.set([22, 119, 255, 255], 110 * 4);

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   dragSelection,
+  gifArea,
+  validGifArea,
   handles,
   moveSelection,
   imagePixel,
@@ -62,4 +64,23 @@ describe("辅助框选", () => {
       y: 0,
     });
   });
+});
+
+it("GIF 固定比例向左上拖动时对角锚点不移动", () => {
+  const result = gifArea(original, bounds, "16:9", {
+    start: { x: 50, y: 40 },
+    original,
+    mode: "nw",
+    pointerId: 1,
+  });
+  expect(result.width / result.height).toBeCloseTo(16 / 9);
+  expect(result.x + result.width).toBe(150);
+  expect(result.y + result.height).toBe(120);
+});
+it("GIF 上次选区随屏幕边界校验", () => {
+  expect(validGifArea(JSON.stringify(original), bounds)).toEqual(original);
+  expect(
+    validGifArea(JSON.stringify({ ...original, x: 799 }), bounds),
+  ).toBeNull();
+  expect(validGifArea("{", bounds)).toBeNull();
 });

@@ -34,6 +34,19 @@ export function QuickPreview({
   const [attempt, retry] = useState(0);
   const [failure, setFailure] = useState("");
   useEffect(() => {
+    if (item.mode === "gif") {
+      setPreview({
+        id: item.id,
+        contentType: "image",
+        text: null,
+        imagePath: item.path,
+        width: item.width,
+        height: item.height,
+        createdAt: item.createdAt,
+        sourceAppName: item.sourceAppName,
+      });
+      return;
+    }
     let stale = false;
     void (
       query
@@ -62,7 +75,7 @@ export function QuickPreview({
         </button>
         <span className="quick-heading">
           <Icon size={16} />
-          {image ? t("图片预览") : t("文本预览")}
+          {item.gif ? t("GIF 预览") : image ? t("图片预览") : t("文本预览")}
         </span>
         <span className="quick-source">{item.sourceAppName}</span>
         <PreviewNavigation index={index} total={total} onStep={onStep} />
@@ -88,7 +101,22 @@ export function QuickPreview({
           {t("正在读取…")}
         </p>
       ) : preview.imagePath ? (
-        <ImagePreview path={preview.imagePath} onCopy={() => void onCopy()} />
+        <ImagePreview
+          panel
+          key={item.id}
+          gif={
+            item.gif
+              ? {
+                  ...item.gif,
+                  id: item.id,
+                  width: item.width!,
+                  height: item.height!,
+                }
+              : undefined
+          }
+          path={preview.imagePath}
+          onCopy={() => void onCopy()}
+        />
       ) : (
         <TextPreview preview={preview} onCopy={onCopy} />
       )}

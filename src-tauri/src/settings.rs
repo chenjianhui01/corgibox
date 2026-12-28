@@ -26,6 +26,7 @@ pub struct ShortcutSettings {
     pub window_capture_alt: String,
     pub fullscreen_capture: String,
     pub long_capture: String,
+    pub gif_capture: String,
     pub screenshot_ocr: String,
     pub silent_screenshot_ocr: String,
 }
@@ -40,6 +41,7 @@ impl Default for ShortcutSettings {
             window_capture_alt: String::new(),
             fullscreen_capture: "Control+Alt+F".to_string(),
             long_capture: "Control+Alt+L".to_string(),
+            gif_capture: "Control+Alt+G".into(),
             screenshot_ocr: "Control+Alt+O".to_string(),
             silent_screenshot_ocr: "Control+Alt+Shift+O".to_string(),
         }
@@ -62,6 +64,7 @@ impl ShortcutSettings {
             normalized.window_capture_alt.clear();
         }
         normalized.fullscreen_capture = normalized.fullscreen_capture.trim().to_string();
+        normalized.gif_capture = normalized.gif_capture.trim().to_string();
         normalized.long_capture = normalized.long_capture.trim().to_string();
         normalized.screenshot_ocr = normalized.screenshot_ocr.trim().to_string();
         normalized.silent_screenshot_ocr = normalized.silent_screenshot_ocr.trim().to_string();
@@ -110,6 +113,7 @@ impl ShortcutSettings {
                 "全屏截图",
                 &self.fullscreen_capture,
             ),
+            (ShortcutAction::GifCapture, "GIF 录制", &self.gif_capture),
             (ShortcutAction::LongCapture, "长截图", &self.long_capture),
             (
                 ShortcutAction::ScreenshotOcr,
@@ -209,6 +213,7 @@ pub fn ui_language(app: AppHandle) -> UiLanguage {
 #[serde(rename_all = "camelCase")]
 #[serde(default)]
 pub struct AppSettings {
+    pub gif: crate::gif_capture::Options,
     pub keep_awake: crate::keep_awake::Preferences,
     pub ui_language: UiLanguage,
     pub tray_click: TrayClick,
@@ -251,6 +256,7 @@ impl Default for AppSettings {
             tray_hidden_items: Vec::new(),
             clipboard_interval_ms: CLIPBOARD_INTERVAL_NORMAL_MS,
             capture_prewarm: true,
+            gif: Default::default(),
             capture_copy: true,
             ocr_copy: true,
             record_ocr_copies: false,
@@ -295,6 +301,7 @@ impl AppSettings {
             tray_hidden_items: self.tray_hidden_items.clone(),
             clipboard_interval_ms: self.clipboard_interval_ms,
             capture_prewarm: self.capture_prewarm,
+            gif: self.gif.validated()?,
             capture_copy: self.capture_copy,
             ocr_copy: self.ocr_copy,
             record_ocr_copies: self.record_ocr_copies,
@@ -387,12 +394,24 @@ impl SettingsStore {
         fs::read_to_string(path).ok().and_then(|bytes| {
             let json: serde_json::Value = serde_json::from_str(&bytes).ok()?;
             let legacy = json.get("keepAwake").is_none();
+            let new_key = json.pointer("/shortcuts/gifCapture").is_none();
+            let new_menu = json.get("gif").is_none();
             let mut value: AppSettings = serde_json::from_value(json).ok()?;
             // 老版本“全部隐藏”仍保持全部隐藏。
             if legacy && crate::menu::all_legacy_hidden(&value) {
                 value.tray_hidden_items.push("awake".into());
             }
+            if new_menu && crate::menu::all_legacy_hidden(&value) {
+                value.tray_hidden_items.push("gif".into());
+            }
             // 新增默认键与老用户的自定义键冲突时优先保留原配置。
+            if new_key && value.shortcuts.normalize().is_err() {
+                let mut old = value.shortcuts.clone();
+                old.gif_capture.clear();
+                if old.normalize().is_ok() {
+                    value.shortcuts = old
+                }
+            }
             if value.shortcuts.normalize().is_err() {
                 value.shortcuts.quick_panel.clear();
             }
@@ -515,6 +534,7 @@ pub(crate) enum ShortcutAction {
     RegionCapture,
     FullscreenCapture,
     LongCapture,
+    GifCapture,
     ScreenshotOcr,
     SilentScreenshotOcr,
 }
@@ -657,6 +677,10 @@ pub(crate) fn execute_shortcut(app: &AppHandle, action: ShortcutAction) {
         ShortcutAction::FullscreenCapture => crate::unified_capture_overlay::start_background(
             app.clone(),
             crate::unified_capture_overlay::UnifiedCaptureIntent::Fullscreen,
+        ),
+        ShortcutAction::GifCapture => crate::unified_capture_overlay::start_background(
+            app.clone(),
+            crate::unified_capture_overlay::UnifiedCaptureIntent::Gif,
         ),
         ShortcutAction::LongCapture => crate::unified_capture_overlay::start_background(
             app.clone(),
@@ -1195,6 +1219,17 @@ mod tests {
         assert_eq!(loaded.shortcuts.quick_panel, "");
         assert_eq!(loaded.tray_click, TrayClick::Main);
         assert!(loaded.tray_hidden_items.is_empty());
+    }
+
+    #[test]
+    fn existing_custom_shortcut_takes_priority_over_new_gif_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"shortcuts":{"regionCapture":"Control+Alt+G"}}"#).unwrap();
+        let s = SettingsStore::read(&path).unwrap();
+        assert_eq!(s.shortcuts.region_capture, "Control+Alt+G");
+        assert!(s.shortcuts.gif_capture.is_empty());
+        assert_eq!(s.gif, Default::default());
     }
 
     #[test]

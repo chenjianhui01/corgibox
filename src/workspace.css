@@ -1785,3 +1785,41 @@ html:lang(en) .tray-menu-items {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.gif-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(123px,1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+.gif-choices label {display: grid; gap: 7px; font-size: 12px; color: var(--muted)}
+.gif-thumb {position:relative}
+.gif-thumb b {
+  position:absolute;
+  top:5px;
+  left:5px;
+  padding:3px 6px;
+  background:rgba(20,24,28,.8);
+  color:white;
+  border-radius:5px;
+  font:600 10px/1.25 -apple-system,sans-serif;
+  pointer-events:none;
+}
+.gif-choices .settings-select select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+}
+.gif-settings > small { color: var(--muted); }
+.gif-thumb b { white-space: nowrap; }
+.gif-presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:7px;margin-top:14px}
+.gif-presets button{cursor:pointer;background:var(--surface);border:1px solid var(--border);border-radius:9px;color:var(--text);font-size:13px;font-weight:600;padding:10px 4px}
+.gif-presets button[aria-pressed=true]{color:var(--accent-strong);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,var(--surface))}
+.gif-presets small{display:block;margin-top:4px;color:var(--muted);font-size:11px;font-weight:400}

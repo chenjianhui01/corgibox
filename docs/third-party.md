@@ -127,6 +127,7 @@
 | [getrandom](https://crates.io/crates/getrandom/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | 两者 |
 | [getrandom](https://crates.io/crates/getrandom/0.4.3) | 0.4.3 | MIT OR Apache-2.0 | 两者 |
 | [ghash](https://crates.io/crates/ghash/0.5.1) | 0.5.1 | Apache-2.0 OR MIT | 两者 |
+| [gif](https://crates.io/crates/gif/0.13.3) | 0.13.3 | MIT OR Apache-2.0 | 两者 |
 | [glob](https://crates.io/crates/glob/0.3.4) | 0.3.4 | MIT OR Apache-2.0 | 两者 |
 | [global-hotkey](https://crates.io/crates/global-hotkey/0.8.0) | 0.8.0 | Apache-2.0 OR MIT | 两者 |
 | [half](https://crates.io/crates/half/2.7.1) | 2.7.1 | MIT OR Apache-2.0 | 两者 |

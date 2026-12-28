@@ -25,7 +25,7 @@
 
 ## Screenshots
 
-[Scroll capture](#scroll-capture) · [Capture and annotate](#capture-and-annotate) · [OCR and translation](#local-ocr-and-translation) · [Clipboard](#clipboard-panel) · [History](#history-and-batch-export) · [Keep Awake](#keep-awake) · [Appearance](#appearance-and-shortcuts)
+[Scroll capture](#scroll-capture) · [GIF recording](#gif-recording) · [Capture and annotate](#capture-and-annotate) · [OCR and translation](#local-ocr-and-translation) · [Clipboard](#clipboard-panel) · [History](#history-and-batch-export) · [Keep Awake](#keep-awake) · [Appearance](#appearance-and-shortcuts)
 
 The previews use sample data. The animation shows a sample page alongside the app’s stitching panel, with instructions added for the demo.
 
@@ -36,6 +36,19 @@ Press `⌃⌥L` and select the scrolling area of a page, chat, or log. Start at 
 - The preview shows the newest segment and total height. Click to enlarge it or drag it away from the page.
 - A warning appears if you scroll too fast. If you miss a section, click **Undo**, scroll back to the preview position, and resume. Pause while the next section loads.
 - Click **Done** to copy a single image and open it in the editor. Very long captures are saved in sections in History, leaving your clipboard intact.
+
+### GIF recording
+
+> Available in the development build. The v0.2.25 installers do not include this feature.
+
+Press ⌃⌥G, select an area, and choose the frame rate and cursor visibility. Press Enter or double-click the selection to start the countdown. You can also select an area with F1, choose **GIF**, then click **Record**.
+
+- **Frame the capture.** Reuse your last selection, choose an aspect ratio, or enter a fixed size. Pick a quality preset or set the frame rate and maximum edge separately. Only the selected area is recorded, without audio.
+- **Control recording.** Use ⌃⌥P to pause or resume and ⌃⌥G to finish. Move or collapse the toolbar and check the remaining time and estimated file size.
+- **Review and share.** Play, pause, scrub, or zoom with the scroll wheel. Copy the GIF, save a copy, or drag out a saved file. If an app pastes only the first frame, try **Copy file**.
+- **Find a recording.** Filter history by GIF or use the clipboard panel’s GIF tab. Hover over small recordings in history to play them. Files over 10 MiB play on demand.
+
+![GIF preview showing dimensions, duration, frame rate, file size, and copy options](docs/previews/en-gif-preview.png)
 
 ### Capture and annotate
 

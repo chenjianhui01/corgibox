@@ -85,3 +85,79 @@ export function imagePixel(
     ),
   };
 }
+
+// Keep the opposite handle anchored when a constrained GIF area is resized.
+export function gifArea(
+  rect: Selection,
+  bounds: Bounds,
+  ratio: string,
+  drag?: Drag,
+  fixed?: { width: number; height: number },
+): Selection {
+  if (ratio === "free" || drag?.mode === "move") return rect;
+  const [a, b] = ratio.split(":").map(Number);
+  const factor = fixed ? fixed.width / fixed.height : a / b;
+  if (!Number.isFinite(factor) || factor <= 0) return rect;
+  const original = drag?.original;
+  const west =
+    drag?.mode === "draw" ? rect.x < drag.start.x : drag?.mode.includes("w");
+  const north =
+    drag?.mode === "draw" ? rect.y < drag.start.y : drag?.mode.includes("n");
+  const ox =
+    drag?.mode === "draw"
+      ? drag.start.x
+      : original
+        ? west
+          ? original.x + original.width
+          : original.x
+        : 0;
+  const oy =
+    drag?.mode === "draw"
+      ? drag.start.y
+      : original
+        ? north
+          ? original.y + original.height
+          : original.y
+        : 0;
+  const maxWidth = west ? ox : bounds.logicalWidth - ox;
+  const maxHeight = north ? oy : bounds.logicalHeight - oy;
+  const desired =
+    drag?.mode === "n" || drag?.mode === "s"
+      ? rect.height * factor
+      : rect.width;
+  const w = Math.min(fixed?.width ?? desired, maxWidth, maxHeight * factor),
+    h = w / factor;
+  if (w <= 4 || h <= 4) return drag?.original ?? rect;
+  return moveSelection(
+    {
+      x: drag ? (west ? ox - w : ox) : rect.x + (rect.width - w) / 2,
+      y: drag ? (north ? oy - h : oy) : rect.y + (rect.height - h) / 2,
+      width: w,
+      height: h,
+    },
+    0,
+    0,
+    bounds,
+  );
+}
+
+export function validGifArea(
+  raw: string | null,
+  size: Bounds,
+): Selection | null {
+  try {
+    const box = JSON.parse(raw ?? "null");
+    if (
+      box &&
+      [box.x, box.y, box.width, box.height].every(Number.isFinite) &&
+      box.width > 4 &&
+      box.height > 4 &&
+      box.x >= 0 &&
+      box.y >= 0 &&
+      box.x + box.width <= size.logicalWidth &&
+      box.y + box.height <= size.logicalHeight
+    )
+      return box;
+  } catch {}
+  return null;
+}

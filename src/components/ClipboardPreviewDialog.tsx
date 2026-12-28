@@ -104,6 +104,7 @@ export function ClipboardPreviewDialog({
         className="clipboard-preview-dialog quick-panel quick-viewer"
         onKeyDown={(e) => {
           if (
+            e.target instanceof HTMLInputElement ||
             e.target instanceof HTMLTextAreaElement ||
             e.target instanceof HTMLSelectElement ||
             e.altKey ||
@@ -170,7 +171,21 @@ export function ClipboardPreviewDialog({
         ) : preview?.contentType === "text" ? (
           <TextPreview key={preview.id} preview={preview} {...actions} />
         ) : preview?.imagePath ? (
-          <ImagePreview path={preview.imagePath} {...actions} />
+          <ImagePreview
+            key={item.id}
+            path={preview.imagePath}
+            gif={
+              item.gif
+                ? {
+                    ...item.gif,
+                    id: item.id,
+                    width: item.width!,
+                    height: item.height!,
+                  }
+                : undefined
+            }
+            {...actions}
+          />
         ) : (
           <FailureNotice message={t("暂无可预览内容")} retry={onRetry} />
         )}

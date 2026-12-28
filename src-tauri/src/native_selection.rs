@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 #[derive(Clone, Default)]
 pub struct NativeSelectionState {
@@ -26,6 +26,16 @@ impl NativeSelectionState {
 
 #[tauri::command]
 pub fn start_unified_capture(app: AppHandle, mode: String) -> Result<(), String> {
+    // A preview retake must not stop an unrelated recording or discard its
+    // unsaved file if another selection is in progress.
+    if mode == "gif" && app.state::<NativeSelectionState>().active() {
+        return Err(crate::settings::language(&app)
+            .pick(
+                "请先结束当前截图或录制",
+                "Finish the current capture or recording first",
+            )
+            .into());
+    }
     crate::unified_capture_overlay::start_background(
         app,
         crate::unified_capture_overlay::UnifiedCaptureIntent::from_mode(&mode)?,

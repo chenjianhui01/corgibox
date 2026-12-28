@@ -7,6 +7,16 @@ import { entries, tabs } from "../lib/settingsSearch";
 
 const api = vi.hoisted(() => {
   const defaultSettings = {
+    gif: {
+      fps: 10,
+      seconds: 30,
+      maxEdge: 1280,
+      countdown: 3,
+      cursor: true,
+      preview: true,
+      history: true,
+      copy: false,
+    },
     clipboardIntervalMs: 1000,
     trayClick: "main",
     trayHiddenItems: [],
@@ -35,6 +45,7 @@ const api = vi.hoisted(() => {
       windowCaptureAlt: "",
       fullscreenCapture: "Control+Alt+F",
       longCapture: "Control+Alt+L",
+      gifCapture: "Control+Alt+G",
       screenshotOcr: "Control+Alt+O",
       silentScreenshotOcr: "Control+Alt+Shift+O",
     },
@@ -492,7 +503,7 @@ describe("设置页", () => {
 
   it("右键菜单默认全选，按菜单顺序保存隐藏项，保留左键行为与快捷键", async () => {
     render(<SettingsView />);
-    await screen.findByText("已选 13/13 项");
+    await screen.findByText("已选 14/14 项");
     const save = screen.getByRole("button", { name: "保存设置" });
     const capture = screen.getByRole("checkbox", { name: "截图" });
     const pins = screen.getByRole("checkbox", { name: "桌面贴图" });
@@ -500,7 +511,7 @@ describe("设置页", () => {
     expect(save).toBeDisabled();
     fireEvent.click(pins);
     fireEvent.click(capture);
-    expect(screen.getByText("已选 11/13 项")).toBeVisible();
+    expect(screen.getByText("已选 12/14 项")).toBeVisible();
     expect(api.updateAppSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("radio", { name: "截图" }));
     fireEvent.click(save);
@@ -525,14 +536,14 @@ describe("设置页", () => {
       trayHiddenItems: ["logs"],
     });
     render(<SettingsView />);
-    await screen.findByText("已选 12/13 项");
+    await screen.findByText("已选 13/14 项");
     expect(
       screen.getByRole("checkbox", { name: "日志与诊断" }),
     ).not.toBeChecked();
     fireEvent.click(screen.getByText("全部显示"));
     expect(screen.getByText("全部显示")).toBeDisabled();
     fireEvent.click(screen.getByText("全部隐藏"));
-    expect(screen.getByText("已选 0/13 项")).toBeVisible();
+    expect(screen.getByText("已选 0/14 项")).toBeVisible();
     expect(screen.getByText("全部隐藏")).toBeDisabled();
     api.updateAppSettings.mockRejectedValueOnce("无法更新菜单");
     const save = screen.getByRole("button", { name: "保存设置" });
@@ -548,6 +559,7 @@ describe("设置页", () => {
           "capture",
           "full",
           "long",
+          "gif",
           "ocr",
           "silent",
           "screenshots",

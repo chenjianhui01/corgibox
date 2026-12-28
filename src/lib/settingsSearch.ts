@@ -59,6 +59,11 @@ export const shortcutRows: Array<{
     detail: "选择区域后向上或向下滚动，自动识别并锁定拼接方向",
   },
   {
+    key: "gifCapture",
+    label: "GIF 录制",
+    detail: "框选录制区域，再按一次结束录制",
+  },
+  {
     key: "screenshotOcr",
     label: "截图 OCR",
     detail: "截图识别后打开结果窗口",
@@ -98,6 +103,7 @@ export const trayMenuItems = [
   ["capture", "截图"],
   ["full", "全屏截图"],
   ["long", "长截图"],
+  ["gif", "GIF 录制"],
   ["ocr", "截图 OCR"],
   ["silent", "静默截图 OCR"],
   ["screenshots", "查看截图记录"],
@@ -187,6 +193,7 @@ const aliases: Record<string, string> = {
   silentScreenshotOcr: "静默OCR 静默识别",
   screenshotOcr: "OCR识别 文字识别",
   longCapture: "长图 滚动截图",
+  gifCapture: "GIF 录制 动图",
   quickPanel: "快速面板快捷键",
 };
 
@@ -217,6 +224,13 @@ export const entries: readonly Entry[] = [
     label: "界面语言",
     aliases:
       "中文 英文 language English Chinese 简体中文 跟随系统 system default",
+  },
+  {
+    tab: "capture",
+    id: "gif-recording",
+    label: "GIF 录制",
+    aliases:
+      "动图 帧率 鼠标指针 最大录制时长 长边 倒计时 录制质量 轻量 均衡 高清 暂停快捷键 文件大小上限 gif recording fps cursor duration countdown quality pause shortcut file size",
   },
   ...tabs.map(([tab, label]) => ({
     tab,

@@ -91,6 +91,8 @@ pub struct NewClipboardImage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityRecord {
+    #[serde(default)]
+    pub gif: Option<crate::gif_capture::Meta>,
     pub id: String,
     pub kind: String,
     pub title: String,
@@ -491,6 +493,7 @@ impl Database {
         ensure_column(&connection, "activities", "source_app_bundle_id", "TEXT")?;
         ensure_column(&connection, "activities", "source_app_icon_path", "TEXT")?;
         ensure_column(&connection, "capture_details", "preview_path", "TEXT")?;
+        ensure_column(&connection, "capture_details", "gif_info", "TEXT")?;
         ensure_column(
             &connection,
             "capture_details",
@@ -609,7 +612,19 @@ impl Database {
         }
     }
 
+    #[cfg(test)]
     pub fn insert_capture_batch(&self, items: &[NewCapture]) -> Result<(), String> {
+        self.insert_with_meta(items, None)
+    }
+    pub fn insert_with_meta(
+        &self,
+        items: &[NewCapture],
+        meta: Option<&crate::gif_capture::Meta>,
+    ) -> Result<(), String> {
+        let gif_info = meta
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let mut connection = self.connection.lock().unwrap();
         let transaction = connection
             .transaction()
@@ -646,15 +661,16 @@ impl Database {
             transaction
                 .execute(
                     "INSERT INTO capture_details
-                     (activity_id, path, mode, width, height, copied_to_clipboard)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                     (activity_id, path, mode, width, height, copied_to_clipboard,gif_info)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         capture.id,
                         capture.path,
                         capture.mode,
                         capture.width,
                         capture.height,
-                        capture.copied_to_clipboard as i64
+                        capture.copied_to_clipboard as i64,
+                        gif_info
                     ],
                 )
                 .map_err(|error| error.to_string())?;
@@ -825,7 +841,7 @@ impl Database {
                         ELSE COALESCE(c.editor_base_path,c.path, b.path)
                     END,
                     COALESCE(c.preview_path, b.preview_path),
-                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path
+                    a.source_app_name, a.source_app_bundle_id, a.source_app_icon_path,c.gif_info
                 FROM activities a
                 LEFT JOIN capture_details c ON c.activity_id = a.id
                 LEFT JOIN clipboard_details b ON b.activity_id = a.id
@@ -974,6 +990,29 @@ impl Database {
         version: i64,
     ) -> Result<String, String> {
         let preview_path = self.save_preview_image(&format!("{id}-v{version}"), image)?;
+        self.attach_preview(id, version, preview_path)
+    }
+
+    // The native recorder already scaled and encoded the first frame.
+    pub fn save_gif_cover(&self, id: &str, cover: tempfile::TempPath) -> Result<String, String> {
+        let (w, h) = image::image_dimensions(&cover).map_err(|e| e.to_string())?;
+        if !(1..=PREVIEW_MAX_WIDTH).contains(&w) || !(1..=PREVIEW_MAX_HEIGHT).contains(&h) {
+            return Err("Invalid GIF cover".into());
+        }
+        let directory = self.assets_dir.join("previews");
+        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let path = directory.join(format!("{}-v0.png", safe_file_stem(id)));
+        cover.persist_noclobber(&path).map_err(|e| e.to_string())?;
+        self.account_file(&path);
+        self.attach_preview(id, 0, path.display().to_string())
+    }
+
+    fn attach_preview(
+        &self,
+        id: &str,
+        version: i64,
+        preview_path: String,
+    ) -> Result<String, String> {
         let connection = self.connection.lock().unwrap();
         let updated = connection
             .execute(
@@ -1428,7 +1467,7 @@ impl Database {
                      LEFT JOIN clipboard_details b ON b.activity_id = a.id
                      WHERE COALESCE(c.path, b.path) IS NOT NULL AND (c.activity_id IS NULL OR c.rendered_version=c.content_version)
                        AND (
-                         (a.kind = 'capture' AND c.preview_path IS NULL)
+                         (a.kind = 'capture' AND c.mode <> 'gif' AND c.preview_path IS NULL)
                          OR
                          (a.kind = 'clipboard' AND b.preview_path IS NULL)
                        )
@@ -2236,6 +2275,9 @@ fn truncate_preview(text: &mut Option<String>) -> bool {
 
 fn activity_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityRecord> {
     Ok(ActivityRecord {
+        gif: row
+            .get::<_, Option<String>>(15)?
+            .and_then(|json| serde_json::from_str(&json).ok()),
         id: row.get(0)?,
         kind: row.get(1)?,
         title: row.get(2)?,
@@ -2306,6 +2348,7 @@ fn capture_title(mode: &str) -> &'static str {
     match mode {
         "window" => "窗口截图",
         "fullscreen" => "全屏截图",
+        "gif" => "GIF 录制",
         "long" => "长截图",
         "repeat" => "重复上次区域",
         _ => "截图",
@@ -2989,6 +3032,27 @@ mod tests {
         let items = db.list_activities(ActivityQuery::default()).unwrap();
         assert_eq!(items[0].title, "长截图（1/2）");
         assert_eq!(items[1].title, "长截图（2/2）");
+    }
+
+    #[test]
+    fn gif_cover_is_adopted_unchanged_and_rejects_oversize_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory(dir.path().to_path_buf()).unwrap();
+        insert_test_capture(&db, "gif-a", "a.gif", "2026-11-11T04:00:00Z");
+        let cover = |width| {
+            let tmp = tempfile::Builder::new()
+                .suffix(".cover.png")
+                .tempfile_in(dir.path())
+                .unwrap();
+            image::RgbaImage::new(width, 180).save(tmp.path()).unwrap();
+            tmp.into_temp_path()
+        };
+        assert!(db.save_gif_cover("gif-a", cover(321)).is_err());
+        let tmp = cover(320);
+        let original = std::fs::read(&tmp).unwrap();
+        let dest = db.save_gif_cover("gif-a", tmp).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), original);
+        assert_eq!(db.get_activity("gif-a").unwrap().preview_path, Some(dest));
     }
 
     #[test]

@@ -1,8 +1,10 @@
 import { t } from "../lib/i18n";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Copy, Minus, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
+import type { GifSource } from "../lib/gif";
+const GifPlayback = lazy(() => import("./GifPlayback"));
 type View = { scale: number; x: number; y: number };
 type Bounds = {
   width: number;
@@ -41,11 +43,17 @@ export function ImagePreview({
   copyLabel = t("复制图片"),
   disabled = false,
   shortcut = true,
+  gif,
+  standalone = false,
+  panel = false,
 }: {
   path: string;
   copyLabel?: string;
   disabled?: boolean;
   shortcut?: boolean;
+  gif?: GifSource;
+  standalone?: boolean;
+  panel?: boolean;
   onCopy: () => void;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
@@ -53,6 +61,30 @@ export function ImagePreview({
   const [bounds, setBounds] = useState<Bounds | null>(null);
   const [view, setView] = useState(center(1));
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!gif || !viewport.current) return;
+    const node = viewport.current;
+    const size = {
+      width: gif.width,
+      height: gif.height,
+      viewportWidth: node.clientWidth,
+      viewportHeight: node.clientHeight,
+    };
+    setBounds(size);
+    setView(center(fit(size)));
+  }, [gif?.id]);
+  useEffect(() => {
+    if (!gif || !bounds || panel) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.metaKey && (e.key === "0" || e.key === "1")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setView(center(e.key === "0" ? fit(bounds) : 1));
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [gif?.id, bounds, panel]);
   const pannable =
     bounds &&
     (bounds.width * view.scale > bounds.viewportWidth ||
@@ -110,6 +142,9 @@ export function ImagePreview({
         className="quick-image"
         ref={viewport}
         data-pan={!!pannable}
+        onDoubleClick={() => {
+          if (bounds) setView(center(fit(bounds)));
+        }}
         onPointerDown={(event) => {
           if (!pannable || event.button !== 0 || drag.current) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -140,7 +175,25 @@ export function ImagePreview({
           drag.current = null;
         }}
       >
-        {failed ? (
+        {gif ? (
+          <Suspense fallback={null}>
+            <GifPlayback
+              key={gif.id}
+              panel={panel}
+              source={gif}
+              path={path}
+              transform={
+                "translate(-50%,-50%) translate(" +
+                view.x +
+                "px," +
+                view.y +
+                "px) scale(" +
+                view.scale +
+                ")"
+              }
+            />
+          </Suspense>
+        ) : failed ? (
           <p role="alert">{t("图片加载失败，请确认文件仍在本机。")}</p>
         ) : (
           <img
@@ -177,9 +230,11 @@ export function ImagePreview({
       <footer>
         {bounds && (
           <>
-            <span>
-              {bounds.width} × {bounds.height}
-            </span>
+            {!standalone && (
+              <span>
+                {bounds.width} × {bounds.height}
+              </span>
+            )}
             <div className="quick-zoom">
               <button
                 title={t("缩小")}
@@ -207,15 +262,17 @@ export function ImagePreview({
             <button onClick={() => setView(center(1))}>{t("原始尺寸")}</button>
           </>
         )}
-        <button
-          className="quick-copy"
-          disabled={disabled || failed}
-          onClick={onCopy}
-        >
-          <Copy size={14} />
-          {copyLabel}
-          {shortcut && <kbd>↵</kbd>}
-        </button>
+        {!standalone && (
+          <button
+            className="quick-copy"
+            disabled={disabled || failed}
+            onClick={onCopy}
+          >
+            <Copy size={14} />
+            {copyLabel}
+            {shortcut && <kbd>↵</kbd>}
+          </button>
+        )}
       </footer>
     </>
   );

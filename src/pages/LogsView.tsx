@@ -34,6 +34,7 @@ const modules = [
   ["keep-awake", "保持唤醒"],
   ["capture", "截图"],
   ["long_capture", "长截图"],
+  ["gif_capture", "GIF 录制"],
   ["ocr", "OCR"],
   ["translation", "翻译"],
   ["model", "大模型"],
