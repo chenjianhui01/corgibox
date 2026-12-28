@@ -7,7 +7,7 @@
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 <p align="center">
-  常驻 Mac 菜单栏，帮你截长图、标注重点、识别和翻译图片中的文字，找回复制过的内容。<br>
+  常驻 Mac 菜单栏，帮你截长图、录制 GIF、标注重点、识别和翻译图片中的文字，找回复制过的内容。<br>
   <strong>免费开源</strong> · macOS 14 及以上 · Apple Silicon 与 Intel
 </p>
 
@@ -38,8 +38,6 @@
 - 点「完成」后，单张长图会自动复制并打开编辑器。超长内容会分段保存到历史记录，保留原剪贴板。
 
 ### GIF 录制
-
-> 开发版功能，尚未包含在 v0.2.25 安装包中。
 
 按 `⌃⌥G` 框选区域，选好帧率和鼠标指针后按 Enter 或双击选区，倒计时结束就开始录制。也可以按 F1 选区，点击 **GIF**，再点「开始录制」。
 
@@ -139,18 +137,18 @@
 - **快捷键**　`⌃` 是 Control，`⌥` 是 Option，`⇧` 是 Shift，`⌘` 是 Command。全局快捷键可在「设置 → 快捷键」修改。
 - **隐私**　历史记录保存在本机。在「设置 → 隐私与安全 → 来源应用黑名单」排除指定应用。来源识别可能有误，复制密码等敏感内容前建议先从菜单栏暂停剪贴板监听。
 
-## v0.2.25 更新
+## v0.2.26 更新
 
-本版新增永久遮挡、撤销删除、批量导出和合并预览，优化了中文短词搜索、深分页和大图处理。窗口标题栏会随主题切换。[查看使用指南](docs/usage.md)
+新增 [GIF 录制](#gif-录制)。按 ⌃⌥G 框选要演示的区域，在录制中暂停、继续或重录。完成后可拖动进度条检查细节，再复制动图或另存为文件。历史记录和剪贴板快速面板都能找回已保存的 GIF。[查看使用指南](docs/usage.md)
 
 ## 下载与安装
 
-从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.25](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.25) 安装包和对应的校验文件。
+从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.26](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26) 安装包和对应的校验文件。
 
 | 关于本机显示 | 下载安装包 | SHA-256 校验文件 |
 | --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg.sha256) |
+| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
+| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>如何校验安装包？</summary>
@@ -159,10 +157,10 @@
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.25-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.25-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
 ```
 
 结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。

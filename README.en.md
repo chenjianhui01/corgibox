@@ -7,7 +7,7 @@
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 <p align="center">
-  Capture scrolling pages, mark up screenshots, translate text in images, and find past clips from your Mac’s menu bar.<br>
+  Capture scrolling pages, record GIFs, mark up screenshots, translate text in images, and find past clips from your Mac’s menu bar.<br>
   <strong>Free and open source</strong> · macOS 14 or later · Apple Silicon and Intel
 </p>
 
@@ -38,8 +38,6 @@ Press `⌃⌥L` and select the scrolling area of a page, chat, or log. Start at 
 - Click **Done** to copy a single image and open it in the editor. Very long captures are saved in sections in History, leaving your clipboard intact.
 
 ### GIF recording
-
-> Available in the development build. The v0.2.25 installers do not include this feature.
 
 Press ⌃⌥G, select an area, and choose the frame rate and cursor visibility. Press Enter or double-click the selection to start the countdown. You can also select an area with F1, choose **GIF**, then click **Record**.
 
@@ -139,18 +137,18 @@ Open **设置 → 通用 → 界面语言**, select **English**, then click **�
 - **Shortcuts.** `⌃` means Control, `⌥` Option, `⇧` Shift, and `⌘` Command. Customize global shortcuts in **Settings → Shortcuts**.
 - **Privacy.** History stays on your Mac. Exclude apps in **Settings → Privacy & Security → Excluded apps**. Source detection can be imperfect, so pause clipboard history from the menu bar before copying passwords or other sensitive data.
 
-## What’s new in v0.2.25
+## What’s new in v0.2.26
 
-This release adds permanent redaction, undo for deletions, batch export, and merge previews. It improves short Chinese searches, deep pagination, and large image handling. The window title bar follows the selected theme. [Read the user guide in Chinese](docs/usage.md).
+[Record a GIF](#gif-recording) with ⌃⌥G. Select an area, pause or retake as needed, then scrub through the preview before copying or saving the animation. Find saved GIFs in history and the clipboard panel. [Read the user guide in Chinese](docs/usage.md).
 
 ## Download and install
 
-Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.25 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.25).
+Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.26 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26).
 
 | Mac | Installer | SHA-256 checksum |
 | --- | --- | --- |
-| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-arm64.dmg.sha256) |
-| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.25/CorgiBox-v0.2.25-macos-x86_64.dmg.sha256) |
+| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
+| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
 
 <details>
 <summary>Verify the installer</summary>
@@ -159,10 +157,10 @@ Save the DMG and its matching checksum in the same folder. In Terminal, open tha
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.25-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.25-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
 ```
 
 Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
