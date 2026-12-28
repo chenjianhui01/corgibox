@@ -6,9 +6,11 @@
 
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
+<p align="center"><strong>框住你想记录的一切。</strong></p>
+
 <p align="center">
-  从 Mac 菜单栏截长图、录 GIF、标注截图、识别和翻译文字，随时找回复制过的内容。<br>
-  <strong>免费开源</strong> · macOS 14 及以上 · Apple Silicon 与 Intel
+  截图、长截图、GIF 录制、标注、文字识别与翻译，一款轻巧、免费、开源的 macOS 效率工具。<br>
+  macOS 14 及以上 · Apple Silicon 与 Intel
 </p>
 
 <p align="center">

@@ -6,9 +6,11 @@
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
+<p align="center"><strong>Frame anything you want to keep.</strong></p>
+
 <p align="center">
-  Capture scrolling pages, record GIFs, annotate screenshots, extract and translate text, and search your clipboard from the Mac menu bar.<br>
-  <strong>Free and open source</strong> · macOS 14 or later · Apple Silicon and Intel
+  CorgiBox is a lightweight, free, open-source tool for macOS. Take screenshots, capture scrolling pages, record GIFs, add annotations, and extract and translate text.<br>
+  macOS 14 or later · Apple Silicon and Intel
 </p>
 
 <p align="center">
