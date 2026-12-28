@@ -7,31 +7,66 @@
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 <p align="center">
-  常驻 Mac 菜单栏，帮你截长图、录制 GIF、标注重点、识别和翻译图片中的文字，找回复制过的内容。<br>
+  从 Mac 菜单栏截长图、录 GIF、标注截图、识别和翻译文字，随时找回复制过的内容。<br>
   <strong>免费开源</strong> · macOS 14 及以上 · Apple Silicon 与 Intel
 </p>
 
 <p align="center">
   <a href="#下载与安装">下载安装</a> ·
   <a href="#界面预览">功能预览</a> ·
+  <a href="#第一次使用">常用快捷键</a> ·
   <a href="docs/usage.md">使用指南</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/releases">版本记录</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/issues">问题反馈</a>
 </p>
 
-[![滚动截取周六环湖散步计划，右侧实时显示新增内容、段数和总高度](docs/previews/scroll.gif)](docs/previews/scroll-result.png)
+## 下载与安装
 
-<p align="center">向下滚动，七站行程拼成一张图。<a href="docs/previews/scroll-result.png">查看完整长图</a></p>
+[v0.2.26](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26) 新增 [GIF 录制](#gif-录制)。打开苹果菜单 →「关于本机」，按芯片或处理器选择安装包。
+
+| 芯片 | 安装包 | SHA-256 |
+| --- | --- | --- |
+| Apple Silicon（M 系列） | [arm64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [校验文件](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
+| Intel | [x86_64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [校验文件](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
+
+> 应用使用本地签名，PKG 未签名，未经过 Apple 公证。macOS 可能拦截安装，请保留系统安全保护。
+
+<details>
+<summary>校验 SHA-256、安装步骤与权限</summary>
+
+将 DMG 和对应的 `.sha256` 文件放在同一目录。在终端进入该目录，按芯片类型执行其中一条命令。
+
+```sh
+# Apple Silicon
+shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
+
+# Intel
+shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
+```
+
+结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。
+
+1. 确认下载来源和校验结果后，退出正在运行的旧版柯基盒。
+2. 打开 DMG，双击其中的 PKG。安装器会检查系统版本和芯片类型。
+3. 从「应用程序」打开 CorgiBox。首次截图或录制 GIF 时，按提示授予屏幕录制权限。可在「设置 → 通用」重新检查权限。自动滚动和自动粘贴需要辅助功能权限。
+
+Intel 版通过 Apple Silicon 上的 Rosetta 验证，尚未完成 Intel 真机和 macOS 14 真机安装测试。
+
+</details>
 
 ## 界面预览
 
 [滚动长截图](#滚动长截图) · [GIF 录制](#gif-录制) · [截图与标注](#截图与标注) · [文字识别与翻译](#本地文字识别与翻译) · [剪贴板](#剪贴板快速面板) · [历史记录](#历史记录与批量整理) · [保持唤醒](#保持唤醒) · [个性化](#外观与快捷键)
 
-界面使用示例数据。上方动图展示示例网页与实际拼接面板，另附操作说明。
+界面预览使用示例数据。长截图演示额外添加了操作提示。
 
 ### 滚动长截图
 
 保存长网页、聊天记录或操作日志时，按 `⌃⌥L` 框选滚动区域。可以从顶部向下截，也可以从最新一条消息向上回溯。首次拼接成功后，方向自动锁定。
+
+[![滚动截取周六环湖散步计划，右侧实时显示新增内容、段数和总高度](docs/previews/scroll.gif)](docs/previews/scroll-result.png)
+
+<p align="center">向下滚动，七站行程拼成一张图。<a href="docs/previews/scroll-result.png">查看完整长图</a></p>
 
 - 预览面板显示新接上的内容和总高度。点一下可放大检查，拖动面板可避开正文。
 - 滚动太快时会有提示。漏了一段可点「撤销上段」，滚回预览位置再继续。等待页面加载时可以暂停。
@@ -39,14 +74,32 @@
 
 ### GIF 录制
 
-按 `⌃⌥G` 框选区域，选好帧率和鼠标指针后按 Enter 或双击选区，倒计时结束就开始录制。也可以按 F1 选区，点击 **GIF**，再点「开始录制」。
+想把一串操作发给同事？按 `⌃⌥G` 框选要演示的区域，选择是否显示鼠标，按 `Enter` 或双击选区开始倒计时。录制时按 `⌃⌥P` 暂停或继续，再按 `⌃⌥G` 完成。
 
-- **选区与画质**　可复用上次选区，按比例或固定尺寸录制。提供轻量、均衡、高清三档，也能单独设置帧率和长边上限。只录选区画面，不录声音。
-- **录制控制**　默认用 ⌃⌥P 暂停或继续，用 ⌃⌥G 完成。可移动或收起工具栏，查看剩余时间和估算体积。
-- **预览与分享**　播放、暂停、拖动进度条，滚轮放大检查细节。支持复制动图、另存和拖出已保存的 GIF。若粘贴只显示首帧，试试「复制文件」。
-- **找回录制**　在历史或快速面板中筛选 GIF。小文件可在历史中悬停播放，超过 10 MiB 的动图按需播放。
+[![GIF 预览播放一段 8.5 秒的操作，依次选中集合时间、路线和提醒，最后预览合并结果](docs/previews/gif-playback.gif)](docs/previews/gif-playback.gif)
 
-![GIF 预览窗口显示尺寸、时长、帧率、文件大小和复制选项](docs/previews/gif-preview.png)
+*这段 8.5 秒的示例展示了如何在[剪贴板快速面板](#剪贴板快速面板)合并三条文字。[查看静态预览](docs/previews/gif-preview.png)*
+
+- **录制前**　可以复用上次选区、指定尺寸或锁定宽高比。也能按 `F1` 选区，点击工具栏的 **GIF** →「开始录制」。只录选区内的实时画面，不录声音。请先隐藏敏感内容，截图标注里的遮挡不会用于录制。
+- **录制中**　可移动或收起工具栏，查看剩余时间和估算体积。暂停期间不计时，操作有误可在同一选区重录。
+- **录制后**　在独立预览按空格暂停，拖动进度条定位，滚轮放大检查细节。按 `⌘C` 复制，按 `⌘S` 另存。若粘贴后只显示首帧，可用「复制文件」或拖出已保存的 GIF。
+
+<details>
+<summary>如何控制文件大小？在哪里找回录制？</summary>
+
+在「设置 → 截图 → GIF 录制」选择预设，或单独调整帧率和输出长边上限。
+
+| 预设 | 最高帧率 | 长边上限 |
+| --- | --- | --- |
+| 轻量 | 5 FPS | 640 px |
+| 均衡（默认） | 8 FPS | 960 px |
+| 高清 | 10 FPS | 1280 px |
+
+默认最多录 30 秒，可改为 10 或 15 秒。还可以设置约 5、10、20 或 50 MiB 的体积上限，实际文件可能略大。想让文字更清楚，可以先缩小选区，只录需要展示的部分。
+
+默认保存到本机历史。可在历史记录或快速面板中筛选 **GIF**，超过 10 MiB 的动图需手动播放。关闭历史保存后，请在关闭预览前另存文件。
+
+</details>
 
 ### 截图与标注
 
@@ -98,9 +151,9 @@
 常用内容可以置顶或收藏。切换分类再回来，会保留上次的浏览位置。手动删除记录后有 **10 秒**可以撤销。
 
 <details>
-<summary>将截图和文字一起导出到文件夹</summary>
+<summary>将截图、GIF 和文字导出到同一个文件夹</summary>
 
-进入多选，勾选需要的记录后点击「导出选中」。图片按当前标注效果导出为 PNG，文字保存为 TXT，放在同一个带时间的文件夹里。也可以一次收藏多条记录。
+进入多选，勾选需要的记录后点击「导出选中」。截图按当前标注效果导出为 PNG，动图保留原始 GIF，文字保存为 TXT。所有文件放在同一个带时间的文件夹里。也可以一次收藏多条记录。
 
 [![选中行程文字和长截图进行批量收藏或导出](docs/previews/batch.png)](docs/previews/batch.png)
 
@@ -133,47 +186,22 @@
 
 ## 第一次使用
 
-- **截图**　按 `F1` 选择窗口或区域，按 `⌃⌥F` 截全屏。若 `F1` 只调节亮度，请试试 `fn + F1`。可在「设置 → 通用」重新检查权限。
-- **快捷键**　`⌃` 是 Control，`⌥` 是 Option，`⇧` 是 Shift，`⌘` 是 Command。全局快捷键可在「设置 → 快捷键」修改。
-- **隐私**　历史记录保存在本机。在「设置 → 隐私与安全 → 来源应用黑名单」排除指定应用。来源识别可能有误，复制密码等敏感内容前建议先从菜单栏暂停剪贴板监听。
+| 想做什么 | 默认快捷键 |
+| --- | --- |
+| 截取窗口或区域 | `F1` |
+| 截取全屏 | `⌃⌥F` |
+| 滚动长截图 | `⌃⌥L` |
+| 开始或结束 GIF 录制 | `⌃⌥G` |
+| 暂停或继续 GIF 录制 | `⌃⌥P` |
+| 识别图片文字 | `⌃⌥O` |
+| 静默 OCR，直接复制文字 | `⌃⌥⇧O` |
+| 打开剪贴板快速面板 | `⌃⌥空格` |
 
-## v0.2.26 更新
+`⌃` 是 Control，`⌥` 是 Option，`⇧` 是 Shift，`⌘` 是 Command。若 `F1` 只调节亮度，请试试 `fn + F1`。
 
-新增 [GIF 录制](#gif-录制)。按 ⌃⌥G 框选要演示的区域，在录制中暂停、继续或重录。完成后可拖动进度条检查细节，再复制动图或另存为文件。历史记录和剪贴板快速面板都能找回已保存的 GIF。[查看使用指南](docs/usage.md)
+全局快捷键在「设置 → 快捷键」修改。暂停键只在 GIF 录制期间使用，单独在「设置 → 截图 → GIF 录制」里调整。
 
-## 下载与安装
-
-从苹果菜单打开「关于本机」，根据芯片或处理器选择 [v0.2.26](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26) 安装包和对应的校验文件。
-
-| 关于本机显示 | 下载安装包 | SHA-256 校验文件 |
-| --- | --- | --- |
-| Apple M 系列芯片 | [Apple Silicon 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
-| Intel 处理器 | [Intel 版 · DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
-
-<details>
-<summary>如何校验安装包？</summary>
-
-将 DMG 和对应的 `.sha256` 文件放在同一目录。在终端进入该目录，按芯片类型执行其中一条命令。
-
-```sh
-# Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
-
-# Intel
-shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
-```
-
-结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。
-
-</details>
-
-1. 确认下载来源和校验结果后，退出正在运行的旧版柯基盒。
-2. 打开 DMG，双击其中的 PKG。安装器会检查系统版本和芯片类型。
-3. 从「应用程序」打开 CorgiBox。首次截图时按系统提示授予屏幕录制权限。
-
-> **安装提示**　当前安装包尚未使用 Apple Developer ID 签名，也未经过 Apple 公证。macOS 可能拦截安装，请勿关闭系统安全保护。
->
-> Intel 版已在 Apple Silicon 上通过 Rosetta 验证，尚未完成 Intel 真机和 macOS 14 真机安装测试。
+**隐私**　历史记录保存在本机。在「设置 → 隐私与安全 → 来源应用黑名单」排除指定应用。来源识别可能有误，复制密码等敏感内容前建议先从菜单栏暂停剪贴板监听。
 
 ## 更新与反馈
 

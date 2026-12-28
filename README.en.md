@@ -7,31 +7,66 @@
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 <p align="center">
-  Capture scrolling pages, record GIFs, mark up screenshots, translate text in images, and find past clips from your Mac’s menu bar.<br>
+  Capture scrolling pages, record GIFs, annotate screenshots, extract and translate text, and search your clipboard from the Mac menu bar.<br>
   <strong>Free and open source</strong> · macOS 14 or later · Apple Silicon and Intel
 </p>
 
 <p align="center">
   <a href="#download-and-install">Download</a> ·
   <a href="#screenshots">Feature tour</a> ·
+  <a href="#first-steps">Shortcuts</a> ·
   <a href="#switch-to-english">Switch to English</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/releases">Releases</a> ·
   <a href="https://github.com/chenjianhui01/corgibox/issues">Feedback</a>
 </p>
 
-[![Scrolling through a lakeside itinerary as the preview tracks the latest segment and total height](docs/previews/en-scroll.gif)](docs/previews/en-scroll-result.png)
+## Download and install
 
-<p align="center">Seven stops, one image. <a href="docs/previews/en-scroll-result.png">See the full itinerary</a></p>
+[v0.2.26](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26) adds [GIF recording](#gif-recording). Open **Apple menu → About This Mac** to check your chip or processor.
+
+| Chip | Installer | SHA-256 |
+| --- | --- | --- |
+| Apple Silicon (M series) | [arm64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [Checksum](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
+| Intel | [x86_64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [Checksum](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
+
+> The app uses a local signature. The PKG is unsigned and Apple has not notarized the release. macOS may block installation. Keep system security protections enabled.
+
+<details>
+<summary>Verify the checksum, install, and grant permissions</summary>
+
+Save the DMG and its matching checksum in the same folder. In Terminal, open that folder and run the command for your Mac.
+
+```sh
+# Apple Silicon
+shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
+
+# Intel
+shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
+```
+
+Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
+
+1. Quit any running copy of CorgiBox.
+2. Open the disk image and double-click the PKG. The installer checks your chip and macOS version.
+3. Open CorgiBox from Applications. Allow Screen Recording when prompted. Check permissions in **Settings → General**. Accessibility is optional for automatic scrolling and pasting into the previous app.
+
+The Intel build was tested under Rosetta on Apple Silicon. Installation on a physical Intel Mac and on macOS 14 remains unverified.
+
+</details>
 
 ## Screenshots
 
 [Scroll capture](#scroll-capture) · [GIF recording](#gif-recording) · [Capture and annotate](#capture-and-annotate) · [OCR and translation](#local-ocr-and-translation) · [Clipboard](#clipboard-panel) · [History](#history-and-batch-export) · [Keep Awake](#keep-awake) · [Appearance](#appearance-and-shortcuts)
 
-The previews use sample data. The animation shows a sample page alongside the app’s stitching panel, with instructions added for the demo.
+The demos use sample data. The scrolling capture animation includes added instructions.
 
 ### Scroll capture
 
 Press `⌃⌥L` and select the scrolling area of a page, chat, or log. Start at the top and scroll down, or start at the newest message and scroll up. The first successful stitch locks the direction.
+
+[![Scrolling through a lakeside itinerary as the preview tracks the latest segment and total height](docs/previews/en-scroll.gif)](docs/previews/en-scroll-result.png)
+
+<p align="center">Seven stops, one image. <a href="docs/previews/en-scroll-result.png">See the full itinerary</a></p>
 
 - The preview shows the newest segment and total height. Click to enlarge it or drag it away from the page.
 - A warning appears if you scroll too fast. If you miss a section, click **Undo**, scroll back to the preview position, and resume. Pause while the next section loads.
@@ -39,14 +74,32 @@ Press `⌃⌥L` and select the scrolling area of a page, chat, or log. Start at 
 
 ### GIF recording
 
-Press ⌃⌥G, select an area, and choose the frame rate and cursor visibility. Press Enter or double-click the selection to start the countdown. You can also select an area with F1, choose **GIF**, then click **Record**.
+To show someone a sequence of steps, press `⌃⌥G` and select the area. Choose whether to show the pointer, then press `Return` or double-click the selection to start the countdown. Press `⌃⌥P` to pause or resume and `⌃⌥G` again to finish.
 
-- **Frame the capture.** Reuse your last selection, choose an aspect ratio, or enter a fixed size. Pick a quality preset or set the frame rate and maximum edge separately. Only the selected area is recorded, without audio.
-- **Control recording.** Use ⌃⌥P to pause or resume and ⌃⌥G to finish. Move or collapse the toolbar and check the remaining time and estimated file size.
-- **Review and share.** Play, pause, scrub, or zoom with the scroll wheel. Copy the GIF, save a copy, or drag out a saved file. If an app pastes only the first frame, try **Copy file**.
-- **Find a recording.** Filter history by GIF or use the clipboard panel’s GIF tab. Hover over small recordings in history to play them. Files over 10 MiB play on demand.
+[![GIF preview showing three clipboard entries selected in order and the combined itinerary ready to copy](docs/previews/en-gif-playback.gif)](docs/previews/en-gif-playback.gif)
 
-![GIF preview showing dimensions, duration, frame rate, file size, and copy options](docs/previews/en-gif-preview.png)
+*This 8.5-second demo shows how to combine three text clips in the [clipboard panel](#clipboard-panel). [View a still preview](docs/previews/en-gif-preview.png).*
+
+- **Before recording.** Reuse the last area, set a fixed size, or pick an aspect ratio. You can also make a selection with `F1`, choose **GIF**, then click **Record**. Only the selected area is recorded, without audio. Hide sensitive content first. Screenshot redactions do not apply to the live recording.
+- **While recording.** Move or collapse the toolbar, check the remaining time and estimated file size, or retake the recording in the same area. Paused time does not count toward the limit.
+- **After recording.** In the standalone preview, press Space to pause, scrub to a specific moment, and use the scroll wheel to zoom. Press `⌘C` to copy or `⌘S` to save. If pasting shows only the first frame, try **Copy file** or drag out a saved GIF.
+
+<details>
+<summary>Control file size and find saved recordings</summary>
+
+Choose a preset under **Settings → Screenshot → Record GIF**, or set the frame rate and longest edge separately.
+
+| Preset | Max frame rate | Longest edge |
+| --- | --- | --- |
+| Small | 5 FPS | 640 px |
+| Balanced (default) | 8 FPS | 960 px |
+| High | 10 FPS | 1280 px |
+
+The default time limit is 30 seconds. You can shorten it to 10 or 15 seconds, or set an approximate limit of 5, 10, 20, or 50 MiB. The final file may be slightly larger. To keep text legible, select just the part of the screen you need.
+
+Recordings are saved locally by default. Filter by **GIF** in History or the clipboard panel. GIFs over 10 MiB play on demand. If you turn off saving to history, save a copy before closing the preview.
+
+</details>
 
 ### Capture and annotate
 
@@ -98,9 +151,9 @@ Remember only the words “old bridge” from a screenshot? Press `⌘F` in the 
 Pin or favorite frequent items. Each section remembers your browsing position. You have **10 seconds** to undo a manual deletion.
 
 <details>
-<summary>Export images and notes to one folder</summary>
+<summary>Export screenshots, GIFs, and text to one folder</summary>
 
-Click **Select**, check the items you want, then click **Export selected**. CorgiBox saves rendered images as PNG and text as TXT in a timestamped folder. You can also favorite multiple items at once.
+Click **Select**, check the items you want, then click **Export selected**. CorgiBox exports annotated screenshots as PNG, preserves the original GIFs, and saves text as TXT in a timestamped folder. You can also favorite multiple items at once.
 
 [![Selecting three records to export or add to favorites](docs/previews/en-batch.png)](docs/previews/en-batch.png)
 
@@ -133,47 +186,22 @@ Open **设置 → 通用 → 界面语言**, select **English**, then click **�
 
 ## First steps
 
-- **Capture.** Press `F1` for a window or an area, or `⌃⌥F` for the full screen. If `F1` changes brightness, try `fn + F1`. Check permissions in **Settings → General**.
-- **Shortcuts.** `⌃` means Control, `⌥` Option, `⇧` Shift, and `⌘` Command. Customize global shortcuts in **Settings → Shortcuts**.
-- **Privacy.** History stays on your Mac. Exclude apps in **Settings → Privacy & Security → Excluded apps**. Source detection can be imperfect, so pause clipboard history from the menu bar before copying passwords or other sensitive data.
+| Action | Default shortcut |
+| --- | --- |
+| Capture a window or area | `F1` |
+| Capture the whole screen | `⌃⌥F` |
+| Start a scrolling capture | `⌃⌥L` |
+| Start or finish a GIF | `⌃⌥G` |
+| Pause or resume a GIF recording | `⌃⌥P` |
+| Recognize text in an image | `⌃⌥O` |
+| Copy recognized text with silent OCR | `⌃⌥⇧O` |
+| Open the clipboard panel | `⌃⌥Space` |
 
-## What’s new in v0.2.26
+`⌃` means Control, `⌥` Option, `⇧` Shift, and `⌘` Command. If `F1` changes brightness, try `fn + F1`.
 
-[Record a GIF](#gif-recording) with ⌃⌥G. Select an area, pause or retake as needed, then scrub through the preview before copying or saving the animation. Find saved GIFs in history and the clipboard panel. [Read the user guide in Chinese](docs/usage.md).
+Customize global shortcuts in **Settings → Shortcuts**. The pause shortcut is active only during GIF recording and has its own setting in **Settings → Screenshot → Record GIF**.
 
-## Download and install
-
-Open **Apple menu → About This Mac** and match the chip or processor to the [v0.2.26 release](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26).
-
-| Mac | Installer | SHA-256 checksum |
-| --- | --- | --- |
-| Apple M-series chip | [Apple Silicon DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [arm64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
-| Intel processor | [Intel DMG](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [x86_64.sha256](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
-
-<details>
-<summary>Verify the installer</summary>
-
-Save the DMG and its matching checksum in the same folder. In Terminal, open that folder and run the command for your Mac.
-
-```sh
-# Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
-
-# Intel
-shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
-```
-
-Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
-
-</details>
-
-1. Quit any running copy of CorgiBox.
-2. Open the disk image and double-click the PKG. The installer checks your chip and macOS version.
-3. Open CorgiBox from Applications. Allow Screen Recording when prompted. Check permissions in **Settings → General**. Accessibility is optional for automatic scrolling and pasting into the previous app.
-
-> These packages have no Apple Developer ID signature or Apple notarization. macOS may block installation. Keep system security protections enabled.
->
-> The Intel build was tested under Rosetta on Apple Silicon. Installation on a physical Intel Mac and on macOS 14 remains unverified.
+**Privacy.** History stays on your Mac. Exclude apps in **Settings → Privacy & Security → Excluded apps**. Source detection can be imperfect, so pause clipboard history from the menu bar before copying passwords or other sensitive data.
 
 ## Updates and feedback
 
