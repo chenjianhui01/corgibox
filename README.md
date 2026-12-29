@@ -24,12 +24,12 @@
 
 ## 下载与安装
 
-[v0.2.26](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26) 新增 [GIF 录制](#gif-录制)。打开苹果菜单 →「关于本机」，按芯片或处理器选择安装包。
+[v0.2.27](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.27) 新增[智能词典](#本地文字识别与翻译)，框选单词或短语即可查看不同场景下的释义和双语例句。打开苹果菜单 →「关于本机」，按芯片或处理器选择安装包。
 
 | 芯片 | 安装包 | SHA-256 |
 | --- | --- | --- |
-| Apple Silicon（M 系列） | [arm64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [校验文件](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
-| Intel | [x86_64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [校验文件](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
+| Apple Silicon（M 系列） | [arm64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-arm64.dmg) | [校验文件](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-arm64.dmg.sha256) |
+| Intel | [x86_64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-x86_64.dmg) | [校验文件](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-x86_64.dmg.sha256) |
 
 > 应用使用本地签名，PKG 未签名，未经过 Apple 公证。macOS 可能拦截安装，请保留系统安全保护。
 
@@ -40,10 +40,10 @@
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.27-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.27-macos-x86_64.dmg.sha256
 ```
 
 结果应显示 `OK`。如果校验失败，请停止安装，检查两个文件的版本和架构是否一致。
@@ -123,7 +123,7 @@ Intel 版通过 Apple Silicon 上的 Rosetta 验证，尚未完成 Intel 真机�
 
 截图工具栏的「翻译」支持简体中文、繁体中文、英语、日语、韩语、法语、德语、西班牙语、意大利语、葡萄牙语和俄语。可以指定翻译方向，用术语表统一专有名词。翻译中断时，已返回的内容会标为未完成。
 
-**开发版查词**　框选 `take off`，在紧凑词典里对照「起飞」「脱下」「走红」的使用场景和双语例句。反过来，框选「处理」也能比较不同英文表达。双击释义即可复制，按 ↑ / ↓ 选择后按 ⌘ Enter 也可以。需要核对截图时，点击「原图与详情」。
+**智能词典**　框选 `take off`，在紧凑词典里对照「起飞」「脱下」「走红」的使用场景和双语例句。反过来，框选「处理」也能比较不同英文表达。双击释义即可复制，按 ↑ / ↓ 选择后按 ⌘ Enter 也可以。需要核对截图时，点击「原图与详情」。
 
 > **截图和本地 OCR 无需配置模型。** 使用在线翻译前，请在「设置 → 翻译」填写服务地址、模型和 API Key。应用会把待译文字、术语表和翻译指令发给所选服务商，截图留在本机。服务商可能收费。
 

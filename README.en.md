@@ -24,12 +24,12 @@
 
 ## Download and install
 
-[v0.2.26](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.26) adds [GIF recording](#gif-recording). Open **Apple menu → About This Mac** to check your chip or processor.
+[v0.2.27](https://github.com/chenjianhui01/corgibox/releases/tag/v0.2.27) adds [smart dictionary lookup](#local-ocr-and-translation). Capture a word or phrase to compare meanings and bilingual examples. Open **Apple menu → About This Mac** to check your chip or processor.
 
 | Chip | Installer | SHA-256 |
 | --- | --- | --- |
-| Apple Silicon (M series) | [arm64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg) | [Checksum](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-arm64.dmg.sha256) |
-| Intel | [x86_64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg) | [Checksum](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.26/CorgiBox-v0.2.26-macos-x86_64.dmg.sha256) |
+| Apple Silicon (M series) | [arm64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-arm64.dmg) | [Checksum](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-arm64.dmg.sha256) |
+| Intel | [x86_64.dmg](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-x86_64.dmg) | [Checksum](https://github.com/chenjianhui01/corgibox/releases/download/v0.2.27/CorgiBox-v0.2.27-macos-x86_64.dmg.sha256) |
 
 > The app uses a local signature. The PKG is unsigned and Apple has not notarized the release. macOS may block installation. Keep system security protections enabled.
 
@@ -40,10 +40,10 @@ Save the DMG and its matching checksum in the same folder. In Terminal, open tha
 
 ```sh
 # Apple Silicon
-shasum -a 256 -c CorgiBox-v0.2.26-macos-arm64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.27-macos-arm64.dmg.sha256
 
 # Intel
-shasum -a 256 -c CorgiBox-v0.2.26-macos-x86_64.dmg.sha256
+shasum -a 256 -c CorgiBox-v0.2.27-macos-x86_64.dmg.sha256
 ```
 
 Look for `OK`. If verification fails, stop and check that both files match the same release and architecture.
@@ -123,7 +123,7 @@ Can’t select the text in a photo? Press `⌃⌥O` to recognize it on your Mac 
 
 Choose **Translate** on the capture toolbar. Select a direction and add a glossary to keep names and technical terms consistent. The 11 options are Simplified Chinese, Traditional Chinese, English, Japanese, Korean, French, German, Spanish, Italian, Portuguese, and Russian. If translation stops early, the partial result stays visible and is marked incomplete.
 
-**Dictionary lookup (development build)** — Capture `take off` to compare meanings and bilingual examples for flights, clothing, and sudden success. Capture a Chinese term like 处理 to compare English alternatives. Double-click a meaning to copy it, or select one with ↑ / ↓ and press ⌘ Enter. Open **Image & details** to check the screenshot.
+**Smart dictionary** — Capture `take off` to compare meanings and bilingual examples for flights, clothing, and sudden success. Capture a Chinese term like 处理 to compare English alternatives. Double-click a meaning to copy it, or select one with ↑ / ↓ and press ⌘ Enter. Open **Image & details** to check the screenshot.
 
 > **Screenshots and local OCR work without a model.** For online translation, enter the service URL, model, and API key in **Settings → Translation**. Your provider receives the source text, glossary, and translation instructions and may charge for requests. The screenshot stays on your Mac.
 
