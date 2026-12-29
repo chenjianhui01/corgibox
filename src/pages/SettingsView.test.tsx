@@ -79,6 +79,7 @@ const api = vi.hoisted(() => {
     previewHistoryCleanup: vi.fn(),
     setAutostartEnabled: vi.fn(),
     translateTestConnection: vi.fn(),
+    clearDictionaryCache: vi.fn(),
     updateAppSettings: vi.fn(),
     updateTranslationModelConfig: vi.fn(),
     writeDiagnosticLog: vi.fn(),
@@ -105,6 +106,7 @@ vi.mock("../lib/tauri", () => ({
   previewHistoryCleanup: api.previewHistoryCleanup,
   setAutostartEnabled: api.setAutostartEnabled,
   translateTestConnection: api.translateTestConnection,
+  clearDictionaryCache: api.clearDictionaryCache,
   updateAppSettings: api.updateAppSettings,
   updateTranslationModelConfig: api.updateTranslationModelConfig,
   writeDiagnosticLog: api.writeDiagnosticLog,
@@ -482,6 +484,15 @@ describe("设置页", () => {
     fireEvent.click(screen.getByRole("button", { name: "翻译" }));
 
     const input = await screen.findByPlaceholderText("尚未配置");
+    fireEvent.change(screen.getByLabelText("默认翻译模式"), {
+      target: { value: "dictionary" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "清空词典缓存" }));
+    expect(api.clearDictionaryCache).toHaveBeenCalledOnce();
+    await screen.findByText("已清空词典缓存");
+    fireEvent.change(screen.getByLabelText("词典释义详细程度"), {
+      target: { value: "detailed" },
+    });
     fireEvent.change(input, { target: { value: "fixture-only" } });
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
@@ -494,6 +505,8 @@ describe("设置页", () => {
           chineseTarget: "en",
           foreignTarget: "zh-Hans",
           glossary: "",
+          translationMode: "dictionary",
+          dictionaryDetail: "detailed",
         },
         "fixture-only",
       );

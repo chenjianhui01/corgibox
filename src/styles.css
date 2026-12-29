@@ -3097,14 +3097,12 @@ html.ocr-window-root #root {
   position: relative;
   display: grid;
   grid-template-rows: 54px minmax(0, 1fr) 70px;
-  width: calc(100% - 12px);
-  height: calc(100vh - 12px);
-  margin: 6px;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
   border-radius: 12px;
   background: var(--surface);
-  box-shadow: 0 12px 32px color-mix(in srgb, black 22%, transparent);
 }
 
 .ocr-window-loading {
@@ -3283,6 +3281,13 @@ html.ocr-window-root #root {
   font-size: 12px;
   line-height: 1.65;
   text-wrap: pretty;
+}
+
+.ocr-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 .ocr-translation-guide button {
@@ -3714,3 +3719,187 @@ html:lang(en) .ocr-recognition {
 .gif-controls input[type=number]{width:60px}
 .gif-controls .gif-resolution{font-variant-numeric:tabular-nums;white-space:nowrap}
 .gif-reuse{position:absolute;z-index:8;bottom:42px;left:50%;transform:translateX(-50%);padding:9px 18px;border-radius:20px;background:#202325eb;color:white;cursor:pointer;border:1px solid #ffffff52;font:500 13px -apple-system,sans-serif}
+
+/* Screenshot dictionary shares the original translation pane and theme. */
+.ocr-dictionary-tools {
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.ocr-dictionary-tools .ocr-select select { min-width: 76px; }
+.lookup {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px 16px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.lookup-row {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+  padding: 3px 0;
+}
+.lookup-term { font-size: 20px; line-height: 1.25; }
+.lookup-primary { margin: 5px 0; font-weight: 600; font-size: 15px; }
+.lookup small, .lookup-pair > div:last-child, .lookup-tip { color: var(--muted); }
+.lookup button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-radius: 6px;
+  gap: 5px;
+  padding: 5px;
+  min-height: 28px;
+  min-width: 28px;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.lookup button:last-child { margin-left: auto; }
+.lookup button:hover, .lookup button:focus-visible { color: var(--text); background: var(--surface-muted); }
+.lookup ol { padding-left: 20px; margin: 4px 0 8px; }
+.lookup li::marker { color: var(--muted); font-size: 11px; }
+.lookup-context {
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.lookup details { border-top: 1px solid var(--border); }
+.lookup summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+  font-size: 12px;
+  user-select: none;
+}
+.lookup-pair, .lookup-tip {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  margin-bottom: 9px;
+}
+.lookup-pair .lookup-row > span { flex: 1; min-width: 0; }
+.ocr-window:has(.ocr-dictionary-tools) {
+  grid-template-rows: 54px minmax(0, 1fr) minmax(70px, auto);
+}
+.ocr-translation-heading { container-type: inline-size; }
+@container (max-width: 394px) {
+  .ocr-dictionary-tools {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ocr-dictionary-tools > :nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+  html .ocr-panel-tools.ocr-dictionary-tools .ocr-select select { width: 100%; max-width: none; }
+}
+
+/* Dictionary results share one editor with the full OCR view. */
+.lookup .sense-choice {
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  text-align: left;
+  color: var(--text);
+  font-size: 14px;
+}
+.lookup .lookup-request {
+  margin-top: 8px;
+  padding-inline: 10px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  font-size: 12px;
+}
+.lookup .sense-choice:disabled { cursor: default; }
+.lookup .chosen, .lookup .sense-choice[aria-pressed=true], .lookup mark {
+  background: var(--accent-soft);
+  color: var(--text);
+  border-radius: 6px;
+}
+.lookup .example { border: 0; padding-left: 5px; }
+.lookup .example summary { color: var(--muted); font-size: 11px; padding: 2px 0 5px; }
+.lookup .accent-choice {
+  font-size: 11px;
+  background: var(--surface-muted);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+}
+.ocr-window-actions .dictionary-action {
+  width: auto;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.selected-copy { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 125px; }
+.ocr-window.compact-dictionary:has(.ocr-dictionary-tools) {
+  grid-template-rows: 48px minmax(0,1fr) auto;
+}
+.compact-dictionary .ocr-workspace.translation-mode { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.compact-dictionary .ocr-preview,
+.compact-dictionary .ocr-modes,
+.compact-dictionary .ocr-copied-indicator,
+.compact-dictionary .ocr-actions > button:first-child,
+.compact-dictionary .ocr-panel-heading > strong,
+.compact-dictionary .ocr-panel-heading > span { display: none; }
+.compact-dictionary .ocr-bilingual {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: minmax(0,1fr) 30px minmax(0,1.18fr) minmax(0,1fr) minmax(0,.88fr);
+  grid-template-rows: 46px auto minmax(0,1fr);
+  align-items: center;
+  column-gap: 5px;
+  overflow: hidden;
+}
+.compact-dictionary .ocr-panel-heading, .compact-dictionary .ocr-panel-heading .ocr-panel-tools {
+  display: contents;
+  container-type: normal;
+}
+.compact-dictionary .ocr-panel-tools .ocr-select { grid-row: 1; min-width: 0; }
+.compact-dictionary .ocr-source-heading label { grid-column: 1; margin-left: 8px; }
+.compact-dictionary .ocr-swap { grid-area: 1 / 2; }
+.compact-dictionary .ocr-dictionary-tools > :nth-child(2) { grid-column: 3; }
+.compact-dictionary .ocr-dictionary-tools > :first-child { grid-column: 4; }
+.compact-dictionary .ocr-dictionary-tools > :nth-child(3) { grid-column: 5; margin-right: 8px; }
+html .compact-dictionary .ocr-panel-tools .ocr-select select {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  padding-inline: 6px 19px;
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+.compact-dictionary .ocr-source-body {
+  display: none;
+  grid-area: 2 / 1 / 3 / -1;
+  height: 64px;
+  border-right: 0;
+}
+.compact-dictionary.show-source .ocr-source-body { display: grid; }
+.compact-dictionary .ocr-source-body textarea { padding: 9px 14px; }
+.compact-dictionary .ocr-translation-panel {
+  grid-area: 3 / 1 / 4 / -1;
+  align-self: stretch;
+  border-left: 0;
+  border-top: 1px solid var(--border);
+}
+.compact-dictionary .ocr-footer { padding: 9px 12px; flex-direction: row; justify-content: flex-end; }
+.compact-dictionary .ocr-footer { flex-wrap: nowrap; align-items: center; }
+.compact-dictionary .ocr-actions { flex-wrap: nowrap; min-width: 0; }
+.compact-dictionary .ocr-actions kbd { display: none; }
+.compact-dictionary .ocr-actions button { padding-inline: 8px; min-width: 0; }
+.compact-dictionary .ocr-titlebar > div:first-child { min-width: 0; }
+.compact-dictionary .ocr-titlebar span { max-width: 196px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lookup .accent-choice { appearance: none; padding: 4px 8px; cursor: pointer; }

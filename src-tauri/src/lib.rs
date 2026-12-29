@@ -364,6 +364,7 @@ pub fn run() {
             translation::translation_translate_document,
             translation::translation_cancel,
             translation::translation_test_connection,
+            translation::translation_clear_cache,
             translation::translation_copy_text,
             clipboard::reconnect_clipboard,
             settings::monitor_status,

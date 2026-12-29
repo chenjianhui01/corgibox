@@ -123,6 +123,8 @@ Can’t select the text in a photo? Press `⌃⌥O` to recognize it on your Mac 
 
 Choose **Translate** on the capture toolbar. Select a direction and add a glossary to keep names and technical terms consistent. The 11 options are Simplified Chinese, Traditional Chinese, English, Japanese, Korean, French, German, Spanish, Italian, Portuguese, and Russian. If translation stops early, the partial result stays visible and is marked incomplete.
 
+**Dictionary lookup (development build)** — Capture `take off` to compare meanings and bilingual examples for flights, clothing, and sudden success. Capture a Chinese term like 处理 to compare English alternatives. Double-click a meaning to copy it, or select one with ↑ / ↓ and press ⌘ Enter. Open **Image & details** to check the screenshot.
+
 > **Screenshots and local OCR work without a model.** For online translation, enter the service URL, model, and API key in **Settings → Translation**. Your provider receives the source text, glossary, and translation instructions and may charge for requests. The screenshot stays on your Mac.
 
 ### Clipboard panel

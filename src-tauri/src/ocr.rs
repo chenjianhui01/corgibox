@@ -791,6 +791,7 @@ fn build_payload(
     auto_translate: bool,
 ) -> OcrResultPayload {
     OcrResultPayload {
+        lookup_layout: None,
         document_id: document.id.clone(),
         capture_id: document.capture_id.clone(),
         result_mode: if auto_translate {
@@ -801,7 +802,15 @@ fn build_payload(
         path: path.to_string(),
         text: document.display_text().to_string(),
         original_text: document.text.clone(),
-        language: document.language.clone(),
+        language: crate::translation::classifier::detect(
+            document.display_text(),
+            if document.display_text() == document.text {
+                document.language.as_deref()
+            } else {
+                None
+            },
+        )
+        .map(str::to_owned),
         engine: document.engine.clone(),
         recognition_level: document.recognition_level.clone(),
         confidence: document.confidence,

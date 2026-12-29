@@ -43,6 +43,7 @@ pub struct CaptureToastSession(pub Mutex<Option<CaptureToastPayload>>);
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrResultPayload {
+    pub lookup_layout: Option<String>,
     pub document_id: String,
     pub capture_id: String,
     pub result_mode: String,
@@ -67,6 +68,11 @@ pub struct OcrResultPayload {
 pub struct OcrTranslationPayload {
     pub ocr_document_id: String,
     pub translated_text: String,
+    pub truncated: bool,
+    pub cached: bool,
+    pub first_ms: Option<u64>,
+    pub first_sense_ms: Option<u64>,
+    pub dictionary: Option<crate::translation::dictionary::Dictionary>,
     pub target_language: String,
     pub provider: String,
     pub model: String,
@@ -244,13 +250,37 @@ pub fn get_capture_toast(
 
 pub fn show_ocr_result(
     app: &AppHandle,
-    payload: OcrResultPayload,
+    mut payload: OcrResultPayload,
 ) -> Result<OcrResultPayload, String> {
     let translation_mode = payload.result_mode == "translation";
+    if payload.text.len() <= 384 {
+        let mode = app
+            .state::<crate::storage::Database>()
+            .translation_mode()
+            .unwrap_or_default();
+        payload.lookup_layout =
+            crate::translation::classifier::term(&payload.text, &mode, "general").map(|term| {
+                if term.contains(char::is_whitespace) {
+                    "phrase".to_owned()
+                } else {
+                    "word".to_owned()
+                }
+            });
+    }
+    let compact = payload.lookup_layout.is_some();
+    let minimum = if compact { (510., 420.) } else { (720., 480.) };
     let (display_width, display_height, title) = if translation_mode {
         (
-            1040.0,
-            700.0,
+            match payload.lookup_layout.as_deref() {
+                Some("word") => 560.,
+                Some(_) => 620.,
+                None => 1040.,
+            },
+            match payload.lookup_layout.as_deref() {
+                Some("word") => 520.,
+                Some(_) => 580.,
+                None => 700.,
+            },
             crate::settings::language(app).pick("截图翻译", "Screenshot Translation"),
         )
     } else {
@@ -271,7 +301,7 @@ pub fn show_ocr_result(
         )
         .title(title)
         .inner_size(display_width, display_height)
-        .min_inner_size(720.0, 480.0)
+        .min_inner_size(minimum.0, minimum.1)
         .resizable(true)
         .decorations(false)
         .always_on_top(true)
@@ -284,8 +314,9 @@ pub fn show_ocr_result(
         .map_err(|error| format!("创建 OCR 结果窗口失败：{error}"))?,
     };
     let was_visible = window.is_visible().unwrap_or(false);
-    app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
-        .map_err(|error| error.to_string())?;
+    window
+        .set_min_size(Some(LogicalSize::new(minimum.0, minimum.1)))
+        .map_err(|e| e.to_string())?;
     window.set_title(title).map_err(|error| error.to_string())?;
     window
         .set_size(LogicalSize::new(display_width, display_height))
@@ -293,6 +324,8 @@ pub fn show_ocr_result(
     if !was_visible {
         center_on_cursor_monitor(app, &window, display_width, display_height)?;
     }
+    app.emit_to("ocr-result", "ocr-result-prepare", payload.clone())
+        .map_err(|error| error.to_string())?;
     window
         .set_always_on_top(true)
         .map_err(|error| error.to_string())?;

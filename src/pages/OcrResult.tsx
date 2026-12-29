@@ -1,3 +1,5 @@
+import { useDictionaryWindow } from "../lib/useDictionaryWindow";
+import { DictionaryResult } from "../components/DictionaryResult";
 import { errorText, t, useInterfaceLanguage } from "../lib/i18n";
 import { missingTranslationSetting, setupHints } from "../lib/translationSetup";
 import { LanguageOptions } from "../components/LanguageOptions";
@@ -7,6 +9,7 @@ import {
   preferredTarget,
   defaultLanguages,
   type LanguageChoice,
+  type LanguageCode,
   type LanguagePreferences,
 } from "../lib/languages";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -44,8 +47,11 @@ import type {
   OcrTranslationPayload,
   ResultMode,
   TranslationDeltaEvent,
+  DictionaryPart,
+  DictionaryEntry,
   TranslationDirection,
   TranslationStyle,
+  TranslationMode,
 } from "../types";
 
 const modeLabels: Array<{ id: Exclude<OcrMode, "translate">; label: string }> =
@@ -55,6 +61,23 @@ const modeLabels: Array<{ id: Exclude<OcrMode, "translate">; label: string }> =
     { id: "code", label: "代码" },
   ];
 
+function editedLanguage(text: string): LanguageCode | undefined {
+  const sample = text.trim().slice(0, 512);
+  if (/[ぁ-ヿｦ-ﾟ]/u.test(sample)) return "ja";
+  if (/[가-힣ㄱ-ㆎ]/u.test(sample)) return "ko";
+  if (/[Ѐ-ӿ]/u.test(sample)) return "ru";
+  if (["大丈夫", "設定", "手紙", "勉強"].includes(sample)) return;
+  const han = sample.match(/\p{Script=Han}/gu)?.length ?? 0;
+  if (han && han * 2 >= (sample.match(/[a-z]/gi)?.length ?? 0))
+    return "zh-Hans";
+  if (
+    /^[a-zA-Z]{1,3}$/.test(sample) ||
+    /\b(api|cpu|gpu|server|port|database|cache|balancer|http|https|sql|tcp|ssh)\b/i.test(
+      sample,
+    )
+  )
+    return "en";
+}
 function nextRequestId() {
   return `translation-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -72,6 +95,12 @@ export function OcrResult() {
   const [translation, setTranslation] = useState<OcrTranslationPayload | null>(
     null,
   );
+  const [selected, setSelected] = useState<number>();
+  const [editing, setEditing] = useState(false);
+  const [full, setFull] = useState(
+    () => localStorage.getItem("dictionary-layout") === "full",
+  );
+  const [preview, setPreview] = useState<DictionaryEntry>();
   const [streamingText, setStreamingText] = useState("");
   const [source, setSource] = useState<LanguageChoice>("auto");
   const [target, setTarget] = useState<LanguageChoice>("auto");
@@ -86,8 +115,35 @@ export function OcrResult() {
   const settingsTrip = useRef(false);
   const configVersion = useRef(0);
   const onSettingsChanged = useRef(() => {});
+  const [defaultMode, setDefaultMode] = useState<TranslationMode>("smart");
+  const [modeOverride, setModeOverride] = useState<TranslationMode>();
+  const translationMode = modeOverride ?? defaultMode;
   const [translationStyle, setTranslationStyle] =
     useState<TranslationStyle>("general");
+  const layout = resultMode === "translation" ? payload?.lookupLayout : null;
+  // A provider can return only the primary translation even for a single word.
+  // Keep the word view stable without manufacturing extra senses or retrying.
+  const lookupMode =
+    translationMode !== "direct" &&
+    (translationStyle !== "code" || translationMode === "dictionary");
+  const shortTerm =
+    text.length <= 96 &&
+    (translationMode === "dictionary" || text.trim().split(/\s+/u).length <= 2);
+  const primaryOnly =
+    !!layout &&
+    lookupMode &&
+    !!translation &&
+    !translation.dictionary &&
+    shortTerm;
+  const canSwitchLayout =
+    !!layout &&
+    lookupMode &&
+    (!translation ||
+      !!translation.dictionary ||
+      primaryOnly ||
+      translation.truncated);
+  const compact = canSwitchLayout && !full;
+  useDictionaryWindow(payload?.documentId, layout, !compact);
   const [translationEventsReady, setTranslationEventsReady] = useState(false);
   const [pinned, setPinned] = useState(true);
   const dirty = useRef(false);
@@ -97,12 +153,14 @@ export function OcrResult() {
   const [failed, setFailed] = useState(false);
   const [waiting, setWaiting] = useState<OcrResultPayload | null>(null);
   const invalidate = () => {
+    setSelected(undefined);
     if (translationInFlight.current && translationRequestId.current)
       void cancelTranslation(translationRequestId.current).catch(() => {});
     translationRequestId.current = "";
     translationInFlight.current = false;
     setTranslationBusy(false);
     setStreamingText("");
+    setPreview(undefined);
     setTranslation(null);
     setTranslationError("");
   };
@@ -129,6 +187,7 @@ export function OcrResult() {
     if (!config) return;
     if (version !== configVersion.current || !active.current) return;
     const { targetLanguage, chineseTarget, foreignTarget } = config;
+    setDefaultMode(config.translationMode ?? "smart");
     setPreferences({ targetLanguage, chineseTarget, foreignTarget });
     const required = missingTranslationSetting(config);
     setMissing(required);
@@ -216,25 +275,35 @@ export function OcrResult() {
     setFailed(false);
     setPayload(next);
     setResultMode(next.resultMode);
+    setEditing(false);
+    setSelected(undefined);
     setText(next.text);
     setMode(next.mode);
     setTranslation(next.translation);
     setStreamingText("");
+    setPreview(undefined);
     setTranslationError("");
     if (!retry) {
       setSource("auto");
       setTarget("auto");
       setRecognition("auto");
       setTranslationStyle("general");
+      setModeOverride(undefined);
     }
     dirty.current = false;
     setOcrBusy(false);
     setStatus(
-      next.copiedToClipboard
-        ? t("识别完成，原文已复制到剪贴板")
-        : next.autoTranslate
-          ? t("正在检查翻译设置…")
-          : t("识别完成"),
+      next.translation?.cached
+        ? t("来自词典缓存")
+        : next.translation?.truncated
+          ? t("已保留部分释义")
+          : next.translation
+            ? t("翻译完成")
+            : next.copiedToClipboard
+              ? t("识别完成，原文已复制到剪贴板")
+              : next.autoTranslate
+                ? t("正在检查翻译设置…")
+                : t("识别完成"),
     );
   };
 
@@ -274,7 +343,10 @@ export function OcrResult() {
             !translationCancelled.current &&
             event.payload.requestId === translationRequestId.current
           ) {
-            setStreamingText((current) => current + event.payload.delta);
+            if (event.payload.dictionary) {
+              setPreview(event.payload.dictionary);
+              setStreamingText(event.payload.delta);
+            } else setStreamingText((current) => current + event.payload.delta);
           }
         },
       );
@@ -340,7 +412,35 @@ export function OcrResult() {
   }, [waiting, failed, status]);
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      const count = translation?.dictionary?.meanings.length ?? 0;
+      if (
+        count &&
+        ["ArrowUp", "ArrowDown"].includes(event.key) &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !(
+          event.target instanceof Element &&
+          event.target.closest("input,textarea,select,[contenteditable=true]")
+        )
+      ) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setSelected((i) =>
+          Math.min(
+            count - 1,
+            Math.max(0, (i ?? (step === 1 ? -1 : count)) + step),
+          ),
+        );
+        return;
+      }
       if (event.key === "Escape") {
+        if (editing) {
+          setEditing(false);
+          return;
+        }
         event.preventDefault();
         void closeWindow();
       }
@@ -362,11 +462,12 @@ export function OcrResult() {
       await window.setTitle(
         mode === "translation" ? t("截图翻译") : t("OCR 结果"),
       );
-      await window.setSize(
-        mode === "translation"
-          ? new LogicalSize(1040, 700)
-          : new LogicalSize(820, 620),
-      );
+      if (mode !== "translation" || !payload?.lookupLayout)
+        await window.setSize(
+          mode === "translation"
+            ? new LogicalSize(1040, 700)
+            : new LogicalSize(820, 620),
+        );
     } catch {
       // Browser preview and older runtimes may not support window resizing.
     }
@@ -375,6 +476,7 @@ export function OcrResult() {
   const handleTranslate = async (
     direction: TranslationDirection = translationDirection,
     style: TranslationStyle = translationStyle,
+    override = modeOverride,
   ) => {
     if (!payload || translationInFlight.current) {
       return;
@@ -385,8 +487,11 @@ export function OcrResult() {
     const requestId = nextRequestId();
     translationRequestId.current = requestId;
     setTranslationBusy(true);
+    setSelected(undefined);
+    setEditing(false);
     setTranslationError("");
     setStreamingText("");
+    setPreview(undefined);
     setTranslation(null);
     setConfigured(false);
     setStatus(t("正在检查翻译设置…"));
@@ -415,6 +520,8 @@ export function OcrResult() {
         direction,
         style,
         requestId,
+        override,
+        !!translation,
       );
       if (
         translationRequestId.current === requestId &&
@@ -422,13 +529,23 @@ export function OcrResult() {
       ) {
         setTranslation(next);
         setStreamingText("");
-        setStatus(t("翻译完成"));
+        setPreview(undefined);
+        setStatus(
+          next.truncated
+            ? t("已保留部分释义")
+            : next.cached
+              ? t("来自词典缓存")
+              : (override ?? defaultMode) === "dictionary" && !next.dictionary
+                ? t("当前内容按普通译文展示")
+                : t("翻译完成"),
+        );
       }
     } catch (error) {
       if (
         translationRequestId.current === requestId &&
         !translationCancelled.current
       ) {
+        setPreview(undefined);
         const message = errorText(error);
         setTranslationError(message);
         setStatus(t("翻译未完成"));
@@ -451,6 +568,7 @@ export function OcrResult() {
       await cancelTranslation(requestId);
       if (translationRequestId.current !== requestId) return;
       setStreamingText("");
+      setPreview(undefined);
       setStatus(t("翻译已取消"));
     } catch (error) {
       if (translationRequestId.current === requestId)
@@ -483,12 +601,28 @@ export function OcrResult() {
     translationEventsReady,
   ]);
 
-  const handleCopyTranslation = async () => {
+  const handleCopyTranslation = async (part?: DictionaryPart) => {
+    if (
+      !part &&
+      selected !== undefined &&
+      translation?.dictionary?.meanings[selected]
+    )
+      part = { meaning: selected };
     if (!payload || !translation) {
       return;
     }
     try {
-      await copyTranslationText(payload.documentId, translation.translatedText);
+      if (part)
+        await copyTranslationText(
+          payload.documentId,
+          translation.translatedText,
+          { translatedAt: translation.translatedAt, part },
+        );
+      else
+        await copyTranslationText(
+          payload.documentId,
+          translation.translatedText,
+        );
       setStatus(t("译文已复制到剪贴板"));
     } catch (error) {
       setStatus(t("复制译文失败：{0}", errorText(error)));
@@ -563,6 +697,7 @@ export function OcrResult() {
       setText("");
       setPayload(null);
       setStreamingText("");
+      setPreview(undefined);
     }
   };
 
@@ -591,7 +726,11 @@ export function OcrResult() {
     return <main className="ocr-window ocr-window-loading">{status}</main>;
   }
 
-  const detected = languageCode(payload.language);
+  const detected =
+    languageCode(translation?.dictionary?.language) ??
+    (text === payload.text
+      ? languageCode(payload.language)
+      : editedLanguage(text));
   const actualSource = source === "auto" ? detected : source;
   const defaultTarget =
     (target === "auto" && languageCode(translation?.targetLanguage)) ||
@@ -638,7 +777,24 @@ export function OcrResult() {
     </>
   );
   const translationControls = (
-    <div className="ocr-panel-tools">
+    <div className="ocr-panel-tools ocr-dictionary-tools">
+      <label className="ocr-select">
+        <select
+          aria-label={t("翻译模式")}
+          disabled={ocrBusy}
+          value={translationMode}
+          onChange={(e) => {
+            invalidate();
+            setModeOverride(e.target.value as TranslationMode);
+            setStatus(t("翻译模式已更新，点击翻译以应用"));
+          }}
+        >
+          <option value="smart">{t("智能翻译")}</option>
+          <option value="direct">{t("直接翻译")}</option>
+          <option value="dictionary">{t("词典释义")}</option>
+        </select>
+        <ChevronDown size={13} aria-hidden />
+      </label>
       <label className="ocr-select">
         <select
           aria-label={t("目标语言")}
@@ -727,17 +883,69 @@ export function OcrResult() {
             translationError
           )}
         </p>
-        {(!!missing || !configured) && (
-          <button
-            className={missing ? "ocr-primary-button" : "ocr-secondary-button"}
-            disabled={ocrBusy}
-            onClick={() => void openSettings()}
-          >
-            {missing ? t("前往配置") : t("打开翻译设置")}
-          </button>
-        )}
+        <div className="ocr-guide-actions">
+          {translationError && !missing && translationMode !== "direct" && (
+            <button
+              className="ocr-secondary-button"
+              onClick={() => {
+                setModeOverride("direct");
+                void handleTranslate(
+                  translationDirection,
+                  translationStyle,
+                  "direct",
+                );
+              }}
+            >
+              {t("改用直接翻译")}
+            </button>
+          )}
+          {(!!missing || !configured) && (
+            <button
+              className={
+                missing ? "ocr-primary-button" : "ocr-secondary-button"
+              }
+              disabled={ocrBusy}
+              onClick={() => void openSettings()}
+            >
+              {missing ? t("前往配置") : t("打开翻译设置")}
+            </button>
+          )}
+        </div>
       </div>
     </div>
+  ) : translationBusy && preview ? (
+    <DictionaryResult
+      word={text.trim().replace(/\s+/gu, " ")}
+      language={
+        source === "auto"
+          ? (languageCode(preview.language) ?? actualSource)
+          : actualSource
+      }
+      entry={preview}
+      primary={streamingText}
+    />
+  ) : translation && (translation.dictionary || primaryOnly) ? (
+    <DictionaryResult
+      word={text.trim().replace(/\s+/gu, " ")}
+      language={actualSource}
+      entry={translation.dictionary ?? undefined}
+      onRequestDetails={
+        primaryOnly && !translation.truncated && translationMode === "smart"
+          ? () => {
+              setModeOverride("dictionary");
+              void handleTranslate(
+                translationDirection,
+                translationStyle,
+                "dictionary",
+              );
+            }
+          : undefined
+      }
+      selected={selected}
+      onSelect={setSelected}
+      primary={translation.translatedText}
+      onCopy={translation.dictionary ? handleCopyTranslation : undefined}
+    />
   ) : (
     <>
       <textarea
@@ -765,7 +973,9 @@ export function OcrResult() {
   );
 
   return (
-    <main className="ocr-window">
+    <main
+      className={`ocr-window ${compact ? "compact-dictionary" : ""} ${editing || !(translation?.dictionary || primaryOnly || preview) ? "show-source" : ""}`}
+    >
       <header className="ocr-titlebar" data-tauri-drag-region>
         <div>
           <strong>
@@ -802,6 +1012,31 @@ export function OcrResult() {
           </div>
         )}
         <div className="ocr-window-actions">
+          {canSwitchLayout && (
+            <>
+              {compact && (
+                <button
+                  className="dictionary-action"
+                  onClick={() => setEditing(!editing)}
+                >
+                  {editing ? t("收起原文") : t("编辑原文")}
+                </button>
+              )}
+              <button
+                className="dictionary-action"
+                onClick={() => {
+                  localStorage.setItem(
+                    "dictionary-layout",
+                    full ? "compact" : "full",
+                  );
+                  setFull(!full);
+                  setEditing(false);
+                }}
+              >
+                {full ? t("紧凑词典") : t("原图与详情")}
+              </button>
+            </>
+          )}
           <button
             className={pinned ? "active" : ""}
             type="button"
@@ -850,14 +1085,14 @@ export function OcrResult() {
           <dl>
             <div>
               <dt>{t("识别结果")}</dt>
-              <dd>{languageLabel(payload.language)}</dd>
+              <dd>{languageLabel(detected)}</dd>
             </div>
             <div>
               <dt>{t("引擎")}</dt>
               <dd>{payload.engine}</dd>
             </div>
             <div>
-              <dt>{t("置信度")}</dt>
+              <dt>{t("文字识别置信度")}</dt>
               <dd>{confidence}</dd>
             </div>
             <div>
@@ -882,8 +1117,24 @@ export function OcrResult() {
                 </div>
                 <div>
                   <dt>{t("翻译耗时")}</dt>
-                  <dd>{translation.durationMs} ms</dd>
+                  <dd>
+                    {translation.cached
+                      ? t("来自词典缓存")
+                      : translation.durationMs + " ms"}
+                  </dd>
                 </div>
+                {translation.firstMs != null && (
+                  <div>
+                    <dt>{t("首条译文")}</dt>
+                    <dd>{translation.firstMs} ms</dd>
+                  </div>
+                )}
+                {translation.firstSenseMs != null && (
+                  <div>
+                    <dt>{t("首条释义")}</dt>
+                    <dd>{translation.firstSenseMs} ms</dd>
+                  </div>
+                )}
               </>
             )}
           </dl>
@@ -915,7 +1166,7 @@ export function OcrResult() {
                       }
                     >
                       <option value="auto">
-                        {t("自动 ·")} {languageLabel(payload.language)}
+                        {t("自动 ·")} {languageLabel(detected)}
                       </option>
                       <LanguageOptions />
                     </select>
@@ -961,6 +1212,25 @@ export function OcrResult() {
               </article>
               <article className="ocr-text-panel ocr-translation-panel">
                 {translationEditor}
+                {translation?.truncated && (
+                  <div className="ocr-partial-warning" role="status">
+                    <span>{t("词典结果不完整，仅显示已验证的内容。")}</span>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
+                        setModeOverride("direct");
+                        void handleTranslate(
+                          translationDirection,
+                          translationStyle,
+                          "direct",
+                        );
+                      }}
+                    >
+                      {t("改用直接翻译")}
+                    </button>
+                  </div>
+                )}
               </article>
             </>
           )}
@@ -1050,7 +1320,17 @@ export function OcrResult() {
                   onClick={() => void handleCopyTranslation()}
                 >
                   <Copy size={16} />
-                  {t("复制译文")}
+                  {selected !== undefined &&
+                  translation?.dictionary?.meanings[selected] ? (
+                    <span className="selected-copy">
+                      {t(
+                        "复制「{0}」",
+                        translation.dictionary.meanings[selected].meaning,
+                      )}
+                    </span>
+                  ) : (
+                    t("复制译文")
+                  )}
                   <kbd>⌘↩</kbd>
                 </button>
               )}

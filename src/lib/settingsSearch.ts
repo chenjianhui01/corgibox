@@ -447,6 +447,30 @@ export const entries: readonly Entry[] = [
   },
   {
     tab: "translation",
+    id: "translationMode",
+    label: "默认翻译模式",
+    aliases: "智能翻译 直接翻译 词典释义 单词 短语 查词",
+  },
+  {
+    tab: "translation",
+    id: "explanationLanguage",
+    label: "释义说明语言",
+    aliases: "词典解释语言 原文语言 目标语言",
+  },
+  {
+    tab: "translation",
+    id: "dictionaryCache",
+    label: "清空词典缓存",
+    aliases: "清除缓存 查词 词典缓存 clear dictionary cache",
+  },
+  {
+    tab: "translation",
+    id: "dictionaryDetail",
+    label: "词典释义详细程度",
+    aliases: "双语例句 词性 用法 搭配 发音",
+  },
+  {
+    tab: "translation",
     id: "glossary",
     label: "术语表",
     aliases: "词汇映射 翻译术语",

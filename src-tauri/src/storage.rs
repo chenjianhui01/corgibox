@@ -278,6 +278,9 @@ pub struct TranslationModelConfig {
     pub chinese_target: String,
     pub foreign_target: String,
     pub glossary: String,
+    pub translation_mode: String,
+    pub dictionary_detail: String,
+    pub explanation_language: String,
     pub api_key: String,
     pub updated_at: String,
 }
@@ -291,6 +294,9 @@ impl Default for TranslationModelConfig {
             chinese_target: "en".into(),
             foreign_target: "zh-Hans".into(),
             glossary: String::new(),
+            translation_mode: "smart".into(),
+            dictionary_detail: "standard".into(),
+            explanation_language: "interface".into(),
             api_key: String::new(),
             updated_at: String::new(),
         }
@@ -513,6 +519,24 @@ impl Database {
                 [],
             )
             .map_err(|error| error.to_string())?;
+        ensure_column(
+            &connection,
+            "translation_model_config",
+            "translation_mode",
+            "TEXT NOT NULL DEFAULT 'smart'",
+        )?;
+        ensure_column(
+            &connection,
+            "translation_model_config",
+            "dictionary_detail",
+            "TEXT NOT NULL DEFAULT 'standard'",
+        )?;
+        ensure_column(
+            &connection,
+            "translation_model_config",
+            "explanation_language",
+            "TEXT NOT NULL DEFAULT 'interface'",
+        )?;
         ensure_column(&connection, "clipboard_details", "preview_path", "TEXT")?;
         ensure_column(&connection, "clipboard_details", "preview_index", "TEXT")?;
         ensure_column(
@@ -1138,11 +1162,23 @@ impl Database {
         self.get_ocr_document(id)
     }
 
+    pub fn translation_mode(&self) -> Result<String, String> {
+        self.read_connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT translation_mode FROM translation_model_config WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())
+    }
+
     pub fn get_translation_model_config(&self) -> Result<TranslationModelConfig, String> {
         let connection = self.read_connection.lock().unwrap();
         connection
             .query_row(
-                "SELECT base_url, model, target_language, glossary, api_key, updated_at, chinese_target, foreign_target
+                "SELECT base_url, model, target_language, glossary, api_key, updated_at, chinese_target, foreign_target, translation_mode, dictionary_detail, explanation_language
                  FROM translation_model_config
                  WHERE id = 1",
                 [],
@@ -1153,6 +1189,9 @@ impl Database {
                         target_language: row.get(2)?,
                         chinese_target: row.get(6)?,
                         foreign_target: row.get(7)?,
+                        translation_mode: row.get(8)?,
+                        dictionary_detail: row.get(9)?,
+                        explanation_language: row.get(10)?,
                         glossary: row.get(3)?,
                         api_key: row.get(4)?,
                         updated_at: row.get(5)?,
@@ -1172,14 +1211,17 @@ impl Database {
         connection
             .execute(
                 "INSERT INTO translation_model_config
-                 (id, base_url, model, target_language, glossary, api_key, updated_at, chinese_target, foreign_target)
-                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 (id, base_url, model, target_language, glossary, api_key, updated_at, chinese_target, foreign_target, translation_mode, dictionary_detail, explanation_language)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(id) DO UPDATE SET
                     base_url = excluded.base_url,
                     model = excluded.model,
                     target_language = excluded.target_language,
                     chinese_target = excluded.chinese_target,
                     foreign_target = excluded.foreign_target,
+                    translation_mode = excluded.translation_mode,
+                    dictionary_detail = excluded.dictionary_detail,
+                    explanation_language = excluded.explanation_language,
                     glossary = excluded.glossary,
                     api_key = excluded.api_key,
                     updated_at = excluded.updated_at",
@@ -1191,7 +1233,10 @@ impl Database {
                     &config.api_key,
                     &config.updated_at,
                     &config.chinese_target,
-                    &config.foreign_target
+                    &config.foreign_target,
+                    &config.translation_mode,
+                    &config.dictionary_detail,
+                    &config.explanation_language
                 ],
             )
             .map_err(|error| error.to_string())?;
@@ -4116,6 +4161,9 @@ mod tests {
         assert_eq!(settings.chinese_target, "en");
         assert_eq!(settings.foreign_target, "zh-Hans");
         assert_eq!(settings.target_language, "zh-Hans");
+        assert_eq!(settings.translation_mode, "smart");
+        assert_eq!(settings.dictionary_detail, "standard");
+        assert_eq!(settings.explanation_language, "interface");
         assert_eq!(settings.glossary, "key=词");
         assert_eq!(settings.api_key, "v1:test");
     }
@@ -4132,10 +4180,16 @@ mod tests {
                 chinese_target: "ko".into(),
                 foreign_target: "ja".into(),
                 glossary: "CorgiBox=柯基盒".into(),
+                translation_mode: "dictionary".into(),
+                dictionary_detail: "brief".into(),
+                explanation_language: "source".into(),
                 api_key: "fixture-only".into(),
                 updated_at: "2026-11-16T09:00:00Z".into(),
             })
             .unwrap();
+        assert_eq!(saved.translation_mode, "dictionary");
+        assert_eq!(saved.dictionary_detail, "brief");
+        assert_eq!(saved.explanation_language, "source");
         assert_eq!(saved.chinese_target, "ko");
         assert_eq!(saved.foreign_target, "ja");
         assert_eq!(saved.model, "deepseek-flash");

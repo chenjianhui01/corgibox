@@ -213,6 +213,7 @@ export interface OcrOptions {
 }
 
 export interface OcrResultPayload {
+  lookupLayout?: "word" | "phrase" | null;
   documentId: string;
   captureId: string;
   resultMode: ResultMode;
@@ -232,7 +233,37 @@ export interface OcrResultPayload {
   translation: OcrTranslationPayload | null;
 }
 
+export type TranslationMode = "smart" | "direct" | "dictionary";
+export type DictionaryDetail = "brief" | "standard" | "detailed";
+export type DictionaryPart =
+  | "all"
+  | { meaning: number }
+  | { example: number }
+  | { exampleTranslation: number }
+  | { examplePair: number }
+  | { collocationTranslation: number }
+  | { collocationPair: number }
+  | { collocation: number };
+export interface DictionaryEntry {
+  language?: string;
+  lemma: string;
+  phonetic: string;
+  meanings: Array<{
+    meaning: string;
+    scenario: string;
+    partOfSpeech: string;
+    example: string;
+    exampleTranslation: string;
+  }>;
+  collocations: Array<{ phrase: string; translation: string }>;
+  tip: string;
+}
 export interface OcrTranslationPayload {
+  truncated?: boolean;
+  cached?: boolean;
+  firstMs?: number | null;
+  firstSenseMs?: number | null;
+  dictionary?: DictionaryEntry | null;
   ocrDocumentId: string;
   translatedText: string;
   targetLanguage: string;
@@ -245,6 +276,7 @@ export interface OcrTranslationPayload {
 }
 
 export interface TranslationDeltaEvent {
+  dictionary?: DictionaryEntry;
   requestId: string;
   documentId: string;
   delta: string;
@@ -305,12 +337,16 @@ export interface TranslationModelConfig extends LanguagePreferences {
   baseUrl: string;
   model: string;
   glossary: string;
+  translationMode?: TranslationMode;
+  dictionaryDetail?: DictionaryDetail;
+  explanationLanguage?: "interface" | "source" | "target";
   apiKeyConfigured: boolean;
 }
 
 export interface AppSettings {
   gif?: {
-    maxMiB?:number;pauseKey?:string;
+    maxMiB?: number;
+    pauseKey?: string;
     fps: number;
     seconds: number;
     maxEdge: number;

@@ -154,6 +154,8 @@ describe("OCR 翻译结果", () => {
       { source: "auto", target: "ko" },
       "general",
       expect.any(String),
+      undefined,
+      false,
     );
   });
 
@@ -242,6 +244,8 @@ describe("OCR 翻译结果", () => {
         "auto",
         "general",
         expect.any(String),
+        undefined,
+        false,
       ),
     );
     expect(api.translateOcrDocument).toHaveBeenCalledTimes(1);
@@ -270,6 +274,8 @@ describe("OCR 翻译结果", () => {
         { source: "zh-Hans", target: "en" },
         "technical",
         expect.any(String),
+        undefined,
+        false,
       ),
     );
   });
@@ -350,6 +356,8 @@ describe("OCR 翻译结果", () => {
       { source: "auto", target: "fr" },
       "general",
       expect.any(String),
+      undefined,
+      false,
     );
   });
 
@@ -386,6 +394,8 @@ describe("OCR 翻译结果", () => {
       { source: "ja", target: "ko" },
       "technical",
       expect.any(String),
+      undefined,
+      false,
     );
     expect(screen.getByLabelText("OCR 识别文本")).toHaveValue("設定");
     expect(screen.getByLabelText("识别语言")).toHaveValue("ja");
@@ -481,8 +491,359 @@ describe("OCR 翻译结果", () => {
         "auto",
         "general",
         expect.any(String),
+        undefined,
+        false,
       ),
     );
     expect(await screen.findByLabelText("翻译场景")).toBeInTheDocument();
+  });
+  it("词典结果按需展开，复制单条、全部和快捷键使用独立操作，编辑原文后清空", async () => {
+    api.translateOcrDocument.mockResolvedValueOnce({
+      translatedText: "你好",
+      translatedAt: "test",
+      targetLanguage: "zh-Hans",
+      dictionary: {
+        lemma: "hello",
+        phonetic: "/həˈləʊ/",
+        tip: "",
+        collocations: [{ phrase: "say hello", translation: "打招呼" }],
+        meanings: ["你好", "喂", "您好", "嗨"].map((meaning) => ({
+          meaning,
+          scenario: "问候",
+          partOfSpeech: "感叹词",
+          example: "Hello!",
+          exampleTranslation: "你好！",
+        })),
+      },
+    });
+    render(<OcrResult />);
+    await screen.findByLabelText("复制释义 2");
+    expect(screen.getByText("嗨")).not.toBeVisible();
+    await act(async () => {
+      fireEvent.click(screen.getByText(/更多释义/));
+    });
+    expect(screen.getByText("嗨")).toBeVisible();
+    fireEvent.click(screen.getByText("喂"));
+    expect(screen.getByText("复制「喂」")).toBeVisible();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    });
+    expect(api.copyTranslationText).toHaveBeenLastCalledWith("ocr-1", "你好", {
+      translatedAt: "test",
+      part: { meaning: 1 },
+    });
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(screen.getByText("复制「您好」")).toBeVisible();
+    await act(async () => {
+      fireEvent.doubleClick(screen.getByText("嗨"));
+    });
+    expect(api.copyTranslationText).toHaveBeenLastCalledWith("ocr-1", "你好", {
+      translatedAt: "test",
+      part: { meaning: 3 },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("复制释义 2"));
+    });
+    expect(api.copyTranslationText).toHaveBeenLastCalledWith("ocr-1", "你好", {
+      translatedAt: "test",
+      part: { meaning: 1 },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getAllByText("双语例句")[1]);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("复制例句 1"));
+    });
+    expect(api.copyTranslationText).toHaveBeenLastCalledWith("ocr-1", "你好", {
+      translatedAt: "test",
+      part: { example: 0 },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("复制全部"));
+    });
+    expect(api.copyTranslationText).toHaveBeenLastCalledWith("ocr-1", "你好", {
+      translatedAt: "test",
+      part: "all",
+    });
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+    });
+    expect(api.copyTranslationText).toHaveBeenLastCalledWith("ocr-1", "你好", {
+      translatedAt: "test",
+      part: { meaning: 3 },
+    });
+    fireEvent.change(screen.getByLabelText("OCR 识别文本"), {
+      target: { value: "other" },
+    });
+    expect(screen.queryByLabelText("复制释义 2")).toBeNull();
+  });
+  it("词典失败不自动重复请求，可手动选择直接翻译", async () => {
+    api.translateOcrDocument.mockRejectedValueOnce(
+      "未能解析词典结果，请尝试直接翻译",
+    );
+    render(<OcrResult />);
+    const button = await screen.findByText("改用直接翻译");
+    expect(api.translateOcrDocument).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    await screen.findByText("翻译完成");
+    expect(api.translateOcrDocument).toHaveBeenLastCalledWith(
+      "ocr-1",
+      "auto",
+      "general",
+      expect.any(String),
+      "direct",
+      false,
+    );
+    expect(screen.getByLabelText("翻译模式")).toHaveValue("direct");
+  });
+  it("逐条显示已解析的词义，完成前不允许复制，切换模式使旧结果失效", async () => {
+    let finish!: (result: unknown) => void;
+    api.translateOcrDocument.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(<OcrResult />);
+    await waitFor(() =>
+      expect(api.translateOcrDocument).toHaveBeenCalledOnce(),
+    );
+    const requestId = api.translateOcrDocument.mock.calls[0][3];
+    const dictionary = {
+      lemma: "hello",
+      phonetic: "",
+      tip: "",
+      collocations: [],
+      meanings: [
+        {
+          meaning: "喂",
+          scenario: "打电话",
+          partOfSpeech: "",
+          example: "",
+          exampleTranslation: "",
+        },
+      ],
+    };
+    act(() =>
+      eventApi.handlers.get("translation-delta")?.({
+        payload: { documentId: "ocr-1", requestId, delta: "你好", dictionary },
+      }),
+    );
+    expect(screen.getByText("打电话")).toBeVisible();
+    expect(screen.queryByText("复制全部")).toBeNull();
+    expect(screen.getByText("复制译文").closest("button")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("翻译模式"), {
+      target: { value: "direct" },
+    });
+    await act(async () => finish({ translatedText: "已过期", dictionary }));
+    expect(api.cancelTranslation).toHaveBeenCalledWith(requestId);
+    expect(screen.queryByText("打电话")).toBeNull();
+    expect(screen.queryByText("已过期")).toBeNull();
+  });
+  it("重新翻译绕过缓存", async () => {
+    render(<OcrResult />);
+    fireEvent.click(await screen.findByText("重新翻译"));
+    await waitFor(() =>
+      expect(api.translateOcrDocument).toHaveBeenLastCalledWith(
+        "ocr-1",
+        "auto",
+        "general",
+        expect.any(String),
+        undefined,
+        true,
+      ),
+    );
+  });
+  it("Tuesday 只有主译文时保持紧凑，支持手动补查及切回原图", async () => {
+    localStorage.removeItem("dictionary-layout");
+    api.getOcrResultSession.mockResolvedValueOnce({
+      ...(await api.getOcrResultSession()),
+      text: "Tuesday",
+      originalText: "Tuesday",
+      lookupLayout: "word",
+    });
+    api.translateOcrDocument.mockResolvedValueOnce({
+      translatedText: "星期二",
+      targetLanguage: "zh-Hans",
+      durationMs: 625,
+      dictionary: null,
+      translatedAt: "first",
+    });
+    const { container } = render(<OcrResult />);
+    await screen.findByText("翻译完成");
+    expect(container.querySelector(".compact-dictionary")).toBeTruthy();
+    expect(api.setSize).not.toHaveBeenCalledWith(
+      expect.objectContaining({ width: 1040 }),
+    );
+    expect(screen.getByText("星期二")).toBeVisible();
+    expect(screen.getByLabelText("朗读原词")).toBeVisible();
+    expect(screen.queryByText("复制全部")).toBeNull();
+    fireEvent.click(screen.getByText("复制译文"));
+    await waitFor(() =>
+      expect(api.copyTranslationText).toHaveBeenCalledWith("ocr-1", "星期二"),
+    );
+    fireEvent.click(screen.getByText("原图与详情"));
+    expect(container.querySelector(".compact-dictionary")).toBeNull();
+    fireEvent.click(screen.getByText("紧凑词典"));
+    expect(container.querySelector(".compact-dictionary")).toBeTruthy();
+    expect(api.translateOcrDocument).toHaveBeenCalledOnce();
+    api.translateOcrDocument.mockResolvedValueOnce({
+      translatedText: "星期二",
+      targetLanguage: "zh-Hans",
+      durationMs: 920,
+      dictionary: {
+        lemma: "Tuesday",
+        phonetic: "",
+        tip: "",
+        collocations: [],
+        meanings: [
+          {
+            meaning: "星期二",
+            scenario: "日期",
+            partOfSpeech: "名词",
+            example: "See you on Tuesday.",
+            exampleTranslation: "星期二见。",
+          },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByText("请求详细释义"));
+    expect(await screen.findByText("日期")).toBeVisible();
+    expect(api.translateOcrDocument).toHaveBeenCalledTimes(2);
+    expect(api.translateOcrDocument).toHaveBeenLastCalledWith(
+      "ocr-1",
+      "auto",
+      "general",
+      expect.any(String),
+      "dictionary",
+      true,
+    );
+    expect(container.querySelector(".compact-dictionary")).toBeTruthy();
+  });
+
+  it("短语只有主译文仍可查词，手动选择直接翻译后正常使用三栏", async () => {
+    api.getOcrResultSession.mockResolvedValueOnce({
+      ...(await api.getOcrResultSession()),
+      lookupLayout: "phrase",
+      text: "take off",
+      originalText: "take off",
+    });
+    const { container } = render(<OcrResult />);
+    await screen.findByText("翻译完成");
+    expect(container.querySelector(".compact-dictionary")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("翻译模式"), {
+      target: { value: "direct" },
+    });
+    expect(container.querySelector(".compact-dictionary")).toBeNull();
+    expect(screen.queryByText("请求详细释义")).toBeNull();
+    expect(api.translateOcrDocument).toHaveBeenCalledOnce();
+  });
+
+  it("智能翻译短句仅收到主译文时仍使用原文译文对照", async () => {
+    api.getOcrResultSession.mockResolvedValueOnce({
+      ...(await api.getOcrResultSession()),
+      lookupLayout: "phrase",
+      text: "See you on Tuesday",
+      originalText: "See you on Tuesday",
+    });
+    api.translateOcrDocument.mockResolvedValueOnce({
+      translatedText: "星期二见",
+      targetLanguage: "zh-Hans",
+      dictionary: null,
+    });
+    const { container } = render(<OcrResult />);
+    await screen.findByText("翻译完成");
+    expect(screen.getByLabelText("模型译文")).toHaveValue("星期二见");
+    expect(container.querySelector(".compact-dictionary")).toBeNull();
+    expect(screen.queryByText("请求详细释义")).toBeNull();
+  });
+
+  it("紧凑词典可以编辑原文、切换完整视图并显示缓存命中", async () => {
+    api.getOcrResultSession.mockResolvedValueOnce({
+      ...(await api.getOcrResultSession()),
+      lookupLayout: "word",
+    });
+    api.translateOcrDocument.mockResolvedValueOnce({
+      translatedText: "你好",
+      cached: true,
+      targetLanguage: "zh-Hans",
+      durationMs: 0,
+      dictionary: {
+        lemma: "Hello",
+        phonetic: "",
+        tip: "",
+        collocations: [],
+        meanings: [
+          {
+            meaning: "你好",
+            scenario: "问候",
+            partOfSpeech: "",
+            example: "Hello, John.",
+            exampleTranslation: "你好，约翰。",
+          },
+        ],
+      },
+    });
+    const { container } = render(<OcrResult />);
+    await screen.findByText("问候");
+    expect(container.querySelector(".compact-dictionary")).toBeTruthy();
+    expect(api.setSize).toHaveBeenCalledWith(
+      expect.objectContaining({ width: 560, height: 520 }),
+    );
+    expect(container.querySelector("mark")?.textContent).toBe("Hello");
+    expect(screen.getAllByText("来自词典缓存").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText("编辑原文"));
+    expect(container.querySelector(".show-source")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(container.querySelector(".show-source")).toBeNull();
+    fireEvent.click(screen.getByText("原图与详情"));
+    expect(container.querySelector(".compact-dictionary")).toBeNull();
+    fireEvent.click(screen.getByText("紧凑词典"));
+    expect(container.querySelector(".compact-dictionary")).toBeTruthy();
+  });
+
+  it("take off 达到输出上限后保留完整释义，明确显示截断且不自动重试", async () => {
+    api.getOcrResultSession.mockResolvedValueOnce({
+      ...(await api.getOcrResultSession()),
+      text: "take off",
+      originalText: "take off",
+    });
+    api.translateOcrDocument.mockResolvedValueOnce({
+      translatedText: "起飞",
+      truncated: true,
+      targetLanguage: "zh-Hans",
+      dictionary: {
+        lemma: "take off",
+        phonetic: "",
+        tip: "",
+        collocations: [],
+        meanings: [
+          {
+            meaning: "起飞",
+            scenario: "航空",
+            partOfSpeech: "",
+            example: "",
+            exampleTranslation: "",
+          },
+        ],
+      },
+    });
+    render(<OcrResult />);
+    expect(await screen.findByText("航空")).toBeVisible();
+    expect(screen.getByText(/仅显示已验证的内容/)).toBeVisible();
+    expect(screen.queryByText("翻译失败")).toBeNull();
+    expect(api.translateOcrDocument).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByText("改用直接翻译"));
+    await screen.findByText("翻译完成");
+    expect(api.translateOcrDocument).toHaveBeenLastCalledWith(
+      "ocr-1",
+      "auto",
+      "general",
+      expect.any(String),
+      "direct",
+      true,
+    );
   });
 });

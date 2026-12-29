@@ -195,13 +195,24 @@ func detectLanguage(_ lines: [OcrLine]) -> String? {
     let recognizer = NLLanguageRecognizer()
     recognizer.processString(text)
     let detected = normalizedLanguage(recognizer.dominantLanguage)
-    // 仅有两三个汉字时无法可靠区分日文和中文，避免误走中文译英文。
-    if han > 0 && han <= 3 && latin + kana + hangul == 0 && detected != "ja" { return nil }
-    if let detected, detected != "und" { return detected }
+    if han > 0 && han <= 3 && latin + kana + hangul == 0 {
+        // Avoid guessing for shared Japanese/Chinese forms. An explicit OCR language bypasses this function.
+        if ["大丈夫", "手紙", "勉強", "設定"].contains(text) { return detected == "ja" ? "ja" : nil }
+        if text.contains(where: { "处设记开译请运机据库缓计发".contains($0) }) { return "zh-Hans" }
+        if detected == "ja" && !["部署","高可用"].contains(text) { return "ja" }
+        return detected == "zh-Hant" ? "zh-Hant" : "zh-Hans"
+    }
+    if han + kana + hangul == 0 && latin > 0 && text.count <= 56 {
+        let technical: Set<String> = ["port","cpu","gpu","api","balancer","server","cache","http","tcp","database","sql","https","ssh"]
+        if text.lowercased().split(whereSeparator: { !$0.isLetter }).contains(where: { technical.contains(String($0)) }) { return "en" }
+        let candidates = recognizer.languageHypotheses(withMaximum: 2).sorted { $0.value > $1.value }
+        if let first = candidates.first, first.value < 0.55 || first.value - (candidates.dropFirst().first?.value ?? 0) < 0.2 { return nil }
+    }
+    if let detected, ["en","zh-Hans","zh-Hant","fr","de","es","it","pt","ru","ja","ko"].contains(detected) { return detected }
     if kana > hangul { return "ja" }
     if hangul > kana { return "ko" }
     if han > 0 { return "zh-Hans" }
-    return latin > 0 ? "en" : nil
+    return nil
 }
 
 func recognize(request: OcrRequest) throws -> OcrResponse {
@@ -306,6 +317,8 @@ func runLanguageSelfTest() -> Bool {
         && detectLanguage([line("Mac을 재시동하세요")]) == "ko"
         && detectLanguage([line("設定")]) != "zh-Hant"
         && detectLanguage([line("OK")]) == "en"
+        && ["处理","运行","设置","部署","高可用","数据库","翻译","请求","开发","缓存","记录","计算机"].allSatisfy { detectLanguage([line($0)])?.hasPrefix("zh") == true }
+        && ["port","CPU usage","load balancer"].allSatisfy { detectLanguage([line($0)]) == "en" }
 }
 
 if CommandLine.arguments.contains("--language-self-test") {

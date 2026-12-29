@@ -93,6 +93,9 @@ export const defaultTranslationModelConfig: TranslationModelConfig = {
   model: "deepseek-flash",
   ...defaultLanguages,
   glossary: "",
+  translationMode: "smart",
+  dictionaryDetail: "standard",
+  explanationLanguage: "interface",
   apiKeyConfigured: false,
 };
 
@@ -239,17 +242,25 @@ export async function translateOcrDocument(
   direction: TranslationDirection = "auto",
   translationStyle: TranslationStyle = "general",
   requestId: string,
+  translationMode?: TranslationModelConfig["translationMode"],
+  refresh?: boolean,
 ): Promise<OcrTranslationPayload> {
   return invoke<OcrTranslationPayload>("translation_translate_document", {
     documentId,
     direction,
     translationStyle,
+    translationMode,
+    refresh,
     requestId,
   });
 }
 
 export async function cancelTranslation(requestId: string): Promise<boolean> {
   return invoke<boolean>("translation_cancel", { requestId });
+}
+
+export async function clearDictionaryCache(): Promise<void> {
+  return invoke<void>("translation_clear_cache");
 }
 
 export async function translateTestConnection(): Promise<string> {
@@ -274,6 +285,9 @@ export async function updateTranslationModelConfig(
     chineseTarget: config.chineseTarget,
     foreignTarget: config.foreignTarget,
     glossary: config.glossary,
+    translationMode: config.translationMode,
+    dictionaryDetail: config.dictionaryDetail,
+    explanationLanguage: config.explanationLanguage,
     apiKey: apiKey?.trim() || null,
     clearKey: apiKey === null,
   });
@@ -282,8 +296,13 @@ export async function updateTranslationModelConfig(
 export async function copyTranslationText(
   documentId: string,
   expectedText: string,
+  selection?: { translatedAt: string; part: import("../types").DictionaryPart },
 ): Promise<void> {
-  await invoke("translation_copy_text", { documentId, expectedText });
+  await invoke("translation_copy_text", {
+    documentId,
+    expectedText,
+    selection,
+  });
 }
 
 export async function getOcrResultSession(): Promise<OcrResultPayload | null> {

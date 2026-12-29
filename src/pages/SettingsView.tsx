@@ -80,6 +80,7 @@ import {
   setAutostartEnabled,
   toggleClipboardMonitor,
   translateTestConnection,
+  clearDictionaryCache,
   updateAppSettings,
   updateTranslationModelConfig,
 } from "../lib/tauri";
@@ -579,6 +580,9 @@ export function SettingsView({
         | "chineseTarget"
         | "foreignTarget"
         | "glossary"
+        | "translationMode"
+        | "dictionaryDetail"
+        | "explanationLanguage"
       >
     >,
   ) => {
@@ -624,6 +628,9 @@ export function SettingsView({
           chineseTarget,
           foreignTarget,
           glossary,
+          translationMode,
+          dictionaryDetail,
+          explanationLanguage,
         } = translationConfig;
         const saved = await updateTranslationModelConfig(
           {
@@ -633,6 +640,9 @@ export function SettingsView({
             chineseTarget,
             foreignTarget,
             glossary,
+            translationMode,
+            dictionaryDetail,
+            explanationLanguage,
           },
           clearKey ? null : apiKey,
         );
@@ -1328,6 +1338,81 @@ export function SettingsView({
                           )}
                     </p>
                   </div>
+                  <label data-setting="translationMode">
+                    <span>{t("默认翻译模式")}</span>
+                    <Select
+                      aria-label={t("默认翻译模式")}
+                      value={translationConfig.translationMode ?? "smart"}
+                      onChange={(e) =>
+                        updateTranslationConfig({
+                          translationMode: e.target
+                            .value as TranslationModelConfig["translationMode"],
+                        })
+                      }
+                    >
+                      <option value="smart">{t("智能翻译（自动查词）")}</option>
+                      <option value="direct">{t("直接翻译")}</option>
+                      <option value="dictionary">{t("词典释义")}</option>
+                    </Select>
+                  </label>
+                  <label data-setting="dictionaryDetail">
+                    <span>{t("词典释义详细程度")}</span>
+                    <Select
+                      aria-label={t("词典释义详细程度")}
+                      value={translationConfig.dictionaryDetail ?? "standard"}
+                      onChange={(e) =>
+                        updateTranslationConfig({
+                          dictionaryDetail: e.target
+                            .value as TranslationModelConfig["dictionaryDetail"],
+                        })
+                      }
+                    >
+                      <option value="brief">{t("精简 · 释义和场景")}</option>
+                      <option value="standard">
+                        {t("标准 · 加入例句和搭配")}
+                      </option>
+                      <option value="detailed">
+                        {t("详细 · 补充用法提示")}
+                      </option>
+                    </Select>
+                  </label>
+                  <label data-setting="explanationLanguage">
+                    <span>{t("释义说明语言")}</span>
+                    <Select
+                      aria-label={t("释义说明语言")}
+                      value={
+                        translationConfig.explanationLanguage ?? "interface"
+                      }
+                      onChange={(e) =>
+                        updateTranslationConfig({
+                          explanationLanguage: e.target
+                            .value as TranslationModelConfig["explanationLanguage"],
+                        })
+                      }
+                    >
+                      <option value="interface">{t("跟随界面语言")}</option>
+                      <option value="source">{t("跟随原文语言")}</option>
+                      <option value="target">{t("跟随目标语言")}</option>
+                    </Select>
+                  </label>
+                  <button
+                    type="button"
+                    data-setting="dictionaryCache"
+                    className="secondary-button"
+                    onClick={async () => {
+                      try {
+                        await clearDictionaryCache();
+                        setStatus({
+                          message: t("已清空词典缓存"),
+                          error: false,
+                        });
+                      } catch (error) {
+                        setStatus({ message: errorText(error), error: true });
+                      }
+                    }}
+                  >
+                    {t("清空词典缓存")}
+                  </button>
                   <label
                     className="translation-glossary"
                     data-setting="glossary"
